@@ -1,0 +1,24 @@
+# SECURITY — Aegis Scanner
+
+## 1. Tehdit Modeli ve Temel İlkeler
+
+1. **Taranan kod = güvenilmeyen veri:** Hedef repodaki hiçbir dosya çalıştırılmaz, `importlib` ile yüklenmez veya `eval`/`exec` edilmez.
+2. **LLM bulgu üretemez:** Tespit yalnızca deterministik Semgrep kurallarına dayanır; LLM yalnızca mevcut `Finding` üzerinde triyaj ve açıklama yapar.
+3. **Prompt injection savunması:**
+   - Kod `<untrusted_code>...</untrusted_code>` bloğunda verilir ve içerideki `</untrusted_code>` kaçışları etkisizleştirilir (`&lt;/untrusted_code&gt;`).
+   - LLM'in araç çağırma (tool-calling) yetkisi yoktur.
+   - Çıktı Pydantic v2 JSON şeması ile doğrulanır; uymazsa bulgu `unverified` işaretlenir.
+4. **Severity bütünlüğü:** `high` ve `critical` önem dereceli bulgular LLM tarafından asla düşürülemez.
+5. **Secret hijyeni:**
+   - `aegis.toml` içinde `api_key`, `secret`, `password`, `token` alanları `ConfigError` ile reddedilir.
+   - Tüm kod bağlamları ve gerekçeler LLM çağrısı ve audit log öncesinde `redact()` filtresinden geçer.
+6. **Alt süreç ve dosya sistemi sınırları:**
+   - Semgrep ve git yalnızca `subprocess.run(..., shell=False)` ve argüman listesi ile çalıştırılır.
+   - Hedef yollar `workspace_root` dışına çıkamaz (`TargetError`).
+   - Ağ erişimi varsayılan olarak kapalıdır (`security.allow_network = false`).
+
+## 2. Güvenlik Testleri ve Denetim
+
+- Güvenlik testleri: `.venv/bin/pytest -m security`
+- Bağımlılık CVE taraması: `.venv/bin/pip-audit`
+- Statik kod ve mimari denetim: `./scripts/lint.sh`

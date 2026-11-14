@@ -9,10 +9,10 @@ from typing import Annotated
 import typer
 
 from aegis import __version__
-from aegis.app import ScanRequest, evaluate_fail_on, run_scan
+from aegis.app import ScanRequest, TriageRequest, evaluate_fail_on, run_scan, run_triage
 from aegis.config import load_config
 from aegis.detection import SemgrepRunner
-from aegis.domain.enums import FailOnThreshold, ReportFormat
+from aegis.domain.enums import FailOnThreshold, ReportFormat, Verdict
 from aegis.domain.errors import AegisError, ScannerError
 from aegis.persistence import AuditLog, DecisionStore
 from aegis.reporting import render_report
@@ -97,6 +97,40 @@ def scan(
 
 
 @app.command()
+def triage(
+    report: Annotated[Path, typer.Argument(help="Mevcut JSON rapor dosyası.")],
+    config_file: Annotated[Path | None, typer.Option("--config", help="aegis.toml yolu.")] = None,
+    fingerprint: Annotated[
+        str | None, typer.Option("--fingerprint", help="Manuel karar verilecek bulgu.")
+    ] = None,
+    verdict: Annotated[
+        Verdict | None, typer.Option("--verdict", help="true_positive|false_positive|uncertain")
+    ] = None,
+    rationale: Annotated[str, typer.Option("--rationale", help="Karar gerekçesi.")] = "",
+    output: Annotated[Path | None, typer.Option("--output", help="Güncel JSON çıktısı.")] = None,
+    jobs: Annotated[int | None, typer.Option("--jobs", help="LLM eşzamanlılık sınırı.")] = None,
+) -> None:
+    """Mevcut JSON raporu üzerinde LLM triyajı veya manuel analist kararı uygula."""
+    try:
+        cfg = load_config(config_file)
+        req = TriageRequest(
+            report_path=report,
+            fingerprint=fingerprint,
+            verdict=verdict,
+            rationale=rationale,
+            jobs=jobs,
+        )
+        updated = run_triage(cfg, req)
+        rendered = render_report(updated, ReportFormat.JSON)
+        target = output or report
+        target.write_text(rendered, encoding="utf-8")
+        typer.echo(f"Triyaj güncellendi: {target}")
+    except AegisError as exc:
+        typer.echo(f"Hata: {exc.message}", err=True)
+        raise typer.Exit(code=exc.exit_code) from exc
+
+
+@app.command()
 def version() -> None:
     """Aegis ve Semgrep sürüm bilgilerini göster."""
     typer.echo(f"aegis {__version__}")
@@ -147,6 +181,26 @@ def rules_list(
         return
     for f in files:
         typer.echo(str(f))
+
+
+@rules_app.command("validate")
+def rules_validate(
+    rules_dir: Annotated[Path, typer.Option("--rules", help="Kural dizini.")] = Path("rules"),
+) -> None:
+    """Repo özel Semgrep kural dosyalarının temel yapısını doğrula."""
+    if not rules_dir.exists():
+        typer.echo(f"Özel kural dizini yok: {rules_dir}", err=True)
+        raise typer.Exit(code=2)
+    files = sorted(p for p in rules_dir.rglob("*") if p.suffix in {".yml", ".yaml"})
+    if not files:
+        typer.echo("Doğrulanacak kural dosyası bulunamadı.", err=True)
+        raise typer.Exit(code=2)
+    invalid = [f for f in files if "rules:" not in f.read_text(encoding="utf-8", errors="replace")]
+    if invalid:
+        for f in invalid:
+            typer.echo(f"Geçersiz kural dosyası ('rules:' eksik): {f}", err=True)
+        raise typer.Exit(code=2)
+    typer.echo(f"{len(files)} kural dosyası doğrulandı.")
 
 
 @index_app.command("stats")

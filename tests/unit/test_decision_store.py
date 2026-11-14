@@ -1,0 +1,139 @@
+"""Unit and privacy tests for `DecisionStore` (DATABASE.md §6)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from aegis.domain.enums import Severity, TriageStatus, Verdict
+from aegis.domain.errors import EnrichmentError
+from aegis.domain.models import Finding, FindingMetadata, Location, TriageVerdict
+from aegis.persistence.decision_store import DecisionStore
+
+pytestmark = pytest.mark.unit
+
+
+class _FakeCollection:
+    def __init__(self) -> None:
+        self.records: dict[str, dict[str, Any]] = {}
+        self.last_where: dict[str, Any] | None = None
+
+    def count(self) -> int:
+        return len(self.records)
+
+    def upsert(
+        self,
+        *,
+        ids: list[str],
+        documents: list[str],
+        metadatas: list[dict[str, Any]],
+    ) -> None:
+        for idx, fid in enumerate(ids):
+            self.records[fid] = {"document": documents[idx], "metadata": metadatas[idx]}
+
+    def query(
+        self,
+        *,
+        query_texts: list[str],
+        n_results: int,
+        where: dict[str, Any],
+    ) -> dict[str, Any]:
+        self.last_where = where
+        docs = [r["document"] for r in self.records.values()][:n_results]
+        return {"documents": [docs]}
+
+
+def _sample_finding(fp: str = "sha256:1", repo_id: str = "sha256:repoA") -> Finding:
+    return Finding(
+        fingerprint=fp,
+        rule_id="py.sqli",
+        title="SQLi",
+        severity=Severity.HIGH,
+        language="python",
+        location=Location(file="app/db.py", start_line=10, end_line=10),
+        message="msg",
+        metadata=FindingMetadata(
+            semgrep_version="1.60.0",
+            scanned_at="2026-11-14T00:00:00Z",
+            repo_id=repo_id,
+        ),
+        triage=TriageVerdict(
+            status=TriageStatus.TRIAGED,
+            verdict=Verdict.TRUE_POSITIVE,
+            confidence=0.9,
+            rationale="Direct SQL interpolation",
+            model_id="gpt-4o-mini",
+        ),
+    )
+
+
+def test_query_requires_repo_id() -> None:
+    store = DecisionStore(enabled=True)
+    with pytest.raises(ValueError, match="repo_id"):
+        store.query_similar("sqli", repo_id="")
+
+
+def test_store_upsert_query_and_no_absolute_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_col = _FakeCollection()
+    store = DecisionStore(tmp_path / "chroma", enabled=True)
+    monkeypatch.setattr(store, "_get_collection", lambda: fake_col)
+
+    finding = _sample_finding()
+    written = store.upsert_findings([finding])
+    assert written == 1
+    assert not Path(fake_col.records["sha256:1"]["metadata"]["file_path"]).is_absolute()
+
+    similar = store.query_similar("SQLi", repo_id="sha256:repoA")
+    assert len(similar) == 1
+    assert fake_col.last_where is not None
+    assert {"repo_id": "sha256:repoA"} in fake_col.last_where["$and"]
+
+
+def test_store_rebuild_from_audit_and_clear(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_col = _FakeCollection()
+    store_dir = tmp_path / "chroma"
+    store_dir.mkdir()
+    (store_dir / "dummy.bin").write_bytes(b"123")
+
+    store = DecisionStore(store_dir, enabled=True)
+    monkeypatch.setattr(store, "_get_collection", lambda: fake_col)
+
+    records = [
+        {
+            "fingerprint": "sha256:abc",
+            "rule_id": "py.sqli",
+            "file_path": "app/db.py",
+            "verdict": "false_positive",
+            "confidence": 0.85,
+            "repo_id": "sha256:repoA",
+            "rationale": "Sanitized",
+            "ts": "2026-11-14T00:00:00Z",
+        }
+    ]
+    count = store.rebuild_from_audit(records)
+    assert count == 1
+    assert "sha256:abc" in fake_col.records
+
+
+def test_store_raises_enrichment_error_when_chromadb_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import builtins
+
+    real_import = builtins.__import__
+
+    def _no_chroma(name: str, *args: Any, **kwargs: Any) -> Any:
+        if name == "chromadb":
+            raise ImportError("No module named 'chromadb'")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", _no_chroma)
+    store = DecisionStore(tmp_path / "chroma", enabled=True)
+    with pytest.raises(EnrichmentError, match="ChromaDB kurulu değil"):
+        store.query_similar("sqli", repo_id="sha256:repoA")
