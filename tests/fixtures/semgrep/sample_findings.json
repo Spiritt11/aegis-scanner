@@ -1,0 +1,36 @@
+{
+  "results": [
+    {
+      "check_id": "python.lang.security.audit.sqli",
+      "path": "app/db.py",
+      "start": {"line": 51, "col": 12},
+      "end": {"line": 51, "col": 48},
+      "extra": {
+        "severity": "ERROR",
+        "message": "User input flows into SQL query without parameterization.",
+        "lines": "    cursor.execute(f\"SELECT * FROM users WHERE id = {user_id}\")",
+        "metadata": {
+          "cwe": ["CWE-89"],
+          "owasp": ["A03:2021"],
+          "shortDescription": "SQL injection via f-string"
+        }
+      }
+    },
+    {
+      "check_id": "python.lang.security.audit.weak-hash",
+      "path": "app/auth.py",
+      "start": {"line": 14, "col": 5},
+      "end": {"line": 14, "col": 32},
+      "extra": {
+        "severity": "WARNING",
+        "message": "Use of MD5 is discouraged.",
+        "lines": "    return hashlib.md5(pw.encode()).hexdigest()",
+        "metadata": {
+          "cwe": "CWE-327",
+          "shortDescription": "Weak hash algorithm"
+        }
+      }
+    }
+  ],
+  "errors": []
+}

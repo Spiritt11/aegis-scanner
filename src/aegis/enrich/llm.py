@@ -1,0 +1,210 @@
+"""Provider-agnostic LLM client adapter with retries and timeout."""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import dataclass
+from typing import Any, Protocol
+
+import httpx
+
+from aegis.domain.errors import EnrichmentError
+
+
+@dataclass(frozen=True)
+class LLMResult:
+    """Raw JSON text and usage accounting returned by an LLM provider."""
+
+    raw_text: str
+    tokens_used: int
+    cost_usd: float
+
+
+class LLMClient(Protocol):
+    """Protocol for LLM providers (API.md §4)."""
+
+    model_id: str
+
+    async def complete_json(
+        self,
+        system: str,
+        user: str,
+        schema: dict[str, Any],
+        max_tokens: int = 1500,
+    ) -> LLMResult: ...
+
+
+def _estimate_cost_usd(model_id: str, total_tokens: int) -> float:
+    # Conservative default estimate (~$0.30 / 1M blended tokens) when provider omits cost.
+    if "ollama" in model_id.lower() or model_id.startswith("llama"):
+        return 0.0
+    return round((total_tokens / 1_000_000) * 0.30, 6)
+
+
+async def _post_with_retries(
+    url: str,
+    *,
+    headers: dict[str, str],
+    payload: dict[str, Any],
+    timeout_sec: float = 30.0,
+    max_retries: int = 2,
+) -> dict[str, Any]:
+    last_exc: Exception | None = None
+    async with httpx.AsyncClient(timeout=timeout_sec) as client:
+        for attempt in range(max_retries + 1):
+            try:
+                resp = await client.post(url, headers=headers, json=payload)
+                if resp.status_code in (429, 500, 502, 503, 504):
+                    raise httpx.HTTPStatusError(
+                        f"HTTP {resp.status_code}",
+                        request=resp.request,
+                        response=resp,
+                    )
+                resp.raise_for_status()
+                data = resp.json()
+                if not isinstance(data, dict):
+                    raise EnrichmentError("LLM yanıtı JSON nesnesi değil.")
+                return data
+            except (httpx.HTTPError, ValueError) as exc:
+                last_exc = exc
+                if attempt < max_retries:
+                    await asyncio.sleep(0.5 * (2**attempt))
+                    continue
+                break
+    raise EnrichmentError(f"LLM API çağrısı başarısız: {last_exc}") from last_exc
+
+
+class OpenAICompatibleClient:
+    """Adapter for OpenAI and OpenAI-compatible endpoints (including Ollama)."""
+
+    def __init__(
+        self,
+        model_id: str,
+        *,
+        api_key: str | None = None,
+        base_url: str | None = None,
+    ) -> None:
+        self.model_id = model_id
+        self._api_key = api_key or ""
+        self._base_url = (base_url or "https://api.openai.com/v1").rstrip("/")
+
+    async def complete_json(
+        self,
+        system: str,
+        user: str,
+        schema: dict[str, Any],
+        max_tokens: int = 1500,
+    ) -> LLMResult:
+        headers: dict[str, str] = {"Content-Type": "application/json"}
+        if self._api_key:
+            headers["Authorization"] = f"Bearer {self._api_key}"
+
+        payload: dict[str, Any] = {
+            "model": self.model_id,
+            "temperature": 0,
+            "max_tokens": max_tokens,
+            "response_format": {"type": "json_object"},
+            "messages": [
+                {"role": "system", "content": system},
+                {"role": "user", "content": user},
+            ],
+        }
+        data = await _post_with_retries(
+            f"{self._base_url}/chat/completions",
+            headers=headers,
+            payload=payload,
+        )
+        choices = data.get("choices") or []
+        if not choices or not isinstance(choices, list):
+            raise EnrichmentError("LLM yanıtında `choices` bulunamadı.")
+        message = choices[0].get("message") or {}
+        content = str(message.get("content", ""))
+        usage = data.get("usage") or {}
+        tokens = int(usage.get("total_tokens", 0))
+        return LLMResult(
+            raw_text=content,
+            tokens_used=tokens,
+            cost_usd=_estimate_cost_usd(self.model_id, tokens),
+        )
+
+
+class AnthropicClient:
+    """Adapter for Anthropic Messages API."""
+
+    def __init__(
+        self,
+        model_id: str,
+        *,
+        api_key: str,
+        base_url: str | None = None,
+    ) -> None:
+        self.model_id = model_id
+        self._api_key = api_key
+        self._base_url = (base_url or "https://api.anthropic.com/v1").rstrip("/")
+
+    async def complete_json(
+        self,
+        system: str,
+        user: str,
+        schema: dict[str, Any],
+        max_tokens: int = 1500,
+    ) -> LLMResult:
+        headers = {
+            "Content-Type": "application/json",
+            "x-api-key": self._api_key,
+            "anthropic-version": "2023-06-01",
+        }
+        payload: dict[str, Any] = {
+            "model": self.model_id,
+            "temperature": 0,
+            "max_tokens": max_tokens,
+            "system": system,
+            "messages": [{"role": "user", "content": user}],
+        }
+        data = await _post_with_retries(
+            f"{self._base_url}/messages",
+            headers=headers,
+            payload=payload,
+        )
+        blocks = data.get("content") or []
+        text_parts = [
+            str(b.get("text", ""))
+            for b in blocks
+            if isinstance(b, dict) and b.get("type") == "text"
+        ]
+        usage = data.get("usage") or {}
+        tokens = int(usage.get("input_tokens", 0)) + int(usage.get("output_tokens", 0))
+        return LLMResult(
+            raw_text="\n".join(text_parts),
+            tokens_used=tokens,
+            cost_usd=_estimate_cost_usd(self.model_id, tokens),
+        )
+
+
+def build_llm_client(
+    provider: str,
+    model_id: str,
+    *,
+    api_key: str | None = None,
+    base_url: str | None = None,
+) -> LLMClient:
+    """Instantiate the configured `LLMClient` adapter."""
+    prov = provider.lower()
+    if prov == "anthropic":
+        if not api_key:
+            raise EnrichmentError("AEGIS_LLM_API_KEY tanımlı değil (Anthropic).")
+        return AnthropicClient(model_id=model_id, api_key=api_key, base_url=base_url)
+
+    if prov == "ollama":
+        return OpenAICompatibleClient(
+            model_id=model_id,
+            api_key=api_key,
+            base_url=base_url or "http://localhost:11434/v1",
+        )
+
+    if prov == "openai":
+        if not api_key and not base_url:
+            raise EnrichmentError("AEGIS_LLM_API_KEY tanımlı değil (OpenAI).")
+        return OpenAICompatibleClient(model_id=model_id, api_key=api_key, base_url=base_url)
+
+    raise EnrichmentError(f"Desteklenmeyen LLM sağlayıcısı: {provider}")

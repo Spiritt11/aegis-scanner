@@ -1,0 +1,175 @@
+"""Configuration loader for Aegis Scanner (`aegis.toml` + `AEGIS_*` environment variables)."""
+
+from __future__ import annotations
+
+import os
+import tomllib
+from pathlib import Path
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from aegis.domain.enums import ReportFormat
+from aegis.domain.errors import ConfigError
+
+_FORBIDDEN_CONFIG_KEYS = frozenset({"api_key", "secret", "password", "token"})
+
+
+class _StrictModel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class SchemaConfig(_StrictModel):
+    version: int = 1
+
+
+class ScanConfig(_StrictModel):
+    targets: list[str] = Field(default_factory=lambda: ["src"])
+    exclude: list[str] = Field(
+        default_factory=lambda: ["tests/fixtures", "**/node_modules/**", "**/.venv/**"]
+    )
+    max_file_size_kb: int = Field(default=512, ge=1)
+    languages: list[str] = Field(default_factory=lambda: ["python", "javascript", "typescript"])
+    rules_dir: str = "rules"
+    semgrep_timeout_sec: int = Field(default=120, ge=5)
+
+
+class ReportConfig(_StrictModel):
+    format: ReportFormat = ReportFormat.MD
+    output: str = "reports/aegis"
+    include_false_positives: bool = False
+
+
+class TriageConfig(_StrictModel):
+    enabled: bool = True
+    provider: Literal["openai", "anthropic", "ollama"] = "openai"
+    model: str = "gpt-4o-mini"
+    max_context_lines: int = Field(default=200, ge=10, le=500)
+    jobs: int = Field(default=4, ge=1, le=32)
+    min_confidence: float = Field(default=0.6, ge=0.0, le=1.0)
+
+
+class BudgetConfig(_StrictModel):
+    usd: float = Field(default=0.25, ge=0.0)
+    tokens: int = Field(default=100_000, ge=0)
+
+
+class StoreConfig(_StrictModel):
+    path: str = ".aegis/chroma"
+    enabled: bool = True
+
+
+class SecurityConfig(_StrictModel):
+    allow_network: bool = False
+    fail_on_lower_of_high: bool = False
+
+
+class AegisConfig(_StrictModel):
+    """Validated top-level configuration."""
+
+    schema_info: SchemaConfig = Field(default_factory=SchemaConfig, alias="schema")
+    scan: ScanConfig = Field(default_factory=ScanConfig)
+    report: ReportConfig = Field(default_factory=ReportConfig)
+    triage: TriageConfig = Field(default_factory=TriageConfig)
+    budget: BudgetConfig = Field(default_factory=BudgetConfig)
+    store: StoreConfig = Field(default_factory=StoreConfig)
+    security: SecurityConfig = Field(default_factory=SecurityConfig)
+
+    # Populated strictly from environment variables (never from aegis.toml)
+    llm_api_key: str | None = Field(default=None, exclude=True)
+    llm_base_url: str | None = Field(default=None, exclude=True)
+
+
+def _check_no_secrets_in_toml(data: object, prefix: str = "") -> None:
+    if isinstance(data, dict):
+        for key, value in data.items():
+            full_key = f"{prefix}.{key}" if prefix else str(key)
+            if str(key).lower() in _FORBIDDEN_CONFIG_KEYS:
+                raise ConfigError(
+                    f"Config dosyasında secret alanı yasak ({full_key}). "
+                    "Lütfen AEGIS_LLM_API_KEY ortam değişkenini kullanın."
+                )
+            _check_no_secrets_in_toml(value, full_key)
+    elif isinstance(data, list):
+        for item in data:
+            _check_no_secrets_in_toml(item, prefix)
+
+
+def _parse_bool_env(value: str) -> bool:
+    normalized = value.strip().lower()
+    if normalized in {"1", "true", "yes", "on"}:
+        return True
+    if normalized in {"0", "false", "no", "off"}:
+        return False
+    raise ConfigError(f"Geçersiz boolean ortam değişkeni değeri: {value!r}")
+
+
+def load_config(config_path: Path | None = None) -> AegisConfig:
+    """Load configuration from `aegis.toml` (if present) and `AEGIS_*` env vars."""
+    raw_data: dict[str, object] = {}
+
+    if config_path is not None:
+        if not config_path.exists():
+            raise ConfigError(f"Yapılandırma dosyası bulunamadı: {config_path}")
+        raw_data = _read_toml(config_path)
+    else:
+        default_path = Path("aegis.toml")
+        if default_path.exists():
+            raw_data = _read_toml(default_path)
+
+    _check_no_secrets_in_toml(raw_data)
+
+    try:
+        cfg = AegisConfig.model_validate(raw_data)
+    except ValidationError as exc:
+        raise ConfigError(f"Yapılandırma doğrulama hatası: {exc}") from exc
+
+    return _apply_env_overrides(cfg)
+
+
+def _read_toml(path: Path) -> dict[str, object]:
+    try:
+        with path.open("rb") as fh:
+            data = tomllib.load(fh)
+    except (OSError, tomllib.TOMLDecodeError) as exc:
+        raise ConfigError(f"Yapılandırma okunamadı ({path}): {exc}") from exc
+    if not isinstance(data, dict):
+        raise ConfigError(f"Geçersiz TOML kök nesnesi: {path}")
+    return data
+
+
+def _apply_env_overrides(cfg: AegisConfig) -> AegisConfig:
+    updates_triage: dict[str, object] = {}
+    if provider := os.getenv("AEGIS_LLM_PROVIDER"):
+        updates_triage["provider"] = provider.strip().lower()
+    if model := os.getenv("AEGIS_LLM_MODEL"):
+        updates_triage["model"] = model.strip()
+
+    updates_store: dict[str, object] = {}
+    if store_path := os.getenv("AEGIS_STORE_PATH"):
+        updates_store["path"] = store_path.strip()
+
+    updates_security: dict[str, object] = {}
+    if allow_net := os.getenv("AEGIS_ALLOW_NETWORK"):
+        updates_security["allow_network"] = _parse_bool_env(allow_net)
+
+    try:
+        triage = cfg.triage.model_copy(update=updates_triage) if updates_triage else cfg.triage
+        if updates_triage:
+            triage = TriageConfig.model_validate(triage.model_dump())
+        store = cfg.store.model_copy(update=updates_store) if updates_store else cfg.store
+        security = (
+            cfg.security.model_copy(update=updates_security) if updates_security else cfg.security
+        )
+    except ValidationError as exc:
+        raise ConfigError(f"Ortam değişkeni doğrulama hatası: {exc}") from exc
+
+    return cfg.model_copy(
+        update={
+            "triage": triage,
+            "store": store,
+            "security": security,
+            "llm_api_key": os.getenv("AEGIS_LLM_API_KEY") or None,
+            "llm_base_url": os.getenv("AEGIS_LLM_BASE_URL") or None,
+        }
+    )

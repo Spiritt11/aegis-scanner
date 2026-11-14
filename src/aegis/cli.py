@@ -1,0 +1,200 @@
+"""Typer CLI entrypoint for Aegis Scanner (API.md §1)."""
+
+from __future__ import annotations
+
+from datetime import date
+from pathlib import Path
+from typing import Annotated
+
+import typer
+
+from aegis import __version__
+from aegis.app import ScanRequest, evaluate_fail_on, run_scan
+from aegis.config import load_config
+from aegis.detection import SemgrepRunner
+from aegis.domain.enums import FailOnThreshold, ReportFormat
+from aegis.domain.errors import AegisError, ScannerError
+from aegis.persistence import AuditLog, DecisionStore
+from aegis.reporting import render_report
+
+app = typer.Typer(
+    name="aegis",
+    help="Deterministik çekirdekli, AI destekli kod güvenlik tarayıcısı.",
+    no_args_is_help=True,
+)
+rules_app = typer.Typer(help="Semgrep kural envanteri ve doğrulama.")
+index_app = typer.Typer(help="ChromaDB karar indeksi yönetimi.")
+audit_app = typer.Typer(help="JSONL audit log yönetimi.")
+config_app = typer.Typer(help="Yapılandırma görüntüleme ve doğrulama.")
+
+app.add_typer(rules_app, name="rules")
+app.add_typer(index_app, name="index")
+app.add_typer(audit_app, name="audit")
+app.add_typer(config_app, name="config")
+
+
+@app.command()
+def scan(
+    paths: Annotated[
+        list[str] | None, typer.Argument(help="Taranacak dosya veya dizinler.")
+    ] = None,
+    config_file: Annotated[Path | None, typer.Option("--config", help="aegis.toml yolu.")] = None,
+    fmt: Annotated[ReportFormat | None, typer.Option("--format", help="Rapor formatı.")] = None,
+    output: Annotated[Path | None, typer.Option("--output", help="Rapor çıktı dosyası.")] = None,
+    fail_on: Annotated[
+        FailOnThreshold, typer.Option("--fail-on", help="CI kapı eşiği.")
+    ] = FailOnThreshold.NONE,
+    no_llm: Annotated[bool, typer.Option("--no-llm", help="LLM triyajını atla.")] = False,
+    offline: Annotated[bool, typer.Option("--offline", help="Tüm ağ çağrılarını kapat.")] = False,
+    baseline: Annotated[str | None, typer.Option("--baseline", help="Git baseline ref.")] = None,
+    changed_only: Annotated[
+        bool, typer.Option("--changed-only", help="Yalnızca git diff dosyaları.")
+    ] = False,
+    rules: Annotated[Path | None, typer.Option("--rules", help="Ek Semgrep kural dizini.")] = None,
+    jobs: Annotated[int | None, typer.Option("--jobs", help="LLM eşzamanlılık sınırı.")] = None,
+    budget_usd: Annotated[
+        float | None, typer.Option("--budget-usd", help="USD bütçe sınırı.")
+    ] = None,
+    budget_tokens: Annotated[
+        int | None, typer.Option("--budget-tokens", help="Token bütçe sınırı.")
+    ] = None,
+    quiet: Annotated[bool, typer.Option("--quiet", "-q", help="Yalnızca rapor çıktısı.")] = False,
+) -> None:
+    """Verilen hedefleri tara ve rapor üret."""
+    try:
+        cfg = load_config(config_file)
+        targets = paths or cfg.scan.targets
+        req = ScanRequest(
+            targets=targets,
+            no_llm=no_llm,
+            offline=offline,
+            baseline=baseline,
+            changed_only=changed_only,
+            rules_dir=rules,
+            jobs=jobs,
+            budget_usd=budget_usd,
+            budget_tokens=budget_tokens,
+        )
+        result = run_scan(cfg, req)
+        report_fmt = fmt or cfg.report.format
+        rendered = render_report(
+            result,
+            report_fmt,
+            include_false_positives=cfg.report.include_false_positives,
+        )
+        if output is not None:
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_text(rendered, encoding="utf-8")
+            if not quiet:
+                typer.echo(f"Rapor yazıldı: {output}")
+        else:
+            typer.echo(rendered)
+
+        raise typer.Exit(code=evaluate_fail_on(result, fail_on))
+    except AegisError as exc:
+        typer.echo(f"Hata: {exc.message}", err=True)
+        raise typer.Exit(code=exc.exit_code) from exc
+
+
+@app.command()
+def version() -> None:
+    """Aegis ve Semgrep sürüm bilgilerini göster."""
+    typer.echo(f"aegis {__version__}")
+    try:
+        sg_ver = SemgrepRunner().get_version()
+        typer.echo(f"semgrep {sg_ver}")
+    except ScannerError as exc:
+        typer.echo(f"semgrep: kurulu değil ({exc.message})")
+
+
+@config_app.command("validate")
+def config_validate(
+    config_file: Annotated[Path | None, typer.Option("--config", help="aegis.toml yolu.")] = None,
+) -> None:
+    """Yapılandırma dosyasını ve ortam değişkenlerini doğrula."""
+    try:
+        load_config(config_file)
+        typer.echo("Yapılandırma geçerli.")
+    except AegisError as exc:
+        typer.echo(f"Hata: {exc.message}", err=True)
+        raise typer.Exit(code=exc.exit_code) from exc
+
+
+@config_app.command("show")
+def config_show(
+    config_file: Annotated[Path | None, typer.Option("--config", help="aegis.toml yolu.")] = None,
+) -> None:
+    """Etkin yapılandırmayı secret'lar olmadan göster."""
+    try:
+        cfg = load_config(config_file)
+        typer.echo(cfg.model_dump_json(indent=2, by_alias=True))
+    except AegisError as exc:
+        typer.echo(f"Hata: {exc.message}", err=True)
+        raise typer.Exit(code=exc.exit_code) from exc
+
+
+@rules_app.command("list")
+def rules_list(
+    rules_dir: Annotated[Path, typer.Option("--rules", help="Kural dizini.")] = Path("rules"),
+) -> None:
+    """Repo özel Semgrep kurallarını listele."""
+    if not rules_dir.exists():
+        typer.echo(f"Özel kural dizini yok: {rules_dir}")
+        return
+    files = sorted(p for p in rules_dir.rglob("*") if p.suffix in {".yml", ".yaml"})
+    if not files:
+        typer.echo("Özel kural dosyası bulunamadı.")
+        return
+    for f in files:
+        typer.echo(str(f))
+
+
+@index_app.command("stats")
+def index_stats(
+    config_file: Annotated[Path | None, typer.Option("--config")] = None,
+) -> None:
+    """ChromaDB karar indeksi istatistiklerini göster."""
+    cfg = load_config(config_file)
+    stats = DecisionStore(Path(cfg.store.path), enabled=cfg.store.enabled).stats()
+    typer.echo(stats)
+
+
+@index_app.command("clear")
+def index_clear(
+    config_file: Annotated[Path | None, typer.Option("--config")] = None,
+) -> None:
+    """ChromaDB karar indeksini temizle (audit log korunur)."""
+    cfg = load_config(config_file)
+    DecisionStore(Path(cfg.store.path), enabled=cfg.store.enabled).clear()
+    typer.echo("ChromaDB indeksi temizlendi (audit log korundu).")
+
+
+@index_app.command("rebuild")
+def index_rebuild(
+    config_file: Annotated[Path | None, typer.Option("--config")] = None,
+) -> None:
+    """Audit log'dan ChromaDB indeksini yeniden inşa et."""
+    try:
+        cfg = load_config(config_file)
+        records = AuditLog(Path(".aegis/audit")).iter_records()
+        count = DecisionStore(Path(cfg.store.path), enabled=cfg.store.enabled).rebuild_from_audit(
+            records
+        )
+        typer.echo(f"İndeks yeniden inşa edildi: {count} kayıt.")
+    except AegisError as exc:
+        typer.echo(f"Hata: {exc.message}", err=True)
+        raise typer.Exit(code=exc.exit_code) from exc
+
+
+@audit_app.command("prune")
+def audit_prune(
+    before: Annotated[str, typer.Option("--before", help="YYYY-MM-DD öncesi dosyaları sil.")],
+) -> None:
+    """Belirtilen tarihten eski audit dosyalarını temizle."""
+    try:
+        cutoff = date.fromisoformat(before)
+    except ValueError as exc:
+        typer.echo(f"Geçersiz tarih (YYYY-MM-DD): {before}", err=True)
+        raise typer.Exit(code=2) from exc
+    removed = AuditLog(Path(".aegis/audit")).prune(cutoff)
+    typer.echo(f"Silinen audit dosyası: {removed}")

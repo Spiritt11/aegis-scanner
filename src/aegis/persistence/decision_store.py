@@ -1,0 +1,188 @@
+"""ChromaDB decision store adapter with mandatory `repo_id` isolation."""
+
+from __future__ import annotations
+
+import shutil
+from pathlib import Path
+from typing import Any
+
+from aegis.domain.enums import TriageStatus, Verdict
+from aegis.domain.errors import EnrichmentError
+from aegis.domain.models import Finding
+
+_COLLECTION_NAME = "findings"
+_SCHEMA_VERSION = "1"
+
+
+class DecisionStore:
+    """Persistent local ChromaDB store for past triage decisions."""
+
+    def __init__(self, store_path: Path = Path(".aegis/chroma"), *, enabled: bool = True) -> None:
+        self._path = store_path
+        self._enabled = enabled
+
+    def _get_collection(self) -> Any:
+        if not self._enabled:
+            return None
+        try:
+            import chromadb  # type: ignore[import-not-found]
+        except ImportError as exc:
+            raise EnrichmentError("ChromaDB kurulu değil (`pip install -e '.[store]'`).") from exc
+
+        try:
+            self._path.mkdir(parents=True, exist_ok=True)
+            client = chromadb.PersistentClient(path=str(self._path))
+            return client.get_or_create_collection(name=_COLLECTION_NAME)
+        except Exception as exc:
+            raise EnrichmentError(f"ChromaDB açılamadı ({self._path}): {exc}") from exc
+
+    def query_similar(
+        self,
+        summary_text: str,
+        *,
+        repo_id: str,
+        n_results: int = 5,
+    ) -> list[str]:
+        """Return similar past decisions strictly scoped to `repo_id`."""
+        if not repo_id:
+            raise ValueError("repo_id filtresi zorunludur.")
+        if not self._enabled:
+            return []
+
+        collection = self._get_collection()
+        if collection is None or collection.count() == 0:
+            return []
+
+        where_filter: dict[str, Any] = {
+            "$and": [
+                {"repo_id": repo_id},
+                {"schema_version": _SCHEMA_VERSION},
+                {"verdict": {"$ne": Verdict.UNCERTAIN.value}},
+            ]
+        }
+        res = collection.query(
+            query_texts=[summary_text],
+            n_results=min(n_results, collection.count()),
+            where=where_filter,
+        )
+        docs = res.get("documents") or []
+        if not docs or not isinstance(docs[0], list):
+            return []
+        return [str(d) for d in docs[0] if d]
+
+    def upsert_findings(self, findings: list[Finding]) -> int:
+        """Persist triaged findings in a single batch upsert."""
+        if not self._enabled:
+            return 0
+        triaged = [
+            f
+            for f in findings
+            if f.triage.status is TriageStatus.TRIAGED and f.triage.verdict is not None
+        ]
+        if not triaged:
+            return 0
+
+        collection = self._get_collection()
+        if collection is None:
+            return 0
+
+        ids: list[str] = []
+        documents: list[str] = []
+        metadatas: list[dict[str, Any]] = []
+
+        for f in triaged:
+            assert f.triage.verdict is not None
+            ids.append(f.fingerprint)
+            documents.append(
+                f"[{f.rule_id}] {f.location.file}:{f.location.start_line} "
+                f"-> {f.triage.verdict.value}: {f.triage.rationale}"
+            )
+            metadatas.append(
+                {
+                    "rule_id": f.rule_id,
+                    "cwe": f.cwe or "",
+                    "severity": f.severity.value,
+                    "file_path": f.location.file,
+                    "language": f.language,
+                    "verdict": f.triage.verdict.value,
+                    "confidence": float(f.triage.confidence or 0.0),
+                    "repo_id": f.metadata.repo_id,
+                    "schema_version": _SCHEMA_VERSION,
+                    "created_at": f.metadata.scanned_at,
+                    "model_id": f.triage.model_id or "",
+                    "semgrep_version": f.metadata.semgrep_version,
+                }
+            )
+
+        collection.upsert(ids=ids, documents=documents, metadatas=metadatas)
+        return len(ids)
+
+    def clear(self) -> None:
+        """Remove local ChromaDB directory (audit log is preserved)."""
+        if self._path.exists():
+            shutil.rmtree(self._path)
+
+    def stats(self) -> dict[str, Any]:
+        """Return index statistics."""
+        if not self._path.exists():
+            return {"exists": False, "count": 0, "size_bytes": 0, "path": str(self._path)}
+        size_bytes = sum(p.stat().st_size for p in self._path.rglob("*") if p.is_file())
+        count = 0
+        try:
+            col = self._get_collection()
+            if col is not None:
+                count = int(col.count())
+        except EnrichmentError:
+            count = -1
+        return {
+            "exists": True,
+            "count": count,
+            "size_bytes": size_bytes,
+            "path": str(self._path),
+        }
+
+    def rebuild_from_audit(self, records: list[dict[str, Any]]) -> int:
+        """Rebuild ChromaDB index from append-only audit records."""
+        self.clear()
+        if not self._enabled or not records:
+            return 0
+        collection = self._get_collection()
+        if collection is None:
+            return 0
+
+        ids: list[str] = []
+        documents: list[str] = []
+        metadatas: list[dict[str, Any]] = []
+        seen: set[str] = set()
+
+        for rec in reversed(records):
+            fp = str(rec.get("fingerprint", ""))
+            verdict = rec.get("verdict")
+            if not fp or fp in seen or not verdict:
+                continue
+            seen.add(fp)
+            ids.append(fp)
+            documents.append(
+                f"[{rec.get('rule_id', '')}] {rec.get('file_path', '')} "
+                f"-> {verdict}: {rec.get('rationale', '')}"
+            )
+            metadatas.append(
+                {
+                    "rule_id": str(rec.get("rule_id", "")),
+                    "cwe": str(rec.get("cwe") or ""),
+                    "severity": str(rec.get("severity", "medium")),
+                    "file_path": str(rec.get("file_path", "")),
+                    "language": str(rec.get("language", "unknown")),
+                    "verdict": str(verdict),
+                    "confidence": float(rec.get("confidence") or 0.0),
+                    "repo_id": str(rec.get("repo_id", "")),
+                    "schema_version": _SCHEMA_VERSION,
+                    "created_at": str(rec.get("ts", "")),
+                    "model_id": str(rec.get("model_id") or ""),
+                    "semgrep_version": str(rec.get("semgrep_version", "")),
+                }
+            )
+
+        if ids:
+            collection.upsert(ids=ids, documents=documents, metadatas=metadatas)
+        return len(ids)
