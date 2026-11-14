@@ -104,8 +104,28 @@ def _parse_bool_env(value: str) -> bool:
     raise ConfigError(f"Geçersiz boolean ortam değişkeni değeri: {value!r}")
 
 
+def _load_dotenv_if_present(dotenv_path: Path = Path(".env")) -> None:
+    """Load key=value pairs from `.env` without overwriting existing env vars."""
+    if not dotenv_path.is_file():
+        return
+    try:
+        lines = dotenv_path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return
+    for raw in lines:
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, val = line.split("=", 1)
+        key = key.strip()
+        val = val.strip().strip('"').strip("'")
+        if key and key not in os.environ and val:
+            os.environ[key] = val
+
+
 def load_config(config_path: Path | None = None) -> AegisConfig:
     """Load configuration from `aegis.toml` (if present) and `AEGIS_*` env vars."""
+    _load_dotenv_if_present()
     raw_data: dict[str, object] = {}
 
     if config_path is not None:

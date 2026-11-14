@@ -50,7 +50,7 @@ select = ["E", "F", "I", "UP", "B", "S", "SIM"]
 ignore = ["S101"]  # pytest asserts
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S105", "S106", "S108", "S603", "S607"]
+"tests/**" = ["S105", "S106", "S108", "S602", "S603", "S607", "S608"]
 
 [tool.mypy]
 strict = true

@@ -111,7 +111,9 @@ async def _enrich_findings(
                         repo_id=finding.metadata.repo_id,
                     )
                 except EnrichmentError as exc:
-                    warnings.append(f"ChromaDB sorgusu atlandı: {exc.message}")
+                    warn = f"ChromaDB sorgusu atlandı: {exc.message}"
+                    if warn not in warnings:
+                        warnings.append(warn)
 
             ctx = extract_context(
                 root,

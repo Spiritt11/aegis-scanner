@@ -46,7 +46,7 @@ async def _post_with_retries(
     *,
     headers: dict[str, str],
     payload: dict[str, Any],
-    timeout_sec: float = 30.0,
+    timeout_sec: float = 60.0,
     max_retries: int = 2,
 ) -> dict[str, Any]:
     last_exc: Exception | None = None
@@ -71,7 +71,8 @@ async def _post_with_retries(
                     await asyncio.sleep(0.5 * (2**attempt))
                     continue
                 break
-    raise EnrichmentError(f"LLM API çağrısı başarısız: {last_exc}") from last_exc
+    err_detail = f"{type(last_exc).__name__}: {last_exc}" if last_exc else "bilinmeyen hata"
+    raise EnrichmentError(f"LLM API çağrısı başarısız ({err_detail})") from last_exc
 
 
 class OpenAICompatibleClient:
