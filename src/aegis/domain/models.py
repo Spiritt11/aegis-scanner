@@ -13,6 +13,9 @@ from aegis.domain.enums import (
     Verdict,
 )
 
+ANALYST_MODEL_ID = "analyst"
+"""`TriageVerdict.model_id` marker for human analyst overrides."""
+
 
 def compute_fingerprint(rule_id: str, file_path: str, code_line: str) -> str:
     """Compute a deterministic SHA-256 fingerprint for a finding.
@@ -117,6 +120,18 @@ class Finding:
     def sort_key(self) -> tuple[str, int, str, str]:
         """Deterministic sort key per ARCHITECTURE.md §5.1."""
         return (self.location.file, self.location.start_line, self.rule_id, self.fingerprint)
+
+    def is_suppressed(self) -> bool:
+        """Return True if this finding is excluded from `--fail-on` and prioritized output.
+
+        Security policy: only an analyst override may suppress a `high`/`critical`
+        finding as `false_positive`; an LLM verdict alone never can.
+        """
+        if self.triage.verdict is not Verdict.FALSE_POSITIVE:
+            return False
+        if self.severity in (Severity.HIGH, Severity.CRITICAL):
+            return self.triage.model_id == ANALYST_MODEL_ID
+        return True
 
     def effective_severity(self) -> Severity:
         """Return effective severity after triage adjustment.

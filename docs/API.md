@@ -119,6 +119,8 @@ Tüm çıktı formatları bu nesneden türetilir. `docs/ARCHITECTURE.md` §5.1 s
 `severity` alanı **her zaman Semgrep'in verdiği değerdir**. LLM'in ayarı
 `triage.severity_adjustment` içinde ayrı tutulur ve raporlamada "etkin önem" hesaplanır.
 **LLM asla `high`/`critical` bulguyu düşüremez** (`lower` isteği yok sayılır ve loglanır).
+**LLM `high`/`critical` bulguyu `false_positive` ile bastıramaz**: verdict `uncertain` olur;
+yalnızca analist override'ı (`model_id: "analyst"`) bu bulguları `--fail-on` dışında bırakır.
 
 ### 2.2 Şema garantileri
 

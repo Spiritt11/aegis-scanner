@@ -203,5 +203,8 @@ class DecisionStore:
             )
 
         if ids:
-            collection.upsert(ids=ids, documents=documents, metadatas=metadatas)
+            try:
+                collection.upsert(ids=ids, documents=documents, metadatas=metadatas)
+            except Exception as exc:
+                raise EnrichmentError(f"ChromaDB yazımı başarısız ({self._path}): {exc}") from exc
         return len(ids)

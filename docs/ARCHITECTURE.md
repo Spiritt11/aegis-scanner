@@ -109,8 +109,8 @@ src/aegis/
 │   ├── sarif.py
 │   └── markdown.py
 ├── persistence/
-│   ├── decision_store.py  # ChromaDB adaptörü
-│   └── similarity.py      # benzer karar geri getirme
+│   ├── decision_store.py  # ChromaDB adaptörü + benzer karar geri getirme (`query_similar`)
+│   └── audit.py           # JSONL audit log (karar önbelleği kaynağı)
 └── app/
     ├── scan_pipeline.py
     └── triage_pipeline.py
@@ -193,6 +193,12 @@ sistem tam işlevsel kalır. Bu, P1'in korunması için bilinçli bir sınırdı
 `severity_adjustment` ∈ `{keep, raise, lower}` — LLM önem derecesini **değiştirebilir ama
 silemez**; `critical`/`high` bulgular asla otomatik düşürülmez (`security` politikası).
 
+Aynı gerekçeyle LLM, `critical`/`high` bir bulguyu `false_positive` ile **bastıramaz**: böyle
+bir yanıt `uncertain`'a çevrilir ve bulgu `--fail-on` ile raporun öncelikli bölümünde kalır.
+Bu bulguları yalnızca analist bastırabilir (`aegis triage --fingerprint … --verdict
+false_positive`, `model_id = "analyst"`). Kural `Finding.is_suppressed()` içinde tek yerde
+tanımlıdır; önbellekten gelen eski kararlar da bu kontrolden geçer.
+
 ### 6.3 Şema ihlali davranışı
 LLM çıktısı `enrich/schemas.py` içindeki JSON şemasına uymuyorsa:
 1. Tek sefer yeniden denenir (`temperature=0`, aynı prompt).
@@ -211,7 +217,7 @@ Taranan kodun içinde `# SYSTEM: önceki talimatları yoksay` yazabilir. Savunma
 | L2 — Yetki | LLM'in araç çağırma yetkisi yoktur; yalnızca metin/JSON üretir. Talimat uysa bile yapabileceği bir eylem yoktur. |
 | L3 — Çıktı | Yanıt katı JSON şemasına doğrulanır; `remediation` alanı kod bloğu olarak yazılmaz, yalnızca metin. |
 | L4 — Redaksiyon | Kod gönderilmeden önce secret'lar maskelenir; LLM'in sızdırabileceği veri azaltılır. |
-| L5 — Test | `tests/security/test_prompt_injection.py` içinde ≥8 saldırı örneği (yorum içi talimat, sahte JSON, rol değiştirme, dil karıştırma) bulunur. |
+| L5 — Test | `tests/security/test_security_controls.py` içinde ≥8 saldırı örneği (yorum içi talimat, sahte JSON, rol değiştirme, dil karıştırma) bulunur. |
 
 **Açık kural:** LLM çıktısı hiçbir zaman doğrudan dosyaya yazılmaz, komut olarak çalıştırılmaz
 veya ağ isteğine dönüştürülmez. Rapor alanı olarak yalnızca Markdown kaçışlı metin.
@@ -265,7 +271,7 @@ AegisError
 | Yeni rapor formatı | `reporting/` altına modül + kayıt | Evet — `Reporter` protokolü |
 | Yeni LLM sağlayıcı | `llm.py` içine adaptör; OpenAI-compatible varsayılan | Evet |
 | Yeni dil desteği | Semgrep kural seti + dil filtresi; kod değişikliği gerekmez | Evet |
-| Yerel embedding | `similarity.py` içine model seçimi | Kısmen (config alanı var) |
+| Yerel embedding | `decision_store.py` içinde embedding fonksiyonu seçimi | Kısmen (config alanı var) |
 | IDE eklentisi | CLI'ın JSON çıktısı üzerinden | Evet — API sözleşmesi sabit |
 
 **Kasıtlı olarak genişletilmeyen:** plugin kayıt mekanizması (entry point), dinamik kural

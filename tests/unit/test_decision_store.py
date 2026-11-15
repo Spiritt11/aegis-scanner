@@ -151,3 +151,99 @@ def test_upsert_deduplicates_identical_fingerprints(
     count = store.upsert_findings([f1, f2])
     assert count == 1
     assert list(fake_col.records.keys()) == ["sha256:dup"]
+
+
+class _FailingCollection(_FakeCollection):
+    def upsert(self, **kwargs: Any) -> None:
+        raise RuntimeError("disk full")
+
+
+def test_upsert_wraps_backend_write_errors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    store = DecisionStore(tmp_path / "chroma", enabled=True)
+    monkeypatch.setattr(store, "_get_collection", lambda: _FailingCollection())
+    with pytest.raises(EnrichmentError, match="yazımı başarısız"):
+        store.upsert_findings([_sample_finding()])
+    with pytest.raises(EnrichmentError, match="yazımı başarısız"):
+        store.rebuild_from_audit([{"fingerprint": "sha256:x", "verdict": "true_positive"}])
+
+
+def test_rebuild_keeps_latest_record_and_skips_incomplete(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_col = _FakeCollection()
+    store = DecisionStore(tmp_path / "chroma", enabled=True)
+    monkeypatch.setattr(store, "_get_collection", lambda: fake_col)
+    records = [
+        {"fingerprint": "sha256:a", "verdict": "true_positive", "rationale": "old"},
+        {"fingerprint": "sha256:a", "verdict": "false_positive", "rationale": "new"},
+        {"fingerprint": "", "verdict": "true_positive"},
+        {"fingerprint": "sha256:b", "verdict": None},
+    ]
+    assert store.rebuild_from_audit(records) == 1
+    assert fake_col.records["sha256:a"]["metadata"]["verdict"] == "false_positive"
+
+
+def test_disabled_store_is_noop(tmp_path: Path) -> None:
+    store = DecisionStore(tmp_path / "chroma", enabled=False)
+    assert store.upsert_findings([_sample_finding()]) == 0
+    assert store.query_similar("sqli", repo_id="sha256:repoA") == []
+    assert store.rebuild_from_audit([{"fingerprint": "x", "verdict": "true_positive"}]) == 0
+
+
+def test_stats_reports_missing_and_existing_index(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store_dir = tmp_path / "chroma"
+    store = DecisionStore(store_dir, enabled=True)
+    assert store.stats()["exists"] is False
+
+    store_dir.mkdir()
+    (store_dir / "data.bin").write_bytes(b"12345")
+    fake_col = _FakeCollection()
+    fake_col.records["sha256:1"] = {"document": "d", "metadata": {}}
+    monkeypatch.setattr(store, "_get_collection", lambda: fake_col)
+    stats = store.stats()
+    assert stats == {"exists": True, "count": 1, "size_bytes": 5, "path": str(store_dir)}
+
+    def _broken() -> Any:
+        raise EnrichmentError("corrupt")
+
+    monkeypatch.setattr(store, "_get_collection", _broken)
+    assert store.stats()["count"] == -1
+
+
+def test_get_collection_disables_telemetry_and_caches_handle(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sys
+    import types
+
+    created: list[dict[str, Any]] = []
+
+    class _Client:
+        def __init__(self, *, path: str, settings: Any = None) -> None:
+            created.append({"path": path, "settings": settings})
+
+        def get_or_create_collection(self, *, name: str) -> _FakeCollection:
+            return _FakeCollection()
+
+    chroma_mod = types.ModuleType("chromadb")
+    chroma_mod.PersistentClient = _Client  # type: ignore[attr-defined]
+    config_mod = types.ModuleType("chromadb.config")
+    config_mod.Settings = lambda **kw: kw  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "chromadb", chroma_mod)
+    monkeypatch.setitem(sys.modules, "chromadb.config", config_mod)
+    monkeypatch.delenv("ANONYMIZED_TELEMETRY", raising=False)
+
+    store = DecisionStore(tmp_path / "chroma", enabled=True)
+    first = store._get_collection()
+    second = store._get_collection()
+
+    assert first is second
+    assert len(created) == 1
+    assert created[0]["settings"] == {"anonymized_telemetry": False}
+    import os
+
+    assert os.environ["ANONYMIZED_TELEMETRY"] == "False"
+    store.clear()
+    assert store._collection is None

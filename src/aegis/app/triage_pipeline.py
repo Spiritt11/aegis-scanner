@@ -14,6 +14,7 @@ from aegis.detection import compute_repo_id
 from aegis.domain.enums import ScanMode, Severity, SeverityAdjustment, TriageStatus, Verdict
 from aegis.domain.errors import ConfigError, EnrichmentError, TargetError
 from aegis.domain.models import (
+    ANALYST_MODEL_ID,
     BudgetSummary,
     Evidence,
     Finding,
@@ -190,7 +191,7 @@ def run_triage(
                 confidence=1.0,
                 severity_adjustment=SeverityAdjustment.KEEP,
                 rationale=safe_rationale,
-                model_id="analyst",
+                model_id=ANALYST_MODEL_ID,
                 schema_ok=True,
             )
             active_audit.append(
@@ -201,7 +202,7 @@ def run_triage(
                     rule_id=f.rule_id,
                     verdict=request.verdict.value,
                     confidence=1.0,
-                    model_id="analyst",
+                    model_id=ANALYST_MODEL_ID,
                     prompt_hash="manual",
                     tokens=0,
                     cost_usd=0.0,

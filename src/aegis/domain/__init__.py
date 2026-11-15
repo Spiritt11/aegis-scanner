@@ -17,6 +17,7 @@ from aegis.domain.errors import (
     TargetError,
 )
 from aegis.domain.models import (
+    ANALYST_MODEL_ID,
     BudgetSummary,
     Evidence,
     Finding,
@@ -30,6 +31,7 @@ from aegis.domain.models import (
 )
 
 __all__ = [
+    "ANALYST_MODEL_ID",
     "AegisError",
     "BudgetSummary",
     "ConfigError",

@@ -74,6 +74,41 @@ def test_secret_redaction_masks_all_common_secrets() -> None:
     assert "[REDACTED:" in masked
 
 
+@pytest.mark.parametrize(
+    ("sample", "secret"),
+    [
+        ('KEY = "AIzaSyA1234567890abcdefghijklmnopqrstuv"', "AIzaSyA1234567890abcdef"),
+        ('SLACK = "xoxb-123456789012-abcdefghijkl"', "xoxb-123456789012"),
+        ('STRIPE = "sk_live_51Habcdefghijklmnop"', "sk_live_51Habcdefghijklmnop"),
+        ('GH = "github_pat_11ABCDEFG0123456789_abcdefghij"', "github_pat_11ABCDEFG"),
+        ('AWS = "ASIAIOSFODNN7EXAMPLE"', "ASIAIOSFODNN7EXAMPLE"),
+        ("DB = 'postgres://admin:hunter2pass@db.local:5432/app'", "hunter2pass"),
+        ("url = mysql+pymysql://root:S3cr3t!@localhost/db", "S3cr3t!"),
+        ('client_secret = "abcd-efgh-ijkl"', "abcd-efgh-ijkl"),
+        ('DB_PASSWORD: "letmein99"', "letmein99"),
+        ('AWS_SECRET_ACCESS_KEY = "wJalrXUtnFEMI/K7MDENG"', "wJalrXUtnFEMI"),
+        ('private_key = "MIIEvQIBADANBg"', "MIIEvQIBADANBg"),
+    ],
+)
+def test_secret_redaction_extended_patterns(sample: str, secret: str) -> None:
+    masked = redact(sample)
+    assert secret not in masked
+    assert "[REDACTED:" in masked
+
+
+@pytest.mark.parametrize(
+    "benign",
+    [
+        "url = 'https://example.com/path?q=1'",
+        "email = 'user@example.com'",
+        "password_hint = 'your pet name'",
+        "token_count = 42",
+    ],
+)
+def test_secret_redaction_leaves_benign_text_untouched(benign: str) -> None:
+    assert redact(benign) == benign
+
+
 def test_path_traversal_is_blocked(tmp_path: Path) -> None:
     with pytest.raises(TargetError, match="dışına çıkamaz"):
         resolve_targets(["../etc/passwd"], workspace_root=tmp_path)

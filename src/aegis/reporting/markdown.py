@@ -92,10 +92,10 @@ def render_markdown(result: ScanResult, *, include_false_positives: bool = False
         "",
     ]
 
-    prioritized = [f for f in result.findings if f.triage.verdict is not Verdict.FALSE_POSITIVE]
+    prioritized = [f for f in result.findings if not f.is_suppressed()]
     prioritized.sort(key=lambda f: (-f.effective_severity().rank, f.sort_key()))
 
-    false_positives = [f for f in result.findings if f.triage.verdict is Verdict.FALSE_POSITIVE]
+    false_positives = [f for f in result.findings if f.is_suppressed()]
 
     out.append("## Öncelikli Bulgular")
     out.append("")

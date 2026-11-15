@@ -8,7 +8,9 @@
    - Kod `<untrusted_code>...</untrusted_code>` bloğunda verilir ve içerideki `</untrusted_code>` kaçışları etkisizleştirilir (`&lt;/untrusted_code&gt;`).
    - LLM'in araç çağırma (tool-calling) yetkisi yoktur.
    - Çıktı Pydantic v2 JSON şeması ile doğrulanır; uymazsa bulgu `unverified` işaretlenir.
-4. **Severity bütünlüğü:** `high` ve `critical` önem dereceli bulgular LLM tarafından asla düşürülemez.
+4. **Severity bütünlüğü:** `high` ve `critical` önem dereceli bulgular LLM tarafından asla düşürülemez
+   ve `false_positive` ile bastırılamaz (`uncertain`'a çevrilir); yalnızca analist override'ı bastırabilir.
+   Koddaki "bu güvenli / iç araç" türü yorumlar prompt'ta kanıt sayılmaz.
 5. **Secret hijyeni:**
    - `aegis.toml` içinde `api_key`, `secret`, `password`, `token` alanları `ConfigError` ile reddedilir.
    - Tüm kod bağlamları ve gerekçeler LLM çağrısı ve audit log öncesinde `redact()` filtresinden geçer.

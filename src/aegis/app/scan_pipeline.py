@@ -65,7 +65,7 @@ def evaluate_fail_on(result: ScanResult, threshold: FailOnThreshold) -> int:
     if min_rank is None:
         return 0
     for finding in result.findings:
-        if finding.triage.verdict is Verdict.FALSE_POSITIVE:
+        if finding.is_suppressed():
             continue
         if finding.effective_severity().rank >= min_rank:
             return 1
