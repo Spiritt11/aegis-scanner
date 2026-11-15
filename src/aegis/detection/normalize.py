@@ -82,6 +82,7 @@ def normalize_semgrep_results(
         return []
 
     findings: list[Finding] = []
+    fp_counts: dict[str, int] = {}
     for item in results:
         if not isinstance(item, dict):
             continue
@@ -103,7 +104,14 @@ def normalize_semgrep_results(
         message = str(extra.get("message", "")).strip() or rule_id
         snippet = str(extra.get("lines", "")).strip()
         first_line = snippet.splitlines()[0] if snippet else ""
-        fingerprint = compute_fingerprint(rule_id, rel_file, first_line)
+        base_fp = compute_fingerprint(rule_id, rel_file, first_line)
+        occ = fp_counts.get(base_fp, 0)
+        fp_counts[base_fp] = occ + 1
+        fingerprint = (
+            base_fp
+            if occ == 0
+            else compute_fingerprint(rule_id, rel_file, first_line, occurrence=occ)
+        )
 
         meta = extra.get("metadata")
         meta_dict = meta if isinstance(meta, dict) else {}

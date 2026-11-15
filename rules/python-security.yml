@@ -1,0 +1,41 @@
+rules:
+  - id: aegis.python.security.eval-usage
+    languages: [python]
+    severity: ERROR
+    message: "Dynamic code execution with `eval()` on untrusted input can lead to RCE."
+    metadata:
+      cwe: "CWE-95"
+      owasp: "A03:2021 - Injection"
+    pattern: eval(...)
+
+  - id: aegis.python.security.exec-usage
+    languages: [python]
+    severity: ERROR
+    message: "Dynamic code execution with `exec()` on untrusted input can lead to RCE."
+    metadata:
+      cwe: "CWE-95"
+      owasp: "A03:2021 - Injection"
+    pattern: exec(...)
+
+  - id: aegis.python.security.subprocess-shell-true
+    languages: [python]
+    severity: ERROR
+    message: "Avoid `subprocess` with `shell=True`; pass an argument list with `shell=False`."
+    metadata:
+      cwe: "CWE-78"
+      owasp: "A03:2021 - Injection"
+    pattern-either:
+      - pattern: subprocess.run(..., shell=True, ...)
+      - pattern: subprocess.Popen(..., shell=True, ...)
+      - pattern: subprocess.call(..., shell=True, ...)
+
+  - id: aegis.python.security.pickle-loads
+    languages: [python]
+    severity: WARNING
+    message: "Deserializing untrusted data with `pickle` can execute arbitrary code."
+    metadata:
+      cwe: "CWE-502"
+      owasp: "A08:2021 - Software and Data Integrity Failures"
+    pattern-either:
+      - pattern: pickle.loads(...)
+      - pattern: pickle.load(...)

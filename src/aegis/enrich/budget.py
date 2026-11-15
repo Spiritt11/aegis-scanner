@@ -16,6 +16,7 @@ class BudgetGuard:
     max_tokens: int = 100_000
     tokens_used: int = 0
     cost_usd: float = 0.0
+    reserved_tokens: int = 0
     exceeded: bool = False
     _lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)
 
@@ -24,7 +25,8 @@ class BudgetGuard:
         async with self._lock:
             if self.exceeded:
                 return False
-            if self.max_tokens > 0 and (self.tokens_used + estimated_tokens) > self.max_tokens:
+            projected = self.tokens_used + self.reserved_tokens + estimated_tokens
+            if self.max_tokens > 0 and projected > self.max_tokens:
                 self.exceeded = True
                 return False
             if self.max_usd > 0 and self.cost_usd >= self.max_usd:
@@ -32,9 +34,30 @@ class BudgetGuard:
                 return False
             return True
 
-    async def record(self, tokens: int, cost_usd: float) -> None:
+    async def try_reserve(self, estimated_tokens: int) -> bool:
+        """Atomically reserve `estimated_tokens` before launching a concurrent LLM call."""
+        async with self._lock:
+            if self.exceeded:
+                return False
+            projected = self.tokens_used + self.reserved_tokens + max(0, estimated_tokens)
+            if self.max_tokens > 0 and projected > self.max_tokens:
+                self.exceeded = True
+                return False
+            if self.max_usd > 0 and self.cost_usd >= self.max_usd:
+                self.exceeded = True
+                return False
+            self.reserved_tokens += max(0, estimated_tokens)
+            return True
+
+    async def release_reservation(self, reserved: int) -> None:
+        """Release a previously reserved token amount without recording usage."""
+        async with self._lock:
+            self.reserved_tokens = max(0, self.reserved_tokens - max(0, reserved))
+
+    async def record(self, tokens: int, cost_usd: float, *, reserved: int = 0) -> None:
         """Record actual token and USD usage after an LLM call."""
         async with self._lock:
+            self.reserved_tokens = max(0, self.reserved_tokens - max(0, reserved))
             self.tokens_used += max(0, tokens)
             self.cost_usd += max(0.0, cost_usd)
             if (self.max_tokens > 0 and self.tokens_used >= self.max_tokens) or (

@@ -39,6 +39,14 @@ _SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
         ),
         r"\1\2[REDACTED:SECRET]\4",
     ),
+    (
+        re.compile(
+            r"(?i)\b([A-Za-z0-9_]*(?:api_?key|secret(?:_access)?_?key|secret|password|passwd"
+            r"|access_token|auth_token|private_key))"
+            r"(\s*[:=]\s*)(?![\"'\[\s]|(?:true|false|none|null)\b)([^\s\"'#;,\n]{4,})"
+        ),
+        r"\1\2[REDACTED:SECRET]",
+    ),
 )
 
 

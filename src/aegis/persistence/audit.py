@@ -32,6 +32,8 @@ class AuditRecord:
     language: str = ""
     semgrep_version: str = ""
     rationale: str = ""
+    severity_adjustment: str | None = None
+    remediation: str = ""
 
 
 class AuditLog:
@@ -79,7 +81,12 @@ class AuditLog:
     def latest_verified_by_fingerprint(
         self, *, model_id: str | None = None
     ) -> dict[str, dict[str, Any]]:
-        """Return latest verified (`true_positive`/`false_positive`) records by fingerprint."""
+        """Return latest verified (`true_positive`/`false_positive`) LLM cache records.
+
+        Analyst overrides (`model_id == "analyst"`) are intentionally excluded from
+        automatic cache reuse so a repository-committed `.aegis/audit` file cannot
+        silently suppress high/critical findings.
+        """
         cached: dict[str, dict[str, Any]] = {}
         for rec in self.iter_records():
             if not rec.get("schema_ok"):
@@ -87,7 +94,10 @@ class AuditLog:
             verdict = rec.get("verdict")
             if verdict not in ("true_positive", "false_positive"):
                 continue
-            if model_id is not None and rec.get("model_id") not in (model_id, "analyst"):
+            rec_model = rec.get("model_id")
+            if rec_model == "analyst":
+                continue
+            if model_id is not None and rec_model != model_id:
                 continue
             fp = rec.get("fingerprint")
             if isinstance(fp, str) and fp:

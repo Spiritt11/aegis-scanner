@@ -164,3 +164,32 @@ def test_estimate_cost_usd_varies_by_model() -> None:
     assert _estimate_cost_usd("claude-3-5-sonnet-latest", 1_000_000) == 6.00
     assert _estimate_cost_usd("claude-opus-4-20250514", 1_000_000) == 30.00
     assert _estimate_cost_usd("custom-unknown-model", 1_000_000) == 1.00
+
+
+@pytest.mark.parametrize(
+    "bad_payload",
+    [
+        {"choices": ["not-a-dict"]},
+        {"choices": [{"message": "not-a-dict"}]},
+        {"choices": [{"message": {"content": "{}"}}], "usage": {"total_tokens": "NaN"}},
+    ],
+)
+def test_openai_client_raises_enrichment_error_on_malformed_response(
+    monkeypatch: pytest.MonkeyPatch, bad_payload: dict[str, Any]
+) -> None:
+    import json
+
+    from aegis.domain.errors import EnrichmentError
+
+    orig_async_client = httpx.AsyncClient
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text=json.dumps(bad_payload))
+
+    monkeypatch.setattr(
+        "aegis.enrich.llm.httpx.AsyncClient",
+        lambda *a, **kw: orig_async_client(transport=httpx.MockTransport(_handler)),
+    )
+    client = OpenAICompatibleClient("gpt-4o-mini", api_key="sk-test")
+    with pytest.raises(EnrichmentError):
+        asyncio.run(client.complete_json("sys", "usr", {}))

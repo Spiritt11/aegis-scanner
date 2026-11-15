@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -67,7 +68,9 @@ class SemgrepRunner:
                 check=False,
             )
         except subprocess.TimeoutExpired as exc:
-            raise ScannerError(f"Semgrep kural doğrulaması zaman aşımına uğradı ({timeout_sec} sn).") from exc
+            raise ScannerError(
+                f"Semgrep kural doğrulaması zaman aşımına uğradı ({timeout_sec} sn)."
+            ) from exc
         except OSError as exc:
             raise ScannerError(f"Semgrep çalıştırılamadı: {exc}") from exc
 
@@ -83,7 +86,13 @@ class SemgrepRunner:
         timeout_sec: int,
     ) -> dict[str, Any]:
         args: list[str] = [exe, "scan", "--json", "--quiet", "--config", config_arg]
+        if not self._allow_network:
+            args.extend(["--metrics", "off"])
         args.extend(str(f) for f in batch)
+
+        env: dict[str, str] | None = None
+        if not self._allow_network:
+            env = {**os.environ, "SEMGREP_SEND_METRICS": "off"}
 
         try:
             proc = subprocess.run(  # noqa: S603
@@ -92,6 +101,7 @@ class SemgrepRunner:
                 capture_output=True,
                 text=True,
                 timeout=timeout_sec,
+                env=env,
                 check=False,
             )
         except subprocess.TimeoutExpired as exc:

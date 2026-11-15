@@ -126,7 +126,10 @@ class DecisionStore:
                 "model_id": f.triage.model_id or "",
                 "semgrep_version": f.metadata.semgrep_version,
             }
-            deduped[f.fingerprint] = (doc, meta)
+            doc_id = (
+                f"{f.metadata.repo_id}:{f.fingerprint}" if f.metadata.repo_id else f.fingerprint
+            )
+            deduped[doc_id] = (doc, meta)
 
         ids = list(deduped.keys())
         documents = [pair[0] for pair in deduped.values()]
@@ -180,10 +183,12 @@ class DecisionStore:
         for rec in reversed(records):
             fp = str(rec.get("fingerprint", ""))
             verdict = rec.get("verdict")
-            if not fp or fp in seen or not verdict:
+            repo_id = str(rec.get("repo_id", ""))
+            doc_id = f"{repo_id}:{fp}" if repo_id else fp
+            if not fp or doc_id in seen or not verdict:
                 continue
-            seen.add(fp)
-            ids.append(fp)
+            seen.add(doc_id)
+            ids.append(doc_id)
             documents.append(
                 f"[{rec.get('rule_id', '')}] {rec.get('file_path', '')} "
                 f"-> {verdict}: {rec.get('rationale', '')}"
