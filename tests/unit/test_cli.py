@@ -115,7 +115,7 @@ def test_cli_rules_and_audit_prune(tmp_path: Path, monkeypatch: pytest.MonkeyPat
 def test_cli_scan_writes_output_and_enforces_fail_on(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("aegis.cli.run_scan", lambda cfg, req: _sample_result())
+    monkeypatch.setattr("aegis.cli.run_scan", lambda cfg, req, **kwargs: _sample_result())
     out_file = tmp_path / "reports" / "out.json"
 
     res = runner.invoke(

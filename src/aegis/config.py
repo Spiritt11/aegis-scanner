@@ -45,8 +45,9 @@ class TriageConfig(_StrictModel):
     provider: Literal["openai", "anthropic", "ollama"] = "openai"
     model: str = "gpt-4o-mini"
     max_context_lines: int = Field(default=200, ge=10, le=500)
-    jobs: int = Field(default=4, ge=1, le=32)
+    jobs: int = Field(default=2, ge=1, le=32)
     min_confidence: float = Field(default=0.6, ge=0.0, le=1.0)
+    lang: Literal["en", "tr"] = "en"
 
 
 class BudgetConfig(_StrictModel):

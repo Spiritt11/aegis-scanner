@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Annotated
 
 import typer
+from rich.console import Console
 
 from aegis import __version__
 from aegis.app import ScanRequest, TriageRequest, evaluate_fail_on, run_scan, run_triage
@@ -58,6 +59,8 @@ def scan(
     budget_tokens: Annotated[
         int | None, typer.Option("--budget-tokens", help="Token bütçe sınırı.")
     ] = None,
+    no_cache: Annotated[bool, typer.Option("--no-cache", help="Audit önbelleğini atla.")] = False,
+    lang: Annotated[str | None, typer.Option("--lang", help="Triyaj dili (en|tr).")] = None,
     quiet: Annotated[bool, typer.Option("--quiet", "-q", help="Yalnızca rapor çıktısı.")] = False,
 ) -> None:
     """Verilen hedefleri tara ve rapor üret."""
@@ -74,8 +77,12 @@ def scan(
             jobs=jobs,
             budget_usd=budget_usd,
             budget_tokens=budget_tokens,
+            no_cache=no_cache,
+            lang=lang,
         )
-        result = run_scan(cfg, req)
+        err_console = Console(stderr=True)
+        progress_cb = None if quiet else (lambda msg: err_console.print(f"[dim]{msg}[/dim]"))
+        result = run_scan(cfg, req, on_progress=progress_cb)
         report_fmt = fmt or cfg.report.format
         rendered = render_report(
             result,

@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from aegis import __version__
 from aegis.config import AegisConfig
@@ -50,6 +52,8 @@ class ScanRequest:
     jobs: int | None = None
     budget_usd: float | None = None
     budget_tokens: int | None = None
+    no_cache: bool = False
+    lang: str | None = None
 
 
 def evaluate_fail_on(result: ScanResult, threshold: FailOnThreshold) -> int:
@@ -87,6 +91,19 @@ def _build_summary(findings: list[Finding]) -> ScanSummary:
     return ScanSummary(total=len(findings), by_severity=by_sev, by_verdict=by_verdict)
 
 
+def _verdict_from_cache(rec: dict[str, Any]) -> TriageVerdict:
+    verdict_str = str(rec["verdict"])
+    conf_val = rec.get("confidence")
+    return TriageVerdict(
+        status=TriageStatus.TRIAGED,
+        verdict=Verdict(verdict_str),
+        confidence=float(conf_val) if conf_val is not None else None,
+        rationale=str(rec.get("rationale", "")),
+        model_id=str(rec["model_id"]) if rec.get("model_id") else None,
+        schema_ok=True,
+    )
+
+
 async def _enrich_findings(
     findings: list[Finding],
     *,
@@ -95,13 +112,18 @@ async def _enrich_findings(
     client: LLMClient,
     budget: BudgetGuard,
     jobs: int,
+    lang: str,
     store: DecisionStore | None,
     audit_log: AuditLog,
     warnings: list[str],
+    on_progress: Callable[[str], None] | None = None,
 ) -> None:
     sem = asyncio.Semaphore(max(1, jobs))
+    total = len(findings)
+    completed = 0
 
     async def _process(finding: Finding) -> None:
+        nonlocal completed
         async with sem:
             similar: list[str] = []
             if store is not None:
@@ -127,8 +149,16 @@ async def _enrich_findings(
                 budget=budget,
                 min_confidence=config.triage.min_confidence,
                 similar_decisions=similar,
+                lang=lang,
             )
             finding.triage = outcome.verdict
+            completed += 1
+            if on_progress is not None:
+                on_progress(
+                    f"Triyaj [{completed}/{total}]: "
+                    f"{finding.location.file}:{finding.location.start_line} "
+                    f"-> {finding.triage.status.value}"
+                )
 
             audit_log.append(
                 AuditRecord(
@@ -169,6 +199,7 @@ def run_scan(
     store: DecisionStore | None = None,
     audit_log: AuditLog | None = None,
     scanned_at: str | None = None,
+    on_progress: Callable[[str], None] | None = None,
 ) -> ScanResult:
     """Execute the full Aegis scan pipeline."""
     t0 = time.monotonic()
@@ -187,6 +218,8 @@ def run_scan(
 
     scanner = backend or SemgrepRunner()
     semgrep_version = scanner.get_version()
+    if on_progress is not None:
+        on_progress(f"Semgrep ({semgrep_version}) taranıyor: {len(resolution.files)} dosya...")
     rules_dir = request.rules_dir or (resolution.root / config.scan.rules_dir)
     raw_output = scanner.scan(
         resolution.files,
@@ -202,6 +235,8 @@ def run_scan(
         repo_id=repo_id,
         root=resolution.root,
     )
+    if on_progress is not None:
+        on_progress(f"Semgrep tamamlandı: {len(findings)} bulgu bulundu.")
 
     budget = BudgetGuard(
         max_usd=request.budget_usd if request.budget_usd is not None else config.budget.usd,
@@ -248,20 +283,44 @@ def run_scan(
                 enabled=config.store.enabled,
             )
             active_audit = audit_log or AuditLog(resolution.root / ".aegis" / "audit")
-            jobs = request.jobs if request.jobs is not None else config.triage.jobs
-            asyncio.run(
-                _enrich_findings(
-                    findings,
-                    root=resolution.root,
-                    config=config,
-                    client=client,
-                    budget=budget,
-                    jobs=jobs,
-                    store=active_store,
-                    audit_log=active_audit,
-                    warnings=warnings,
+
+            pending = findings
+            if not request.no_cache:
+                cached_map = active_audit.latest_verified_by_fingerprint(model_id=used_model)
+                uncached: list[Finding] = []
+                cache_hits = 0
+                for f in findings:
+                    if f.fingerprint in cached_map:
+                        f.triage = _verdict_from_cache(cached_map[f.fingerprint])
+                        cache_hits += 1
+                    else:
+                        uncached.append(f)
+                pending = uncached
+                if cache_hits and on_progress is not None:
+                    on_progress(f"Önbellekten {cache_hits} bulgu geri getirildi.")
+
+            if pending:
+                jobs = request.jobs if request.jobs is not None else config.triage.jobs
+                lang = request.lang or config.triage.lang
+                if on_progress is not None:
+                    on_progress(
+                        f"{len(pending)} bulgu LLM ({used_model}, jobs={jobs}) ile triyajlanıyor..."
+                    )
+                asyncio.run(
+                    _enrich_findings(
+                        pending,
+                        root=resolution.root,
+                        config=config,
+                        client=client,
+                        budget=budget,
+                        jobs=jobs,
+                        lang=lang,
+                        store=active_store,
+                        audit_log=active_audit,
+                        warnings=warnings,
+                        on_progress=on_progress,
+                    )
                 )
-            )
             try:
                 active_store.upsert_findings(findings)
             except EnrichmentError as exc:

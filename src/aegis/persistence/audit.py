@@ -76,6 +76,24 @@ class AuditLog:
                     records.append(item)
         return records
 
+    def latest_verified_by_fingerprint(
+        self, *, model_id: str | None = None
+    ) -> dict[str, dict[str, Any]]:
+        """Return latest verified (`true_positive`/`false_positive`) records by fingerprint."""
+        cached: dict[str, dict[str, Any]] = {}
+        for rec in self.iter_records():
+            if not rec.get("schema_ok"):
+                continue
+            verdict = rec.get("verdict")
+            if verdict not in ("true_positive", "false_positive"):
+                continue
+            if model_id is not None and rec.get("model_id") not in (model_id, "analyst"):
+                continue
+            fp = rec.get("fingerprint")
+            if isinstance(fp, str) and fp:
+                cached[fp] = rec
+        return cached
+
     def prune(self, before_date: date) -> int:
         """Delete audit files strictly older than `before_date`. Returns deleted file count."""
         if not self._dir.exists():

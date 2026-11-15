@@ -119,3 +119,50 @@ def test_online_scan_triages_and_writes_audit_log(tmp_path: Path) -> None:
     assert statuses["app/db.py"] is TriageStatus.UNVERIFIED
     assert res.findings[0].triage.verdict is Verdict.TRUE_POSITIVE
     assert len(audit.iter_records()) == 2
+
+
+def test_audit_cache_reuses_triaged_findings_and_reports_progress(tmp_path: Path) -> None:
+    root = _setup_sample_workspace(tmp_path)
+    raw = json.loads(
+        Path("tests/fixtures/semgrep/sample_findings.json").read_text(encoding="utf-8")
+    )
+    cfg = AegisConfig()
+
+    valid_json = json.dumps(
+        {
+            "verdict": "true_positive",
+            "confidence": 0.9,
+            "cwe": "CWE-89",
+            "severity_adjustment": "keep",
+            "rationale": "Cached rationale",
+            "evidence": [],
+            "remediation": "Use parameterized query.",
+        }
+    )
+    audit = AuditLog(root / ".aegis" / "audit")
+    store = DecisionStore(root / ".aegis" / "chroma", enabled=False)
+
+    # First run populates audit cache
+    run_scan(
+        cfg,
+        ScanRequest(targets=["app"], workspace_root=root, lang="tr"),
+        backend=_FakeSemgrep(raw),
+        llm_client=_FakeLLM([valid_json, valid_json]),
+        store=store,
+        audit_log=audit,
+    )
+
+    # Second run with empty LLM responses should hit cache with 0 tokens
+    progress_msgs: list[str] = []
+    res2 = run_scan(
+        cfg,
+        ScanRequest(targets=["app"], workspace_root=root),
+        backend=_FakeSemgrep(raw),
+        llm_client=_FakeLLM([]),
+        store=store,
+        audit_log=audit,
+        on_progress=progress_msgs.append,
+    )
+    assert res2.run.budget.tokens_used == 0
+    assert all(f.triage.status is TriageStatus.TRIAGED for f in res2.findings)
+    assert any("Önbellekten 2 bulgu geri getirildi" in m for m in progress_msgs)

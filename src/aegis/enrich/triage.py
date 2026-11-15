@@ -61,6 +61,8 @@ def build_triage_prompts(
     finding: Finding,
     code_context: str,
     similar_decisions: list[str] | None = None,
+    *,
+    lang: str = "en",
 ) -> tuple[str, str]:
     """Build `(system, user)` prompts with secret redaction and untrusted-code framing."""
     safe_context = _neutralize_delimiters(redact(code_context))
@@ -72,6 +74,8 @@ def build_triage_prompts(
         joined = "\n".join(f"- {redact(item)}" for item in similar_decisions[:3])
         similar_block = f"\nPast similar decisions (for consistency):\n{joined}\n"
 
+    lang_instruction = "\nWrite 'rationale' and 'remediation' in Turkish.\n" if lang == "tr" else ""
+
     loc = finding.location
     user_prompt = (
         f"Finding:\n"
@@ -80,7 +84,7 @@ def build_triage_prompts(
         f"- cwe: {finding.cwe or 'unknown'}\n"
         f"- file: {loc.file}:{loc.start_line}-{loc.end_line}\n"
         f"- message: {safe_message}\n"
-        f"{similar_block}\n"
+        f"{similar_block}{lang_instruction}\n"
         f"<untrusted_code>\n{safe_context}\n</untrusted_code>\n\n"
         f"Required JSON schema:\n{schema_json}"
     )
@@ -95,9 +99,12 @@ async def triage_finding(
     budget: BudgetGuard,
     min_confidence: float = 0.6,
     similar_decisions: list[str] | None = None,
+    lang: str = "en",
 ) -> TriageOutcome:
     """Triage a single `Finding` via `LLMClient` with strict schema & budget enforcement."""
-    system_prompt, user_prompt = build_triage_prompts(finding, code_context, similar_decisions)
+    system_prompt, user_prompt = build_triage_prompts(
+        finding, code_context, similar_decisions, lang=lang
+    )
     prompt_hash = (
         f"sha256:{hashlib.sha256(user_prompt.encode('utf-8', errors='replace')).hexdigest()}"
     )
