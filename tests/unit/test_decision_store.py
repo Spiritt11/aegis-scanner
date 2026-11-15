@@ -137,3 +137,17 @@ def test_store_raises_enrichment_error_when_chromadb_missing(
     store = DecisionStore(tmp_path / "chroma", enabled=True)
     with pytest.raises(EnrichmentError, match="ChromaDB kurulu değil"):
         store.query_similar("sqli", repo_id="sha256:repoA")
+
+
+def test_upsert_deduplicates_identical_fingerprints(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_col = _FakeCollection()
+    store = DecisionStore(tmp_path / "chroma", enabled=True)
+    monkeypatch.setattr(store, "_get_collection", lambda: fake_col)
+
+    f1 = _sample_finding(fp="sha256:dup")
+    f2 = _sample_finding(fp="sha256:dup")
+    count = store.upsert_findings([f1, f2])
+    assert count == 1
+    assert list(fake_col.records.keys()) == ["sha256:dup"]

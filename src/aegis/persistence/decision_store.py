@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+import os
 import shutil
 from pathlib import Path
 from typing import Any
@@ -20,10 +22,15 @@ class DecisionStore:
     def __init__(self, store_path: Path = Path(".aegis/chroma"), *, enabled: bool = True) -> None:
         self._path = store_path
         self._enabled = enabled
+        self._collection: Any = None
 
     def _get_collection(self) -> Any:
         if not self._enabled:
             return None
+        if self._collection is not None:
+            return self._collection
+        os.environ.setdefault("ANONYMIZED_TELEMETRY", "False")
+        logging.getLogger("chromadb.telemetry.product.posthog").setLevel(logging.CRITICAL)
         try:
             import chromadb  # type: ignore[import-not-found]
         except ImportError as exc:
@@ -31,8 +38,17 @@ class DecisionStore:
 
         try:
             self._path.mkdir(parents=True, exist_ok=True)
-            client = chromadb.PersistentClient(path=str(self._path))
-            return client.get_or_create_collection(name=_COLLECTION_NAME)
+            try:
+                from chromadb.config import Settings  # type: ignore[import-not-found]
+
+                client = chromadb.PersistentClient(
+                    path=str(self._path),
+                    settings=Settings(anonymized_telemetry=False),
+                )
+            except ImportError:
+                client = chromadb.PersistentClient(path=str(self._path))
+            self._collection = client.get_or_create_collection(name=_COLLECTION_NAME)
+            return self._collection
         except Exception as exc:
             raise EnrichmentError(f"ChromaDB açılamadı ({self._path}): {exc}") from exc
 
@@ -86,39 +102,42 @@ class DecisionStore:
         if collection is None:
             return 0
 
-        ids: list[str] = []
-        documents: list[str] = []
-        metadatas: list[dict[str, Any]] = []
-
+        deduped: dict[str, tuple[str, dict[str, Any]]] = {}
         for f in triaged:
             assert f.triage.verdict is not None
-            ids.append(f.fingerprint)
-            documents.append(
+            doc = (
                 f"[{f.rule_id}] {f.location.file}:{f.location.start_line} "
                 f"-> {f.triage.verdict.value}: {f.triage.rationale}"
             )
-            metadatas.append(
-                {
-                    "rule_id": f.rule_id,
-                    "cwe": f.cwe or "",
-                    "severity": f.severity.value,
-                    "file_path": f.location.file,
-                    "language": f.language,
-                    "verdict": f.triage.verdict.value,
-                    "confidence": float(f.triage.confidence or 0.0),
-                    "repo_id": f.metadata.repo_id,
-                    "schema_version": _SCHEMA_VERSION,
-                    "created_at": f.metadata.scanned_at,
-                    "model_id": f.triage.model_id or "",
-                    "semgrep_version": f.metadata.semgrep_version,
-                }
-            )
+            meta = {
+                "rule_id": f.rule_id,
+                "cwe": f.cwe or "",
+                "severity": f.severity.value,
+                "file_path": f.location.file,
+                "language": f.language,
+                "verdict": f.triage.verdict.value,
+                "confidence": float(f.triage.confidence or 0.0),
+                "repo_id": f.metadata.repo_id,
+                "schema_version": _SCHEMA_VERSION,
+                "created_at": f.metadata.scanned_at,
+                "model_id": f.triage.model_id or "",
+                "semgrep_version": f.metadata.semgrep_version,
+            }
+            deduped[f.fingerprint] = (doc, meta)
 
-        collection.upsert(ids=ids, documents=documents, metadatas=metadatas)
+        ids = list(deduped.keys())
+        documents = [pair[0] for pair in deduped.values()]
+        metadatas = [pair[1] for pair in deduped.values()]
+
+        try:
+            collection.upsert(ids=ids, documents=documents, metadatas=metadatas)
+        except Exception as exc:
+            raise EnrichmentError(f"ChromaDB yazımı başarısız ({self._path}): {exc}") from exc
         return len(ids)
 
     def clear(self) -> None:
         """Remove local ChromaDB directory (audit log is preserved)."""
+        self._collection = None
         if self._path.exists():
             shutil.rmtree(self._path)
 
