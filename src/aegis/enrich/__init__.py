@@ -1,7 +1,7 @@
 """LLM enrichment, secret redaction, context extraction, and budget control."""
 
 from aegis.enrich.budget import BudgetGuard
-from aegis.enrich.context import extract_context
+from aegis.enrich.context import extract_context, extract_project_runtime_info
 from aegis.enrich.llm import LLMClient, LLMResult, build_llm_client
 from aegis.enrich.redact import redact
 from aegis.enrich.schemas import TriageEvidenceSchema, TriageResponseSchema
@@ -17,6 +17,7 @@ __all__ = [
     "build_llm_client",
     "build_triage_prompts",
     "extract_context",
+    "extract_project_runtime_info",
     "redact",
     "triage_finding",
 ]

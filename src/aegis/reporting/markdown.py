@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from aegis.domain.enums import Verdict
+from aegis.domain.enums import TriageStatus, Verdict
 from aegis.domain.models import Finding, ScanResult
 
 
@@ -18,21 +18,47 @@ def escape_markdown(text: str) -> str:
     )
 
 
+def _short_text(text: str, limit: int = 90) -> str:
+    """Compact long single-line text for summary tables and headings."""
+    clean = " ".join(text.split())
+    if len(clean) <= limit:
+        return clean
+    return f"{clean[: limit - 1].rstrip()}…"
+
+
+def _format_triage_badge(finding: Finding) -> str:
+    status = finding.triage.status
+    verdict = finding.triage.verdict
+    conf = finding.triage.confidence
+    conf_str = f", güven: {conf:.2f}" if conf is not None else ""
+    if status is TriageStatus.SKIPPED:
+        return "AI Atlandı"
+    if status is TriageStatus.UNVERIFIED:
+        return "Doğrulanamadı"
+    if verdict is Verdict.TRUE_POSITIVE:
+        return f"Gerçek Açık{conf_str}"
+    if verdict is Verdict.FALSE_POSITIVE:
+        return f"Yanlış Pozitif{conf_str}"
+    if verdict is Verdict.UNCERTAIN:
+        return f"Şüpheli{conf_str}"
+    return status.value
+
+
+def _short_rule(rule_id: str) -> str:
+    parts = rule_id.split(".")
+    return parts[-1] if parts else rule_id
+
+
 def _format_finding_block(finding: Finding) -> list[str]:
     eff = finding.effective_severity().value.upper()
     loc = f"{finding.location.file}:{finding.location.start_line}"
     lines = [
-        f"### [{eff}] {escape_markdown(finding.title)}",
-        f"- **Kural:** `{escape_markdown(finding.rule_id)}`",
+        f"### [{eff}] {escape_markdown(_short_text(finding.title, 100))}",
         f"- **Konum:** `{escape_markdown(loc)}`",
+        f"- **Kural:** `{escape_markdown(finding.rule_id)}`",
         f"- **CWE:** {escape_markdown(finding.cwe or '—')}",
-        f"- **Triyaj:** `{finding.triage.status.value}`"
-        + (
-            f" (`{finding.triage.verdict.value}`, güven: {finding.triage.confidence:.2f})"
-            if finding.triage.verdict and finding.triage.confidence is not None
-            else ""
-        ),
-        f"- **Açıklama:** {escape_markdown(finding.message)}",
+        f"- **Durum:** {_format_triage_badge(finding)}",
+        f"- **Açıklama:** {escape_markdown(_short_text(finding.message, 260))}",
     ]
     if finding.triage.rationale:
         lines.append(f"- **Gerekçe:** {escape_markdown(finding.triage.rationale)}")
@@ -44,6 +70,7 @@ def _format_finding_block(finding: Finding) -> list[str]:
 
 def render_markdown(result: ScanResult, *, include_false_positives: bool = False) -> str:
     """Render `ScanResult` as human-readable Markdown."""
+    bv = result.summary.by_verdict
     out: list[str] = [
         "# Aegis Scanner Raporu",
         "",
@@ -58,6 +85,10 @@ def render_markdown(result: ScanResult, *, include_false_positives: bool = False
         f"{result.summary.by_severity.get('high', 0)} |",
         f"| Medium / Low | {result.summary.by_severity.get('medium', 0)} / "
         f"{result.summary.by_severity.get('low', 0)} |",
+        f"| AI Triyaj (Gerçek / Şüpheli / Yanlış Pozitif) | "
+        f"{bv.get('true_positive', 0)} / {bv.get('uncertain', 0)} / "
+        f"{bv.get('false_positive', 0)} |",
+        f"| Doğrulanamadı / Atlandı | {bv.get('unverified', 0)} / {bv.get('skipped', 0)} |",
         "",
     ]
 
@@ -72,6 +103,21 @@ def render_markdown(result: ScanResult, *, include_false_positives: bool = False
         out.append("Öncelikli bulgu bulunamadı.")
         out.append("")
     else:
+        out.extend(
+            [
+                "| Önem | Konum | Kural | Durum |",
+                "|---|---|---|---|",
+            ]
+        )
+        for finding in prioritized:
+            eff = finding.effective_severity().value.upper()
+            loc = f"{finding.location.file}:{finding.location.start_line}"
+            out.append(
+                f"| **{eff}** | `{escape_markdown(loc)}` | "
+                f"`{escape_markdown(_short_rule(finding.rule_id))}` | "
+                f"{_format_triage_badge(finding)} |"
+            )
+        out.append("")
         for finding in prioritized:
             out.extend(_format_finding_block(finding))
 

@@ -124,9 +124,15 @@ def _load_dotenv_if_present(dotenv_path: Path = Path(".env")) -> None:
             os.environ[key] = val
 
 
+def _global_dotenv_path() -> Path:
+    """Return user-level global `.env` path (`~/.config/aegis/.env`)."""
+    return Path.home() / ".config" / "aegis" / ".env"
+
+
 def load_config(config_path: Path | None = None) -> AegisConfig:
     """Load configuration from `aegis.toml` (if present) and `AEGIS_*` env vars."""
-    _load_dotenv_if_present()
+    _load_dotenv_if_present(Path(".env"))
+    _load_dotenv_if_present(_global_dotenv_path())
     raw_data: dict[str, object] = {}
 
     if config_path is not None:

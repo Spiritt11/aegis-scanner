@@ -33,6 +33,7 @@ from aegis.enrich import (
     LLMClient,
     build_llm_client,
     extract_context,
+    extract_project_runtime_info,
     triage_finding,
 )
 from aegis.persistence import AuditLog, AuditRecord, DecisionStore
@@ -54,6 +55,8 @@ class ScanRequest:
     budget_tokens: int | None = None
     no_cache: bool = False
     lang: str | None = None
+    exclude_tests: bool = False
+    exclude_vendor: bool = False
 
 
 def evaluate_fail_on(result: ScanResult, threshold: FailOnThreshold) -> int:
@@ -119,6 +122,7 @@ async def _enrich_findings(
     on_progress: Callable[[str], None] | None = None,
 ) -> None:
     sem = asyncio.Semaphore(max(1, jobs))
+    runtime_info = extract_project_runtime_info(root)
     total = len(findings)
     completed = 0
 
@@ -150,6 +154,7 @@ async def _enrich_findings(
                 min_confidence=config.triage.min_confidence,
                 similar_decisions=similar,
                 lang=lang,
+                runtime_info=runtime_info,
             )
             finding.triage = outcome.verdict
             completed += 1
@@ -210,6 +215,8 @@ def run_scan(
         workspace_root=request.workspace_root,
         languages=config.scan.languages,
         exclude=config.scan.exclude,
+        exclude_tests=request.exclude_tests,
+        exclude_vendor=request.exclude_vendor,
         max_file_size_kb=config.scan.max_file_size_kb,
         changed_only=request.changed_only,
         baseline=request.baseline,

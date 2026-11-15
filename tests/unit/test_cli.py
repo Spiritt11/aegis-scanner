@@ -146,3 +146,79 @@ def test_cli_index_stats_and_clear(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     res_clear = runner.invoke(app, ["index", "clear"])
     assert res_clear.exit_code == 0
     assert "temizlendi" in res_clear.stdout
+
+
+def test_resolve_targets_exclude_tests(tmp_path: Path) -> None:
+    from aegis.detection.runner import resolve_targets
+
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "app.py").write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / "src" / "app.test.ts").write_text("test('x', () => {})\n", encoding="utf-8")
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_app.py").write_text("def test_x(): pass\n", encoding="utf-8")
+
+    with_tests = resolve_targets(["."], workspace_root=tmp_path, exclude_tests=False)
+    assert len(with_tests.files) == 3
+
+    without_tests = resolve_targets(["."], workspace_root=tmp_path, exclude_tests=True)
+    assert [f.name for f in without_tests.files] == ["app.py"]
+
+
+def test_cli_scan_forwards_exclude_tests(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured: dict[str, object] = {}
+
+    def _fake_run_scan(cfg: object, req: object, **kwargs: object) -> ScanResult:
+        captured["exclude_tests"] = getattr(req, "exclude_tests", None)
+        captured["exclude_vendor"] = getattr(req, "exclude_vendor", None)
+        return _sample_result()
+
+    monkeypatch.setattr("aegis.cli.run_scan", _fake_run_scan)
+    res = runner.invoke(
+        app, ["scan", "src", "--no-llm", "--exclude-tests", "--exclude-vendor", "--quiet"]
+    )
+    assert res.exit_code == 0
+    assert captured["exclude_tests"] is True
+    assert captured["exclude_vendor"] is True
+
+
+def test_resolve_targets_exclude_vendor(tmp_path: Path) -> None:
+    from aegis.detection.runner import resolve_targets
+
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "main.js").write_text("const x = 1;\n", encoding="utf-8")
+    (tmp_path / "src" / "htmx.min.js").write_text("/* min */\n", encoding="utf-8")
+    (tmp_path / "web" / "static" / "vendor").mkdir(parents=True)
+    (tmp_path / "web" / "static" / "vendor" / "alpine.js").write_text(
+        "var a=1;\n", encoding="utf-8"
+    )
+
+    with_vendor = resolve_targets(["."], workspace_root=tmp_path, exclude_vendor=False)
+    assert len(with_vendor.files) == 3
+
+    without_vendor = resolve_targets(["."], workspace_root=tmp_path, exclude_vendor=True)
+    assert [f.name for f in without_vendor.files] == ["main.js"]
+
+
+def test_load_config_uses_global_dotenv_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from aegis.config import load_config
+
+    work = tmp_path / "repo"
+    work.mkdir()
+    (work / ".env").write_text("AEGIS_LLM_MODEL=local-model\n", encoding="utf-8")
+
+    global_env = tmp_path / "global.env"
+    global_env.write_text(
+        "AEGIS_LLM_MODEL=global-model\nAEGIS_ALLOW_NETWORK=true\n",
+        encoding="utf-8",
+    )
+
+    monkeypatch.chdir(work)
+    monkeypatch.delenv("AEGIS_LLM_MODEL", raising=False)
+    monkeypatch.delenv("AEGIS_ALLOW_NETWORK", raising=False)
+    monkeypatch.setattr("aegis.config._global_dotenv_path", lambda: global_env)
+
+    cfg = load_config()
+    assert cfg.triage.model == "local-model"
+    assert cfg.security.allow_network is True

@@ -30,7 +30,7 @@ class LLMClient(Protocol):
         system: str,
         user: str,
         schema: dict[str, Any],
-        max_tokens: int = 1500,
+        max_tokens: int = 4096,
     ) -> LLMResult: ...
 
 
@@ -41,13 +41,39 @@ def _estimate_cost_usd(model_id: str, total_tokens: int) -> float:
     return round((total_tokens / 1_000_000) * 0.30, 6)
 
 
+_MAX_RETRY_DELAY_SEC = 30.0
+
+
+def _parse_retry_after(raw_value: str | None) -> float | None:
+    """Parse numeric `Retry-After` header in seconds, clamped to `_MAX_RETRY_DELAY_SEC`."""
+    if not raw_value:
+        return None
+    try:
+        seconds = float(raw_value.strip())
+    except ValueError:
+        return None
+    if seconds <= 0:
+        return None
+    return min(seconds, _MAX_RETRY_DELAY_SEC)
+
+
+def _retry_delay_seconds(attempt: int, exc: Exception) -> float:
+    """Compute retry backoff, honoring `Retry-After` on HTTP 429 responses."""
+    if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 429:
+        retry_after = _parse_retry_after(exc.response.headers.get("Retry-After"))
+        if retry_after is not None:
+            return retry_after
+        return float(min(_MAX_RETRY_DELAY_SEC, 2.0 * (2**attempt)))
+    return float(min(15.0, 1.0 * (2**attempt)))
+
+
 async def _post_with_retries(
     url: str,
     *,
     headers: dict[str, str],
     payload: dict[str, Any],
     timeout_sec: float = 60.0,
-    max_retries: int = 2,
+    max_retries: int = 3,
 ) -> dict[str, Any]:
     last_exc: Exception | None = None
     async with httpx.AsyncClient(timeout=timeout_sec) as client:
@@ -68,7 +94,7 @@ async def _post_with_retries(
             except (httpx.HTTPError, ValueError) as exc:
                 last_exc = exc
                 if attempt < max_retries:
-                    await asyncio.sleep(0.5 * (2**attempt))
+                    await asyncio.sleep(_retry_delay_seconds(attempt, exc))
                     continue
                 break
     err_detail = f"{type(last_exc).__name__}: {last_exc}" if last_exc else "bilinmeyen hata"
@@ -94,7 +120,7 @@ class OpenAICompatibleClient:
         system: str,
         user: str,
         schema: dict[str, Any],
-        max_tokens: int = 1500,
+        max_tokens: int = 4096,
     ) -> LLMResult:
         headers: dict[str, str] = {"Content-Type": "application/json"}
         if self._api_key:
@@ -148,7 +174,7 @@ class AnthropicClient:
         system: str,
         user: str,
         schema: dict[str, Any],
-        max_tokens: int = 1500,
+        max_tokens: int = 4096,
     ) -> LLMResult:
         headers = {
             "Content-Type": "application/json",

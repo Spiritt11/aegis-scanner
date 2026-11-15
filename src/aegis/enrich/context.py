@@ -2,9 +2,39 @@
 
 from __future__ import annotations
 
+import json
+import tomllib
 from pathlib import Path
 
 from aegis.domain.models import Location
+
+
+def extract_project_runtime_info(root: Path) -> str:
+    """Read declared Python/Node runtime version constraints from `root` manifests."""
+    parts: list[str] = []
+    pyproject = root / "pyproject.toml"
+    if pyproject.is_file():
+        try:
+            data = tomllib.loads(pyproject.read_text(encoding="utf-8", errors="replace"))
+            project = data.get("project")
+            if isinstance(project, dict) and isinstance(project.get("requires-python"), str):
+                parts.append(f"requires-python={project['requires-python']}")
+        except (OSError, tomllib.TOMLDecodeError):
+            pass
+
+    pkg_json = root / "package.json"
+    if pkg_json.is_file():
+        try:
+            data = json.loads(pkg_json.read_text(encoding="utf-8", errors="replace"))
+            engines = data.get("engines")
+            if isinstance(engines, dict) and engines:
+                engine_str = ", ".join(f"{k}={v}" for k, v in engines.items() if isinstance(v, str))
+                if engine_str:
+                    parts.append(f"node-engines=({engine_str})")
+        except (OSError, ValueError):
+            pass
+
+    return "; ".join(parts)
 
 
 def extract_context(root: Path, location: Location, max_lines: int = 200) -> str:

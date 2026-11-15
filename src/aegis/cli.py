@@ -60,6 +60,16 @@ def scan(
         int | None, typer.Option("--budget-tokens", help="Token bütçe sınırı.")
     ] = None,
     no_cache: Annotated[bool, typer.Option("--no-cache", help="Audit önbelleğini atla.")] = False,
+    exclude_tests: Annotated[
+        bool, typer.Option("--exclude-tests", help="Test dosyalarını ve dizinlerini hariç tut.")
+    ] = False,
+    exclude_vendor: Annotated[
+        bool,
+        typer.Option(
+            "--exclude-vendor",
+            help="Vendor, dist/build ve küçültülmüş (*.min.js) dosyaları hariç tut.",
+        ),
+    ] = False,
     lang: Annotated[str | None, typer.Option("--lang", help="Triyaj dili (en|tr).")] = None,
     quiet: Annotated[bool, typer.Option("--quiet", "-q", help="Yalnızca rapor çıktısı.")] = False,
 ) -> None:
@@ -78,6 +88,8 @@ def scan(
             budget_usd=budget_usd,
             budget_tokens=budget_tokens,
             no_cache=no_cache,
+            exclude_tests=exclude_tests,
+            exclude_vendor=exclude_vendor,
             lang=lang,
         )
         err_console = Console(stderr=True)

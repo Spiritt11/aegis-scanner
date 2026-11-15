@@ -13,7 +13,13 @@ import pytest
 
 from aegis.detection.semgrep import SemgrepRunner
 from aegis.domain.errors import EnrichmentError, ScannerError
-from aegis.enrich.llm import AnthropicClient, OpenAICompatibleClient, build_llm_client
+from aegis.enrich.llm import (
+    AnthropicClient,
+    OpenAICompatibleClient,
+    _parse_retry_after,
+    _retry_delay_seconds,
+    build_llm_client,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -127,3 +133,24 @@ def test_openai_and_anthropic_clients_with_mock_transport(
     res_ant = asyncio.run(ant.complete_json("sys", "usr", {}))
     assert res_ant.tokens_used == 120
     assert "false_positive" in res_ant.raw_text
+
+
+def test_retry_delay_honors_retry_after_and_backoff() -> None:
+    assert _parse_retry_after(None) is None
+    assert _parse_retry_after("invalid") is None
+    assert _parse_retry_after("-5") is None
+    assert _parse_retry_after("12.5") == 12.5
+    assert _parse_retry_after("999") == 30.0
+
+    req = httpx.Request("POST", "https://example.com")
+    resp_429_header = httpx.Response(429, headers={"Retry-After": "7"}, request=req)
+    exc_429_header = httpx.HTTPStatusError("429", request=req, response=resp_429_header)
+    assert _retry_delay_seconds(0, exc_429_header) == 7.0
+
+    resp_429_plain = httpx.Response(429, request=req)
+    exc_429_plain = httpx.HTTPStatusError("429", request=req, response=resp_429_plain)
+    assert _retry_delay_seconds(0, exc_429_plain) == 2.0
+    assert _retry_delay_seconds(1, exc_429_plain) == 4.0
+
+    assert _retry_delay_seconds(0, httpx.ReadTimeout("timeout", request=req)) == 1.0
+    assert _retry_delay_seconds(1, httpx.ReadTimeout("timeout", request=req)) == 2.0

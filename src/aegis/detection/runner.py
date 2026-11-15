@@ -72,6 +72,33 @@ def _allowed_extensions(languages: list[str]) -> frozenset[str]:
     return frozenset(exts)
 
 
+DEFAULT_TEST_EXCLUDES: tuple[str, ...] = (
+    "tests",
+    "test",
+    "__tests__",
+    "test_*.py",
+    "*_test.py",
+    "*.test.ts",
+    "*.test.tsx",
+    "*.test.js",
+    "*.test.jsx",
+    "*.spec.ts",
+    "*.spec.tsx",
+    "*.spec.js",
+    "*.spec.jsx",
+)
+
+DEFAULT_VENDOR_EXCLUDES: tuple[str, ...] = (
+    "vendor",
+    "dist",
+    "build",
+    "*.min.js",
+    "*.min.mjs",
+    "*.min.css",
+    "*.bundle.js",
+)
+
+
 def _is_excluded(rel_posix: str, exclude_patterns: list[str]) -> bool:
     for pattern in exclude_patterns:
         if fnmatch.fnmatch(rel_posix, pattern) or fnmatch.fnmatch(f"/{rel_posix}", pattern):
@@ -120,6 +147,8 @@ def resolve_targets(
     workspace_root: Path | None = None,
     languages: list[str] | None = None,
     exclude: list[str] | None = None,
+    exclude_tests: bool = False,
+    exclude_vendor: bool = False,
     max_file_size_kb: int = 512,
     changed_only: bool = False,
     baseline: str | None = None,
@@ -127,7 +156,11 @@ def resolve_targets(
     """Resolve and validate target files within `workspace_root`."""
     root = (workspace_root or Path.cwd()).resolve()
     allowed_exts = _allowed_extensions(languages or ["python", "javascript", "typescript"])
-    exclude_patterns = exclude or []
+    exclude_patterns = list(exclude or [])
+    if exclude_tests:
+        exclude_patterns.extend(DEFAULT_TEST_EXCLUDES)
+    if exclude_vendor:
+        exclude_patterns.extend(DEFAULT_VENDOR_EXCLUDES)
     max_bytes = max_file_size_kb * 1024
 
     git_filter: set[Path] | None = None

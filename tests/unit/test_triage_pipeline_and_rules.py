@@ -154,3 +154,40 @@ def test_cli_triage_and_rules_validate(tmp_path: Path, monkeypatch: pytest.Monke
     (rules_dir / "bad.yml").write_text("invalid: true\n", encoding="utf-8")
     res_bad = runner.invoke(app, ["rules", "validate", "--rules", str(rules_dir)])
     assert res_bad.exit_code == 2
+
+
+def test_extract_project_runtime_info_and_prompt_inclusion(tmp_path: Path) -> None:
+    from aegis.domain.enums import Severity
+    from aegis.domain.models import Finding, FindingMetadata, Location
+    from aegis.enrich import build_triage_prompts, extract_project_runtime_info
+
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\nname = "demo"\nrequires-python = ">=3.10"\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "package.json").write_text(
+        '{"name": "demo", "engines": {"node": ">=18"}}',
+        encoding="utf-8",
+    )
+
+    info = extract_project_runtime_info(tmp_path)
+    assert "requires-python=>=3.10" in info
+    assert "node=>=18" in info
+
+    finding = Finding(
+        fingerprint="sha256:rt",
+        rule_id="python.lang.compatibility.python37.python37-compatibility-importlib2",
+        title="importlib2",
+        severity=Severity.HIGH,
+        language="python",
+        location=Location(file="app.py", start_line=1, end_line=1),
+        message="requires Python 3.7",
+        metadata=FindingMetadata(
+            semgrep_version="1.60.0", scanned_at="2026-11-14T00:00:00Z", repo_id="r1"
+        ),
+    )
+    sys_prompt, user_prompt = build_triage_prompts(
+        finding, "1: from importlib import resources", runtime_info=info
+    )
+    assert "compatibility warning" in sys_prompt
+    assert "project_runtime: requires-python=>=3.10" in user_prompt
