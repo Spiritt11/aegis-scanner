@@ -1,0 +1,224 @@
+"""Unit tests for the Typer CLI (`aegis.cli`)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from typer.testing import CliRunner
+
+from aegis.cli import app
+from aegis.domain.enums import ScanMode, Severity
+from aegis.domain.errors import ScannerError
+from aegis.domain.models import (
+    BudgetSummary,
+    Finding,
+    FindingMetadata,
+    Location,
+    RunMetadata,
+    ScanResult,
+    ScanSummary,
+)
+
+pytestmark = pytest.mark.unit
+runner = CliRunner()
+
+
+def _sample_result() -> ScanResult:
+    meta = FindingMetadata(
+        semgrep_version="1.60.0", scanned_at="2026-11-14T00:00:00Z", repo_id="r1"
+    )
+    f = Finding(
+        fingerprint="sha256:1",
+        rule_id="py.sqli",
+        title="SQLi",
+        severity=Severity.HIGH,
+        language="python",
+        location=Location(file="app/db.py", start_line=10, end_line=10),
+        message="SQLi",
+        metadata=meta,
+    )
+    return ScanResult(
+        run=RunMetadata(
+            started_at="2026-11-14T00:00:00Z",
+            duration_ms=5,
+            target="src",
+            mode=ScanMode.NO_LLM,
+            semgrep_version="1.60.0",
+            budget=BudgetSummary(),
+        ),
+        summary=ScanSummary(
+            total=1,
+            by_severity={"critical": 0, "high": 1, "medium": 0, "low": 0},
+            by_verdict={
+                "true_positive": 0,
+                "false_positive": 0,
+                "uncertain": 0,
+                "skipped": 1,
+                "unverified": 0,
+            },
+        ),
+        findings=[f],
+    )
+
+
+def test_cli_version_handles_missing_semgrep(monkeypatch: pytest.MonkeyPatch) -> None:
+    def _raise(self: object) -> str:
+        raise ScannerError("Semgrep yok")
+
+    monkeypatch.setattr("aegis.cli.SemgrepRunner.get_version", _raise)
+    res = runner.invoke(app, ["version"])
+    assert res.exit_code == 0
+    assert "aegis 0.1.0" in res.stdout
+    assert "kurulu değil" in res.stdout
+
+
+def test_cli_config_validate_and_show(tmp_path: Path) -> None:
+    cfg = tmp_path / "aegis.toml"
+    cfg.write_text('[scan]\ntargets = ["src"]\n', encoding="utf-8")
+
+    res_val = runner.invoke(app, ["config", "validate", "--config", str(cfg)])
+    assert res_val.exit_code == 0
+    assert "geçerli" in res_val.stdout
+
+    res_show = runner.invoke(app, ["config", "show", "--config", str(cfg)])
+    assert res_show.exit_code == 0
+    assert '"targets"' in res_show.stdout
+
+    missing = tmp_path / "missing.toml"
+    res_err = runner.invoke(app, ["config", "validate", "--config", str(missing)])
+    assert res_err.exit_code == 2
+
+
+def test_cli_rules_and_audit_prune(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    res_missing = runner.invoke(app, ["rules", "list"])
+    assert res_missing.exit_code == 0
+    assert "Özel kural dizini yok" in res_missing.stdout
+
+    rules_dir = tmp_path / "rules"
+    rules_dir.mkdir()
+    (rules_dir / "custom.yml").write_text("rules: []\n", encoding="utf-8")
+    res_list = runner.invoke(app, ["rules", "list", "--rules", str(rules_dir)])
+    assert res_list.exit_code == 0
+    assert "custom.yml" in res_list.stdout
+
+    res_bad_date = runner.invoke(app, ["audit", "prune", "--before", "not-a-date"])
+    assert res_bad_date.exit_code == 2
+
+    res_prune = runner.invoke(app, ["audit", "prune", "--before", "2026-11-15"])
+    assert res_prune.exit_code == 0
+    assert "Silinen audit dosyası: 0" in res_prune.stdout
+
+
+def test_cli_scan_writes_output_and_enforces_fail_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("aegis.cli.run_scan", lambda cfg, req, **kwargs: _sample_result())
+    out_file = tmp_path / "reports" / "out.json"
+
+    res = runner.invoke(
+        app,
+        [
+            "scan",
+            "src",
+            "--no-llm",
+            "--format",
+            "json",
+            "--fail-on",
+            "high",
+            "--output",
+            str(out_file),
+        ],
+    )
+    assert res.exit_code == 1
+    assert out_file.exists()
+    assert '"rule_id": "py.sqli"' in out_file.read_text(encoding="utf-8")
+
+
+def test_cli_index_stats_and_clear(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    res_stats = runner.invoke(app, ["index", "stats"])
+    assert res_stats.exit_code == 0
+    assert "exists" in res_stats.stdout
+
+    res_clear = runner.invoke(app, ["index", "clear"])
+    assert res_clear.exit_code == 0
+    assert "temizlendi" in res_clear.stdout
+
+
+def test_resolve_targets_exclude_tests(tmp_path: Path) -> None:
+    from aegis.detection.runner import resolve_targets
+
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "app.py").write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / "src" / "app.test.ts").write_text("test('x', () => {})\n", encoding="utf-8")
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_app.py").write_text("def test_x(): pass\n", encoding="utf-8")
+
+    with_tests = resolve_targets(["."], workspace_root=tmp_path, exclude_tests=False)
+    assert len(with_tests.files) == 3
+
+    without_tests = resolve_targets(["."], workspace_root=tmp_path, exclude_tests=True)
+    assert [f.name for f in without_tests.files] == ["app.py"]
+
+
+def test_cli_scan_forwards_exclude_tests(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured: dict[str, object] = {}
+
+    def _fake_run_scan(cfg: object, req: object, **kwargs: object) -> ScanResult:
+        captured["exclude_tests"] = getattr(req, "exclude_tests", None)
+        captured["exclude_vendor"] = getattr(req, "exclude_vendor", None)
+        return _sample_result()
+
+    monkeypatch.setattr("aegis.cli.run_scan", _fake_run_scan)
+    res = runner.invoke(
+        app, ["scan", "src", "--no-llm", "--exclude-tests", "--exclude-vendor", "--quiet"]
+    )
+    assert res.exit_code == 0
+    assert captured["exclude_tests"] is True
+    assert captured["exclude_vendor"] is True
+
+
+def test_resolve_targets_exclude_vendor(tmp_path: Path) -> None:
+    from aegis.detection.runner import resolve_targets
+
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "main.js").write_text("const x = 1;\n", encoding="utf-8")
+    (tmp_path / "src" / "htmx.min.js").write_text("/* min */\n", encoding="utf-8")
+    (tmp_path / "web" / "static" / "vendor").mkdir(parents=True)
+    (tmp_path / "web" / "static" / "vendor" / "alpine.js").write_text(
+        "var a=1;\n", encoding="utf-8"
+    )
+
+    with_vendor = resolve_targets(["."], workspace_root=tmp_path, exclude_vendor=False)
+    assert len(with_vendor.files) == 3
+
+    without_vendor = resolve_targets(["."], workspace_root=tmp_path, exclude_vendor=True)
+    assert [f.name for f in without_vendor.files] == ["main.js"]
+
+
+def test_load_config_uses_global_dotenv_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from aegis.config import load_config
+
+    work = tmp_path / "repo"
+    work.mkdir()
+    (work / ".env").write_text("AEGIS_LLM_MODEL=local-model\n", encoding="utf-8")
+
+    global_env = tmp_path / "global.env"
+    global_env.write_text(
+        "AEGIS_LLM_MODEL=global-model\nAEGIS_ALLOW_NETWORK=true\n",
+        encoding="utf-8",
+    )
+
+    monkeypatch.chdir(work)
+    monkeypatch.delenv("AEGIS_LLM_MODEL", raising=False)
+    monkeypatch.delenv("AEGIS_ALLOW_NETWORK", raising=False)
+    monkeypatch.setattr("aegis.config._global_dotenv_path", lambda: global_env)
+
+    cfg = load_config()
+    assert cfg.triage.model == "local-model"
+    assert cfg.security.allow_network is True

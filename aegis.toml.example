@@ -1,0 +1,34 @@
+[schema]
+version = 1
+
+[scan]
+targets = ["src"]
+exclude = ["tests/fixtures", "**/node_modules/**", "**/.venv/**"]
+max_file_size_kb = 512
+languages = ["python", "javascript", "typescript"]
+rules_dir = "rules"
+
+[report]
+format = "md"
+output = "reports/aegis"
+include_false_positives = false
+
+[triage]
+enabled = true
+provider = "openai"            # openai | anthropic | ollama
+model = "gpt-4o-mini"
+max_context_lines = 200
+jobs = 4
+min_confidence = 0.6
+
+[budget]
+usd = 0.25
+tokens = 100000
+
+[store]
+path = ".aegis/chroma"
+enabled = true
+
+[security]
+allow_network = false
+fail_on_lower_of_high = false

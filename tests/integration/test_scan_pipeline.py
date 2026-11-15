@@ -1,0 +1,168 @@
+"""Integration tests for `run_scan` pipeline with mocked Semgrep and LLM."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from aegis.app import ScanRequest, evaluate_fail_on, run_scan
+from aegis.config import AegisConfig
+from aegis.domain.enums import FailOnThreshold, ReportFormat, TriageStatus, Verdict
+from aegis.enrich.llm import LLMResult
+from aegis.persistence import AuditLog, DecisionStore
+from aegis.reporting import render_report
+
+pytestmark = pytest.mark.integration
+
+
+class _FakeSemgrep:
+    def __init__(self, payload: dict[str, Any]) -> None:
+        self._payload = payload
+
+    def get_version(self) -> str:
+        return "1.60.0"
+
+    def scan(
+        self,
+        files: list[Path],
+        *,
+        rules_dir: Path | None = None,
+        timeout_sec: int = 120,
+    ) -> dict[str, Any]:
+        return self._payload
+
+
+class _FakeLLM:
+    model_id = "fake-gpt-4o-mini"
+
+    def __init__(self, responses: list[str]) -> None:
+        self._responses = list(responses)
+
+    async def complete_json(
+        self,
+        system: str,
+        user: str,
+        schema: dict[str, Any],
+        max_tokens: int = 1500,
+    ) -> LLMResult:
+        raw = self._responses.pop(0) if self._responses else "{}"
+        return LLMResult(raw_text=raw, tokens_used=250, cost_usd=0.0001)
+
+
+def _setup_sample_workspace(tmp_path: Path) -> Path:
+    app_dir = tmp_path / "app"
+    app_dir.mkdir()
+    (app_dir / "db.py").write_text("def q(user_id):\n    pass\n", encoding="utf-8")
+    (app_dir / "auth.py").write_text("def h(pw):\n    pass\n", encoding="utf-8")
+    return tmp_path
+
+
+def test_no_llm_scan_is_byte_identical(tmp_path: Path) -> None:
+    root = _setup_sample_workspace(tmp_path)
+    raw = json.loads(
+        Path("tests/fixtures/semgrep/sample_findings.json").read_text(encoding="utf-8")
+    )
+    cfg = AegisConfig()
+    req = ScanRequest(targets=["app"], workspace_root=root, no_llm=True)
+
+    r1 = run_scan(cfg, req, backend=_FakeSemgrep(raw), scanned_at="2026-11-14T00:00:00Z")
+    r2 = run_scan(cfg, req, backend=_FakeSemgrep(raw), scanned_at="2026-11-14T00:00:00Z")
+
+    # Normalize duration_ms for deterministic JSON comparison
+    j1 = json.loads(render_report(r1, ReportFormat.JSON))
+    j2 = json.loads(render_report(r2, ReportFormat.JSON))
+    j1["run"]["duration_ms"] = 0
+    j2["run"]["duration_ms"] = 0
+    assert j1 == j2
+    assert evaluate_fail_on(r1, FailOnThreshold.HIGH) == 1
+    assert evaluate_fail_on(r1, FailOnThreshold.CRITICAL) == 0
+
+
+def test_online_scan_triages_and_writes_audit_log(tmp_path: Path) -> None:
+    root = _setup_sample_workspace(tmp_path)
+    raw = json.loads(
+        Path("tests/fixtures/semgrep/sample_findings.json").read_text(encoding="utf-8")
+    )
+    cfg = AegisConfig()
+
+    valid_json = json.dumps(
+        {
+            "verdict": "true_positive",
+            "confidence": 0.91,
+            "cwe": "CWE-89",
+            "severity_adjustment": "keep",
+            "rationale": "Direct string interpolation in SQL.",
+            "evidence": [{"file": "app/db.py", "lines": "51", "kind": "sink"}],
+            "remediation": "Use parameterized queries.",
+        }
+    )
+    # Second finding gets invalid JSON twice -> unverified
+    llm = _FakeLLM([valid_json, "not-json", "still-not-json"])
+    audit = AuditLog(root / ".aegis" / "audit")
+    store = DecisionStore(root / ".aegis" / "chroma", enabled=False)
+
+    res = run_scan(
+        cfg,
+        ScanRequest(targets=["app"], workspace_root=root),
+        backend=_FakeSemgrep(raw),
+        llm_client=llm,
+        store=store,
+        audit_log=audit,
+        scanned_at="2026-11-14T00:00:00Z",
+    )
+
+    statuses = {f.location.file: f.triage.status for f in res.findings}
+    assert statuses["app/auth.py"] is TriageStatus.TRIAGED
+    assert statuses["app/db.py"] is TriageStatus.UNVERIFIED
+    assert res.findings[0].triage.verdict is Verdict.TRUE_POSITIVE
+    assert len(audit.iter_records()) == 2
+
+
+def test_audit_cache_reuses_triaged_findings_and_reports_progress(tmp_path: Path) -> None:
+    root = _setup_sample_workspace(tmp_path)
+    raw = json.loads(
+        Path("tests/fixtures/semgrep/sample_findings.json").read_text(encoding="utf-8")
+    )
+    cfg = AegisConfig()
+
+    valid_json = json.dumps(
+        {
+            "verdict": "true_positive",
+            "confidence": 0.9,
+            "cwe": "CWE-89",
+            "severity_adjustment": "keep",
+            "rationale": "Cached rationale",
+            "evidence": [],
+            "remediation": "Use parameterized query.",
+        }
+    )
+    audit = AuditLog(root / ".aegis" / "audit")
+    store = DecisionStore(root / ".aegis" / "chroma", enabled=False)
+
+    # First run populates audit cache
+    run_scan(
+        cfg,
+        ScanRequest(targets=["app"], workspace_root=root, lang="tr"),
+        backend=_FakeSemgrep(raw),
+        llm_client=_FakeLLM([valid_json, valid_json]),
+        store=store,
+        audit_log=audit,
+    )
+
+    # Second run with empty LLM responses should hit cache with 0 tokens
+    progress_msgs: list[str] = []
+    res2 = run_scan(
+        cfg,
+        ScanRequest(targets=["app"], workspace_root=root),
+        backend=_FakeSemgrep(raw),
+        llm_client=_FakeLLM([]),
+        store=store,
+        audit_log=audit,
+        on_progress=progress_msgs.append,
+    )
+    assert res2.run.budget.tokens_used == 0
+    assert all(f.triage.status is TriageStatus.TRIAGED for f in res2.findings)
+    assert any("Önbellekten 2 bulgu geri getirildi" in m for m in progress_msgs)

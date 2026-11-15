@@ -1,0 +1,112 @@
+"""Unit tests for Markdown FP sections, AuditLog pruning, and env config overrides."""
+
+from __future__ import annotations
+
+from datetime import date
+from pathlib import Path
+
+import pytest
+
+from aegis.config import load_config
+from aegis.domain.enums import ReportFormat, ScanMode, Severity, TriageStatus, Verdict
+from aegis.domain.errors import ConfigError
+from aegis.domain.models import (
+    BudgetSummary,
+    Finding,
+    FindingMetadata,
+    Location,
+    RunMetadata,
+    ScanResult,
+    ScanSummary,
+    TriageVerdict,
+)
+from aegis.persistence.audit import AuditLog
+from aegis.reporting import render_report
+
+pytestmark = pytest.mark.unit
+
+
+def test_markdown_false_positives_and_warnings() -> None:
+    meta = FindingMetadata(
+        semgrep_version="1.60.0", scanned_at="2026-11-14T00:00:00Z", repo_id="r1"
+    )
+    fp_finding = Finding(
+        fingerprint="sha256:fp",
+        rule_id="py.fp",
+        title="False positive",
+        severity=Severity.LOW,
+        language="python",
+        location=Location(file="app/util.py", start_line=5, end_line=5),
+        message="msg",
+        metadata=meta,
+        triage=TriageVerdict(
+            status=TriageStatus.TRIAGED,
+            verdict=Verdict.FALSE_POSITIVE,
+            confidence=0.95,
+            rationale="Sanitized upstream",
+            remediation="None needed",
+        ),
+    )
+    result = ScanResult(
+        run=RunMetadata(
+            started_at="2026-11-14T00:00:00Z",
+            duration_ms=5,
+            target=".",
+            mode=ScanMode.ONLINE,
+            semgrep_version="1.60.0",
+            budget=BudgetSummary(),
+        ),
+        summary=ScanSummary(
+            total=1,
+            by_severity={"critical": 0, "high": 0, "medium": 0, "low": 1},
+            by_verdict={
+                "true_positive": 0,
+                "false_positive": 1,
+                "uncertain": 0,
+                "skipped": 0,
+                "unverified": 0,
+            },
+        ),
+        findings=[fp_finding],
+        warnings=["app/big.py: atlandı"],
+    )
+
+    md_compact = render_report(result, ReportFormat.MD, include_false_positives=False)
+    assert "Öncelikli bulgu bulunamadı." in md_compact
+    assert "Yanlış Pozitif Olarak İşaretlenenler (1)" in md_compact
+    assert "app/big.py: atlandı" in md_compact
+
+    md_full = render_report(result, ReportFormat.MD, include_false_positives=True)
+    assert "Önerilen düzeltme" in md_full
+
+
+def test_audit_log_prune(tmp_path: Path) -> None:
+    audit_dir = tmp_path / "audit"
+    audit_dir.mkdir()
+    (audit_dir / "2026-01-01.jsonl").write_text('{"a": 1}\n', encoding="utf-8")
+    (audit_dir / "2026-11-14.jsonl").write_text('{"b": 2}\n', encoding="utf-8")
+    (audit_dir / "notes.jsonl").write_text("ignore\n", encoding="utf-8")
+
+    log = AuditLog(audit_dir)
+    removed = log.prune(date(2026, 6, 1))
+    assert removed == 1
+    assert not (audit_dir / "2026-01-01.jsonl").exists()
+    assert (audit_dir / "2026-11-14.jsonl").exists()
+
+
+def test_config_env_overrides(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("AEGIS_LLM_PROVIDER", "ollama")
+    monkeypatch.setenv("AEGIS_LLM_MODEL", "llama3.1")
+    monkeypatch.setenv("AEGIS_ALLOW_NETWORK", "true")
+    monkeypatch.setenv("AEGIS_LLM_API_KEY", "sk-env-only")
+
+    cfg = load_config()
+    assert cfg.triage.provider == "ollama"
+    assert cfg.triage.model == "llama3.1"
+    assert cfg.security.allow_network is True
+    assert cfg.llm_api_key == "sk-env-only"
+
+    monkeypatch.setenv("AEGIS_ALLOW_NETWORK", "maybe")
+    with pytest.raises(ConfigError, match="boolean"):
+        load_config()

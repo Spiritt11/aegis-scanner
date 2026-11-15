@@ -1,0 +1,279 @@
+# API — Aegis Scanner
+
+| Alan | Değer |
+|---|---|
+| Sürüm | 0.1 |
+| Durum | Onaylandı — Faz 2 uygulamasına hazır |
+| API tipi | **CLI + dosya sözleşmeleri** (HTTP sunucusu yok) |
+
+> Aegis'in "API"si iki sözleşmeden oluşur:
+> 1. **CLI arayüzü** — kullanıcı ve CI'ın gördüğü yüz
+> 2. **Çıktı şemaları** — `json`, `sarif`, `md` dosya formatları; entegrasyon noktası
+>
+> HTTP/REST API **MVP kapsamında değil** (PRD §4.2). CLI çıktısı sabit olduğu için
+> ileride bir sunucu bunun üzerine inşa edilebilir.
+
+---
+
+## 1. CLI komutları
+
+```text
+aegis scan    <path>...   [seçenekler]   # tarama
+aegis triage  [seçenekler]               # yalnızca LLM triyajı (mevcut rapor üzerinde)
+aegis rules   list|validate              # kural envanteri
+aegis index   rebuild|clear|stats        # ChromaDB yönetimi
+aegis audit   prune --before DATE        # audit log temizliği
+aegis config  show|validate              # yapılandırma
+aegis version                            # sürüm + araç sürümleri
+```
+
+### 1.1 `aegis scan`
+
+| Seçenek | Tip | Varsayılan | Açıklama |
+|---|---|---|---|
+| `<path>...` | yol(lar) | `.` | Taranacak dizin/dosyalar |
+| `--config` | yol | `aegis.toml` | Yapılandırma dosyası |
+| `--format` | `json`\|`sarif`\|`md` | `md` | Rapor formatı (tekrarlanabilir) |
+| `--output` | yol | stdout / `reports/` | Çıktı hedefi |
+| `--fail-on` | `none`\|`low`\|`medium`\|`high`\|`critical` | `none` | Eşik aşılırsa exit 1 |
+| `--no-llm` | bayrak | kapalı | LLM katmanını tamamen atla |
+| `--offline` | bayrak | kapalı | Tüm ağ çağrılarını kapat (`--no-llm`'i içerir) |
+| `--baseline` | git ref | — | Yalnızca bu ref'e göre yeni/değişen bulgular |
+| `--changed-only` | bayrak | kapalı | Yalnızca git'te değişmiş dosyalar |
+| `--rules` | yol | `rules/` | Ek Semgrep kural dizini |
+| `--jobs` | int | `4` | LLM eşzamanlılık üst sınırı |
+| `--budget-usd` | float | `0.25` | LLM maliyet bütçesi |
+| `--budget-tokens` | int | `100000` | LLM token bütçesi |
+| `--quiet` / `-q` | bayrak | kapalı | Yalnızca rapor, ilerleme yok |
+| `--verbose` / `-v` | bayrak | kapalı | Ayrıntılı log (secret'lar redakte) |
+
+#### Çıkış kodları
+
+| Kod | Anlam | CI davranışı |
+|---|---|---|
+| `0` | Tarama tamam, `--fail-on` eşiği aşılmadı | Geçti |
+| `1` | `--fail-on` eşiği aşıldı | Kapı kapandı |
+| `2` | Kullanıcı/yapılandırma hatası (`ConfigError`, `TargetError`) | Hatalı kullanım |
+| `3` | Tarayıcı hatası (`ScannerError` — Semgrep yok/timeout) | Altyapı hatası |
+| `130` | Kullanıcı iptali (Ctrl-C) | İptal |
+
+> `0` ile `1` ayrımı CI için kritiktir. `2`/`3` **asla** "temiz" sayılmaz.
+
+---
+
+## 2. `Finding` şeması (v1)
+
+Tüm çıktı formatları bu nesneden türetilir. `docs/ARCHITECTURE.md` §5.1 sıralamasına uyar.
+
+```json
+{
+  "schema_version": "1",
+  "fingerprint": "sha256:ab12cd34...",
+  "rule_id": "python.lang.security.audit.sqli",
+  "title": "SQL injection via f-string",
+  "severity": "high",
+  "cwe": "CWE-89",
+  "owasp": "A03:2021",
+  "language": "python",
+  "location": {
+    "file": "app/db.py",
+    "start_line": 51,
+    "end_line": 51,
+    "start_col": 12,
+    "end_col": 48
+  },
+  "evidence": [
+    {"kind": "source", "file": "app/api.py", "lines": "42-45",
+     "snippet": "user_id = request.args['id']"},
+    {"kind": "sink", "file": "app/db.py", "lines": "51",
+     "snippet": "cursor.execute(f\"...{user_id}\")"}
+  ],
+  "message": "User input flows into SQL query without parameterization.",
+  "triage": {
+    "status": "triaged",
+    "verdict": "true_positive",
+    "confidence": 0.82,
+    "severity_adjustment": "keep",
+    "rationale": "Kullanıcı girdisi doğrudan f-string ile sorguya ekleniyor; parametreli sorgu yok.",
+    "remediation": "Parametreli sorgu kullanın: cursor.execute(sql, (user_id,))",
+    "model_id": "gpt-4o-mini",
+    "schema_ok": true
+  },
+  "metadata": {
+    "semgrep_version": "1.60.0",
+    "scanned_at": "2026-11-14T21:40:00Z",
+    "repo_id": "sha256:77aa...",
+    "source": "semgrep"
+  }
+}
+```
+
+### 2.1 `triage.status` değerleri
+
+| Değer | Anlam | Ne zaman |
+|---|---|---|
+| `triaged` | LLM karar verdi ve şema geçerli | Normal |
+| `skipped` | LLM hiç çalışmadı | `--no-llm`, `--offline`, bütçe öncesi durum |
+| `unverified` | LLM denendi ama doğrulanamadı | Şema ihlali, API hatası, bütçe aşımı |
+
+`severity` alanı **her zaman Semgrep'in verdiği değerdir**. LLM'in ayarı
+`triage.severity_adjustment` içinde ayrı tutulur ve raporlamada "etkin önem" hesaplanır.
+**LLM asla `high`/`critical` bulguyu düşüremez** (`lower` isteği yok sayılır ve loglanır).
+**LLM `high`/`critical` bulguyu `false_positive` ile bastıramaz**: verdict `uncertain` olur;
+yalnızca analist override'ı (`model_id: "analyst"`) bu bulguları `--fail-on` dışında bırakır.
+
+### 2.2 Şema garantileri
+
+| Garanti | Doğrulama |
+|---|---|
+| `fingerprint` deterministik | Aynı girdi → aynı değer; unit test |
+| Sıralama kararlı | `(file, start_line, rule_id, fingerprint)` |
+| `triage` alanı her zaman var | `null` yerine `status: "skipped"` |
+| Secret içermez | `redact()` + test |
+| `schema_version` taşır | Rapor uyumluluğu |
+
+---
+
+## 3. Rapor formatları
+
+### 3.1 `json` — makine entegrasyonu
+
+```json
+{
+  "schema_version": "1",
+  "tool": {"name": "aegis", "version": "0.1.0"},
+  "run": {
+    "started_at": "2026-11-14T21:39:00Z",
+    "duration_ms": 8123,
+    "target": ".",
+    "mode": "online",
+    "semgrep_version": "1.60.0",
+    "llm_model": "gpt-4o-mini",
+    "budget": {"tokens_used": 18400, "cost_usd": 0.0071, "exceeded": false}
+  },
+  "summary": {
+    "total": 7,
+    "by_severity": {"critical": 0, "high": 2, "medium": 3, "low": 2},
+    "by_verdict": {"true_positive": 4, "false_positive": 2, "uncertain": 1, "skipped": 0}
+  },
+  "findings": [ /* Finding[] */ ],
+  "warnings": ["app/legacy.py: dosya 2 MB sınırını aştı, atlandı"]
+}
+```
+
+### 3.2 `sarif` — GitHub Code Scanning
+
+SARIF 2.1.0. Eşleme:
+
+| Finding | SARIF |
+|---|---|
+| `rule_id` | `runs[0].tool.driver.rules[].id` |
+| `severity: high` | `level: "error"` |
+| `severity: medium` | `level: "warning"` |
+| `severity: low` | `level: "note"` |
+| `location` | `physicalLocation.region` |
+| `fingerprint` | `partialFingerprints.primaryLocationLineHash` |
+| `triage.rationale` | `message.text` sonuna eklenir (opsiyonel, `--format sarif` ile) |
+
+`--fail-on` değerinden bağımsız olarak SARIF her zaman tüm bulguları içerir; kapı kararı
+exit code ile verilir.
+
+### 3.3 `md` — insan okunur
+
+Bölümler: Özet tablo → Öncelikli bulgular (etkin önem sırasıyla) → FP olarak işaretlenenler
+(katlanmış) → Çalıştırma metadata'sı. Her bulgu için kural, konum, kanıt, gerekçe, düzeltme.
+
+**Markdown kaçışı zorunlu:** Taranan koddan gelen metin `|`, `` ` ``, `#`, `<` karakterleri
+kaçışlanarak yazılır — aksi halde rapor yapısı bozulur veya HTML enjeksiyonu olur.
+
+---
+
+## 4. LLM sözleşmesi (iç API)
+
+`enrich/llm.py` adaptörünün sağlayıcı-bağımsız yüzü:
+
+```python
+class LLMClient(Protocol):
+    model_id: str
+    async def complete_json(
+        self,
+        system: str,
+        user: str,
+        schema: dict[str, Any],
+        max_tokens: int = 1500,
+    ) -> LLMResult: ...
+```
+
+| Davranış | Kural |
+|---|---|
+| Temperature | `0` (sabit) |
+| Çıktı | Yalnızca JSON; prompt bunu dayatır |
+| Doğrulama | `schema` ile pydantic doğrulaması; başarısızsa 1 retry |
+| Timeout | 30 sn; 2 retry (üstel geri çekilme) |
+| Rate limit | `--jobs` semaforu |
+| Maliyet | `BudgetGuard` her çağrı öncesi kontrol eder |
+| Secret | API key yalnızca `AEGIS_LLM_API_KEY` |
+
+Desteklenen sağlayıcılar (adaptör): `openai` (varsayılan, OpenAI-compatible base URL alır),
+`anthropic`, `ollama` (yerel). Sağlayıcı `AEGIS_LLM_PROVIDER` ile seçilir.
+
+---
+
+## 5. Yapılandırma dosyası (`aegis.toml`)
+
+```toml
+[schema]
+version = 1
+
+[scan]
+targets = ["src"]
+exclude = ["tests/fixtures", "**/node_modules/**"]
+max_file_size_kb = 512
+languages = ["python", "javascript", "typescript"]
+rules_dir = "rules"
+
+[report]
+format = "md"
+output = "reports/aegis"
+include_false_positives = false
+
+[triage]
+enabled = true
+provider = "openai"            # openai | anthropic | ollama
+model = "gpt-4o-mini"          # raporda kaydedilir
+max_context_lines = 200
+jobs = 4
+min_confidence = 0.6           # altında "uncertain"
+
+[budget]
+usd = 0.25
+tokens = 100000
+
+[store]
+path = ".aegis/chroma"
+enabled = true
+
+[security]
+allow_network = false
+fail_on_lower_of_high = false  # LLM high/critical düşüremez; bu bayrak ileride
+```
+
+**Şema katıdır:** bilinmeyen alan `ConfigError` üretir (yazım hatası sessizce yok sayılmaz).
+Secret alanı **yoktur**; `api_key` yazılırsa config reddedilir ve env'e yönlendirilir.
+
+Ortam değişkenleri (env, öncelikli):
+`AEGIS_LLM_PROVIDER`, `AEGIS_LLM_MODEL`, `AEGIS_LLM_API_KEY`, `AEGIS_LLM_BASE_URL`,
+`AEGIS_ALLOW_NETWORK`, `AEGIS_STORE_PATH`.
+
+---
+
+## 6. Sürümleme ve uyumluluk
+
+| Değişiklik | `schema_version` | Not |
+|---|---|---|
+| Alan ekleme (opsiyonel) | aynı kalır | Tüketiciler bilinmeyen alanı yok saymalı |
+| Alan kaldırma / anlam değişimi | artar | Breaking; CHANGELOG'da duyurulur |
+| Exit code anlamı değişimi | major sürüm | CI sözleşmesi |
+
+**Tüketici kuralı:** JSON tüketen araçlar `schema_version`'ı kontrol etmeli ve bilinmeyen
+alanları yok saymalıdır. Aegis bunu garanti eder; tüketiciden de aynısını bekler.

@@ -1,0 +1,353 @@
+"""End-to-end scan pipeline orchestrating detection, enrichment, and persistence."""
+
+from __future__ import annotations
+
+import asyncio
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from aegis import __version__
+from aegis.config import AegisConfig
+from aegis.detection import (
+    DetectionBackend,
+    SemgrepRunner,
+    compute_repo_id,
+    normalize_semgrep_results,
+    resolve_targets,
+)
+from aegis.domain.enums import FailOnThreshold, ScanMode, Severity, TriageStatus, Verdict
+from aegis.domain.errors import EnrichmentError
+from aegis.domain.models import (
+    Finding,
+    RunMetadata,
+    ScanResult,
+    ScanSummary,
+    TriageVerdict,
+)
+from aegis.enrich import (
+    BudgetGuard,
+    LLMClient,
+    build_llm_client,
+    extract_context,
+    extract_project_runtime_info,
+    triage_finding,
+)
+from aegis.persistence import AuditLog, AuditRecord, DecisionStore
+
+
+@dataclass(frozen=True)
+class ScanRequest:
+    """Parameters for a single scan execution."""
+
+    targets: list[str]
+    workspace_root: Path | None = None
+    no_llm: bool = False
+    offline: bool = False
+    baseline: str | None = None
+    changed_only: bool = False
+    rules_dir: Path | None = None
+    jobs: int | None = None
+    budget_usd: float | None = None
+    budget_tokens: int | None = None
+    no_cache: bool = False
+    lang: str | None = None
+    exclude_tests: bool = False
+    exclude_vendor: bool = False
+
+
+def evaluate_fail_on(result: ScanResult, threshold: FailOnThreshold) -> int:
+    """Return exit code 1 if any active finding meets or exceeds `threshold`, else 0."""
+    min_rank = threshold.min_rank()
+    if min_rank is None:
+        return 0
+    for finding in result.findings:
+        if finding.is_suppressed():
+            continue
+        if finding.effective_severity().rank >= min_rank:
+            return 1
+    return 0
+
+
+def _build_summary(findings: list[Finding]) -> ScanSummary:
+    by_sev = {s.value: 0 for s in (Severity.CRITICAL, Severity.HIGH, Severity.MEDIUM, Severity.LOW)}
+    by_verdict = {
+        "true_positive": 0,
+        "false_positive": 0,
+        "uncertain": 0,
+        "skipped": 0,
+        "unverified": 0,
+    }
+    for f in findings:
+        if f.severity.value in by_sev:
+            by_sev[f.severity.value] += 1
+        if f.triage.status is TriageStatus.SKIPPED:
+            by_verdict["skipped"] += 1
+        elif f.triage.status is TriageStatus.UNVERIFIED:
+            by_verdict["unverified"] += 1
+        elif f.triage.verdict is not None:
+            by_verdict[f.triage.verdict.value] += 1
+
+    return ScanSummary(total=len(findings), by_severity=by_sev, by_verdict=by_verdict)
+
+
+def _verdict_from_cache(rec: dict[str, Any]) -> TriageVerdict:
+    verdict_str = str(rec["verdict"])
+    conf_val = rec.get("confidence")
+    return TriageVerdict(
+        status=TriageStatus.TRIAGED,
+        verdict=Verdict(verdict_str),
+        confidence=float(conf_val) if conf_val is not None else None,
+        rationale=str(rec.get("rationale", "")),
+        model_id=str(rec["model_id"]) if rec.get("model_id") else None,
+        schema_ok=True,
+    )
+
+
+async def _enrich_findings(
+    findings: list[Finding],
+    *,
+    root: Path,
+    config: AegisConfig,
+    client: LLMClient,
+    budget: BudgetGuard,
+    jobs: int,
+    lang: str,
+    store: DecisionStore | None,
+    audit_log: AuditLog,
+    warnings: list[str],
+    on_progress: Callable[[str], None] | None = None,
+) -> None:
+    sem = asyncio.Semaphore(max(1, jobs))
+    runtime_info = extract_project_runtime_info(root)
+    total = len(findings)
+    completed = 0
+
+    async def _process(finding: Finding) -> None:
+        nonlocal completed
+        async with sem:
+            similar: list[str] = []
+            if store is not None:
+                try:
+                    similar = store.query_similar(
+                        f"{finding.rule_id} {finding.message}",
+                        repo_id=finding.metadata.repo_id,
+                    )
+                except EnrichmentError as exc:
+                    warn = f"ChromaDB sorgusu atlandı: {exc.message}"
+                    if warn not in warnings:
+                        warnings.append(warn)
+
+            ctx = extract_context(
+                root,
+                finding.location,
+                max_lines=config.triage.max_context_lines,
+            )
+            outcome = await triage_finding(
+                finding,
+                ctx,
+                client=client,
+                budget=budget,
+                min_confidence=config.triage.min_confidence,
+                similar_decisions=similar,
+                lang=lang,
+                runtime_info=runtime_info,
+            )
+            finding.triage = outcome.verdict
+            completed += 1
+            if on_progress is not None:
+                on_progress(
+                    f"Triyaj [{completed}/{total}]: "
+                    f"{finding.location.file}:{finding.location.start_line} "
+                    f"-> {finding.triage.status.value}"
+                )
+
+            audit_log.append(
+                AuditRecord(
+                    ts=datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+                    event="triage",
+                    fingerprint=finding.fingerprint,
+                    rule_id=finding.rule_id,
+                    verdict=outcome.verdict.verdict.value if outcome.verdict.verdict else None,
+                    confidence=outcome.verdict.confidence,
+                    model_id=outcome.verdict.model_id,
+                    prompt_hash=outcome.prompt_hash,
+                    tokens=outcome.tokens_used,
+                    cost_usd=outcome.cost_usd,
+                    evidence=[
+                        {"kind": e.kind, "file": e.file, "lines": e.lines}
+                        for e in outcome.verdict.evidence
+                    ],
+                    schema_ok=outcome.schema_ok,
+                    repo_id=finding.metadata.repo_id,
+                    file_path=finding.location.file,
+                    severity=finding.severity.value,
+                    cwe=finding.cwe,
+                    language=finding.language,
+                    semgrep_version=finding.metadata.semgrep_version,
+                    rationale=outcome.verdict.rationale,
+                )
+            )
+
+    await asyncio.gather(*(_process(f) for f in findings))
+
+
+def run_scan(
+    config: AegisConfig,
+    request: ScanRequest,
+    *,
+    backend: DetectionBackend | None = None,
+    llm_client: LLMClient | None = None,
+    store: DecisionStore | None = None,
+    audit_log: AuditLog | None = None,
+    scanned_at: str | None = None,
+    on_progress: Callable[[str], None] | None = None,
+) -> ScanResult:
+    """Execute the full Aegis scan pipeline."""
+    t0 = time.monotonic()
+    started_at = scanned_at or datetime.now(UTC).isoformat().replace("+00:00", "Z")
+
+    resolution = resolve_targets(
+        request.targets,
+        workspace_root=request.workspace_root,
+        languages=config.scan.languages,
+        exclude=config.scan.exclude,
+        exclude_tests=request.exclude_tests,
+        exclude_vendor=request.exclude_vendor,
+        max_file_size_kb=config.scan.max_file_size_kb,
+        changed_only=request.changed_only,
+        baseline=request.baseline,
+    )
+    warnings = list(resolution.warnings)
+
+    semgrep_allow_network = not request.offline and config.security.allow_network
+    scanner = backend or SemgrepRunner(allow_network=semgrep_allow_network)
+    semgrep_version = scanner.get_version()
+    if on_progress is not None:
+        on_progress(f"Semgrep ({semgrep_version}) taranıyor: {len(resolution.files)} dosya...")
+    rules_dir = request.rules_dir or (resolution.root / config.scan.rules_dir)
+    raw_output = scanner.scan(
+        resolution.files,
+        rules_dir=rules_dir if rules_dir.exists() else None,
+        timeout_sec=config.scan.semgrep_timeout_sec,
+    )
+
+    repo_id = compute_repo_id(resolution.root)
+    findings = normalize_semgrep_results(
+        raw_output,
+        semgrep_version=semgrep_version,
+        scanned_at=started_at,
+        repo_id=repo_id,
+        root=resolution.root,
+    )
+    if on_progress is not None:
+        on_progress(f"Semgrep tamamlandı: {len(findings)} bulgu bulundu.")
+
+    budget = BudgetGuard(
+        max_usd=request.budget_usd if request.budget_usd is not None else config.budget.usd,
+        max_tokens=(
+            request.budget_tokens if request.budget_tokens is not None else config.budget.tokens
+        ),
+    )
+
+    run_llm = True
+    if request.offline:
+        mode = ScanMode.OFFLINE
+        run_llm = False
+    elif request.no_llm or not config.triage.enabled:
+        mode = ScanMode.NO_LLM
+        run_llm = False
+    elif not config.security.allow_network and llm_client is None:
+        mode = ScanMode.OFFLINE
+        run_llm = False
+        warnings.append("Ağ erişimi kapalı (security.allow_network=false); LLM triyajı atlandı.")
+    else:
+        mode = ScanMode.ONLINE
+
+    used_model: str | None = None
+    if run_llm and findings:
+        client = llm_client
+        if client is None:
+            try:
+                client = build_llm_client(
+                    config.triage.provider,
+                    config.triage.model,
+                    api_key=config.llm_api_key,
+                    base_url=config.llm_base_url,
+                )
+            except EnrichmentError as exc:
+                warnings.append(f"LLM istemcisi başlatılamadı: {exc.message}")
+                for f in findings:
+                    f.triage = TriageVerdict.unverified(exc.message)
+                client = None
+
+        if client is not None:
+            used_model = client.model_id
+            active_store = store or DecisionStore(
+                Path(config.store.path),
+                enabled=config.store.enabled,
+            )
+            active_audit = audit_log or AuditLog(resolution.root / ".aegis" / "audit")
+
+            pending = findings
+            if not request.no_cache:
+                cached_map = active_audit.latest_verified_by_fingerprint(model_id=used_model)
+                uncached: list[Finding] = []
+                cache_hits = 0
+                for f in findings:
+                    if f.fingerprint in cached_map:
+                        f.triage = _verdict_from_cache(cached_map[f.fingerprint])
+                        cache_hits += 1
+                    else:
+                        uncached.append(f)
+                pending = uncached
+                if cache_hits and on_progress is not None:
+                    on_progress(f"Önbellekten {cache_hits} bulgu geri getirildi.")
+
+            if pending:
+                jobs = request.jobs if request.jobs is not None else config.triage.jobs
+                lang = request.lang or config.triage.lang
+                if on_progress is not None:
+                    on_progress(
+                        f"{len(pending)} bulgu LLM ({used_model}, jobs={jobs}) ile triyajlanıyor..."
+                    )
+                asyncio.run(
+                    _enrich_findings(
+                        pending,
+                        root=resolution.root,
+                        config=config,
+                        client=client,
+                        budget=budget,
+                        jobs=jobs,
+                        lang=lang,
+                        store=active_store,
+                        audit_log=active_audit,
+                        warnings=warnings,
+                        on_progress=on_progress,
+                    )
+                )
+            try:
+                active_store.upsert_findings(findings)
+            except EnrichmentError as exc:
+                warnings.append(f"ChromaDB yazımı atlandı: {exc.message}")
+
+    duration_ms = int((time.monotonic() - t0) * 1000)
+    run_meta = RunMetadata(
+        started_at=started_at,
+        duration_ms=duration_ms,
+        target=", ".join(request.targets),
+        mode=mode,
+        semgrep_version=semgrep_version,
+        llm_model=used_model,
+        budget=budget.summary(),
+    )
+    return ScanResult(
+        tool_version=__version__,
+        run=run_meta,
+        summary=_build_summary(findings),
+        findings=findings,
+        warnings=warnings,
+    )

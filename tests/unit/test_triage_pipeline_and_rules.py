@@ -1,0 +1,204 @@
+"""Unit and integration tests for `run_triage`, `aegis triage`, and `aegis rules validate`."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+from typer.testing import CliRunner
+
+from aegis.app import ScanRequest, TriageRequest, run_scan, run_triage
+from aegis.cli import app
+from aegis.config import AegisConfig
+from aegis.domain.enums import ReportFormat, TriageStatus, Verdict
+from aegis.enrich.llm import LLMResult
+from aegis.persistence import AuditLog, DecisionStore
+from aegis.reporting import render_report
+
+pytestmark = pytest.mark.unit
+runner = CliRunner()
+
+
+_FIXTURE_PATH = (
+    Path(__file__).resolve().parents[1] / "fixtures" / "semgrep" / "sample_findings.json"
+)
+
+
+class _FakeSemgrep:
+    def get_version(self) -> str:
+        return "1.60.0"
+
+    def scan(
+        self,
+        files: list[Path],
+        *,
+        rules_dir: Path | None = None,
+        timeout_sec: int = 120,
+    ) -> dict[str, Any]:
+        return json.loads(_FIXTURE_PATH.read_text(encoding="utf-8"))
+
+
+class _FakeLLM:
+    model_id = "fake-gpt-4o-mini"
+
+    async def complete_json(
+        self,
+        system: str,
+        user: str,
+        schema: dict[str, Any],
+        max_tokens: int = 1500,
+    ) -> LLMResult:
+        payload = json.dumps(
+            {
+                "verdict": "true_positive",
+                "confidence": 0.88,
+                "cwe": "CWE-89",
+                "severity_adjustment": "keep",
+                "rationale": "Confirmed via triage pipeline.",
+                "evidence": [],
+                "remediation": "Use parameterized query.",
+            }
+        )
+        return LLMResult(raw_text=payload, tokens_used=100, cost_usd=0.0001)
+
+
+def _write_initial_report(tmp_path: Path) -> Path:
+    app_dir = tmp_path / "app"
+    app_dir.mkdir(exist_ok=True)
+    (app_dir / "db.py").write_text("x = 1\n", encoding="utf-8")
+    (app_dir / "auth.py").write_text("y = 2\n", encoding="utf-8")
+    res = run_scan(
+        AegisConfig(),
+        ScanRequest(targets=["app"], workspace_root=tmp_path, no_llm=True),
+        backend=_FakeSemgrep(),
+        scanned_at="2026-11-14T00:00:00Z",
+    )
+    report_path = tmp_path / "report.json"
+    report_path.write_text(render_report(res, ReportFormat.JSON), encoding="utf-8")
+    return report_path
+
+
+def test_triage_manual_analyst_override(tmp_path: Path) -> None:
+    report_path = _write_initial_report(tmp_path)
+    raw = json.loads(report_path.read_text(encoding="utf-8"))
+    target_fp = raw["findings"][0]["fingerprint"]
+
+    audit = AuditLog(tmp_path / ".aegis" / "audit")
+    store = DecisionStore(tmp_path / ".aegis" / "chroma", enabled=False)
+
+    updated = run_triage(
+        AegisConfig(),
+        TriageRequest(
+            report_path=report_path,
+            workspace_root=tmp_path,
+            fingerprint=target_fp,
+            verdict=Verdict.FALSE_POSITIVE,
+            rationale="Verified safe in middleware",
+        ),
+        store=store,
+        audit_log=audit,
+    )
+    assert updated.findings[0].triage.status is TriageStatus.TRIAGED
+    assert updated.findings[0].triage.verdict is Verdict.FALSE_POSITIVE
+    assert updated.summary.by_verdict["false_positive"] == 1
+    assert len(audit.iter_records()) == 1
+
+
+def test_triage_llm_on_existing_report(tmp_path: Path) -> None:
+    report_path = _write_initial_report(tmp_path)
+    audit = AuditLog(tmp_path / ".aegis" / "audit")
+    store = DecisionStore(tmp_path / ".aegis" / "chroma", enabled=False)
+
+    updated = run_triage(
+        AegisConfig(),
+        TriageRequest(report_path=report_path, workspace_root=tmp_path),
+        llm_client=_FakeLLM(),
+        store=store,
+        audit_log=audit,
+    )
+    assert updated.summary.by_verdict["true_positive"] == 2
+    assert len(audit.iter_records()) == 2
+
+
+def test_cli_triage_and_rules_validate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    report_path = _write_initial_report(tmp_path)
+    raw = json.loads(report_path.read_text(encoding="utf-8"))
+    target_fp = raw["findings"][0]["fingerprint"]
+
+    res_triage = runner.invoke(
+        app,
+        [
+            "triage",
+            str(report_path),
+            "--fingerprint",
+            target_fp,
+            "--verdict",
+            "false_positive",
+            "--rationale",
+            "CLI override",
+        ],
+    )
+    assert res_triage.exit_code == 0
+    assert "Triyaj güncellendi" in res_triage.stdout
+
+    rules_dir = tmp_path / "rules"
+    rules_dir.mkdir()
+    (rules_dir / "valid.yml").write_text("rules:\n  - id: r1\n", encoding="utf-8")
+    res_ok = runner.invoke(app, ["rules", "validate", "--rules", str(rules_dir)])
+    assert res_ok.exit_code == 0
+    assert "1 kural dosyası doğrulandı" in res_ok.stdout
+
+    (rules_dir / "bad.yml").write_text("invalid: true\n", encoding="utf-8")
+    res_bad = runner.invoke(app, ["rules", "validate", "--rules", str(rules_dir)])
+    assert res_bad.exit_code == 2
+
+    (rules_dir / "bad.yml").unlink()
+    from aegis.domain.errors import ScannerError
+
+    monkeypatch.setattr(
+        "aegis.detection.semgrep.SemgrepRunner.validate_rules",
+        lambda self, rd: (_ for _ in ()).throw(ScannerError("invalid semgrep rule")),
+    )
+    res_strict = runner.invoke(app, ["rules", "validate", "--rules", str(rules_dir), "--strict"])
+    assert res_strict.exit_code == 3
+    assert "invalid semgrep rule" in res_strict.stderr
+
+
+def test_extract_project_runtime_info_and_prompt_inclusion(tmp_path: Path) -> None:
+    from aegis.domain.enums import Severity
+    from aegis.domain.models import Finding, FindingMetadata, Location
+    from aegis.enrich import build_triage_prompts, extract_project_runtime_info
+
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\nname = "demo"\nrequires-python = ">=3.10"\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "package.json").write_text(
+        '{"name": "demo", "engines": {"node": ">=18"}}',
+        encoding="utf-8",
+    )
+
+    info = extract_project_runtime_info(tmp_path)
+    assert "requires-python=>=3.10" in info
+    assert "node=>=18" in info
+
+    finding = Finding(
+        fingerprint="sha256:rt",
+        rule_id="python.lang.compatibility.python37.python37-compatibility-importlib2",
+        title="importlib2",
+        severity=Severity.HIGH,
+        language="python",
+        location=Location(file="app.py", start_line=1, end_line=1),
+        message="requires Python 3.7",
+        metadata=FindingMetadata(
+            semgrep_version="1.60.0", scanned_at="2026-11-14T00:00:00Z", repo_id="r1"
+        ),
+    )
+    sys_prompt, user_prompt = build_triage_prompts(
+        finding, "1: from importlib import resources", runtime_info=info
+    )
+    assert "compatibility warning" in sys_prompt
+    assert "project_runtime: requires-python=>=3.10" in user_prompt

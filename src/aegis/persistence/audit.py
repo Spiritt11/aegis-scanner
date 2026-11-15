@@ -1,0 +1,110 @@
+"""Append-only JSONL audit log (source of truth per DATABASE.md §4)."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import asdict, dataclass
+from datetime import UTC, date, datetime
+from pathlib import Path
+from typing import Any
+
+
+@dataclass(frozen=True)
+class AuditRecord:
+    """Single immutable triage audit entry."""
+
+    ts: str
+    event: str
+    fingerprint: str
+    rule_id: str
+    verdict: str | None
+    confidence: float | None
+    model_id: str | None
+    prompt_hash: str
+    tokens: int
+    cost_usd: float
+    evidence: list[dict[str, str]]
+    schema_ok: bool
+    repo_id: str = ""
+    file_path: str = ""
+    severity: str = ""
+    cwe: str | None = None
+    language: str = ""
+    semgrep_version: str = ""
+    rationale: str = ""
+
+
+class AuditLog:
+    """Append-only JSONL audit log manager under `.aegis/audit/`."""
+
+    def __init__(self, audit_dir: Path = Path(".aegis/audit")) -> None:
+        self._dir = audit_dir
+
+    @property
+    def audit_dir(self) -> Path:
+        return self._dir
+
+    def append(self, record: AuditRecord) -> Path:
+        """Append one JSONL record to today's UTC audit file."""
+        self._dir.mkdir(parents=True, exist_ok=True)
+        day = datetime.now(UTC).strftime("%Y-%m-%d")
+        target = self._dir / f"{day}.jsonl"
+        line = json.dumps(asdict(record), ensure_ascii=False)
+        with target.open("a", encoding="utf-8") as fh:
+            fh.write(line + "\n")
+        return target
+
+    def iter_records(self) -> list[dict[str, Any]]:
+        """Read all valid JSONL records across all audit files."""
+        if not self._dir.exists():
+            return []
+        records: list[dict[str, Any]] = []
+        for path in sorted(self._dir.glob("*.jsonl")):
+            try:
+                text = path.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            for line in text.splitlines():
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    item = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(item, dict):
+                    records.append(item)
+        return records
+
+    def latest_verified_by_fingerprint(
+        self, *, model_id: str | None = None
+    ) -> dict[str, dict[str, Any]]:
+        """Return latest verified (`true_positive`/`false_positive`) records by fingerprint."""
+        cached: dict[str, dict[str, Any]] = {}
+        for rec in self.iter_records():
+            if not rec.get("schema_ok"):
+                continue
+            verdict = rec.get("verdict")
+            if verdict not in ("true_positive", "false_positive"):
+                continue
+            if model_id is not None and rec.get("model_id") not in (model_id, "analyst"):
+                continue
+            fp = rec.get("fingerprint")
+            if isinstance(fp, str) and fp:
+                cached[fp] = rec
+        return cached
+
+    def prune(self, before_date: date) -> int:
+        """Delete audit files strictly older than `before_date`. Returns deleted file count."""
+        if not self._dir.exists():
+            return 0
+        removed = 0
+        for path in sorted(self._dir.glob("*.jsonl")):
+            try:
+                file_date = date.fromisoformat(path.stem)
+            except ValueError:
+                continue
+            if file_date < before_date:
+                path.unlink(missing_ok=True)
+                removed += 1
+        return removed

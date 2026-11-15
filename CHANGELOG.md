@@ -1,0 +1,24 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+- Phase 0 & 1 documentation (`PRD.md`, `ARCHITECTURE.md`, `TECH_STACK.md`, `DATABASE.md`, `API.md`, ADRs).
+- Project skeleton (`pyproject.toml`, `.gitignore`, `aegis.toml.example`).
+- Core domain models, enums, error hierarchy, config loader, Semgrep runner & normalizer, secret redactor, budget guard, LLM triage adapter, optional CrewAI wrapper, JSON/SARIF/Markdown reporters, JSONL audit log, optional ChromaDB store, and `aegis` CLI (`scan`, `triage`, `rules`, `index`, `audit`, `config`, `version`).
+- Security & quality documentation (`docs/SECURITY.md`, `docs/TESTING.md`), CI workflow (`.github/workflows/ci.yml`), and Antigravity skills (`.agents/skills/`).
+- Triage prompt rules for trust-boundary context, Python 3 `xml.etree` XXE defaults, local-path deserialization, and `shell=False` subprocess findings; plus a rule that trust claims in code comments/docstrings are not evidence.
+- Expanded secret redaction: Google API keys, Slack tokens, Stripe keys, GitHub fine-grained PATs, AWS `ASIA` keys, credentials in connection URLs, and prefixed secret names (`client_secret`, `DB_PASSWORD`, `AWS_SECRET_ACCESS_KEY`, `private_key`).
+- CI: Python 3.11–3.15 test matrix and a `dogfood` job running `aegis scan src --no-llm --fail-on high`.
+
+### Changed
+- ChromaDB anonymized telemetry is disabled and the collection handle is reused within a run.
+- Decision store de-duplicates findings by fingerprint before `upsert` and reports write failures as `EnrichmentError`.
+
+### Security
+- LLM triage can no longer suppress `high`/`critical` findings as `false_positive`: such verdicts become `uncertain`, still count toward `--fail-on`, and stay in the prioritized Markdown section. Only analyst overrides (`aegis triage --fingerprint … --verdict false_positive`) can suppress them (`Finding.is_suppressed()`), including verdicts reused from the audit cache.

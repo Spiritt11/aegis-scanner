@@ -1,0 +1,261 @@
+"""Provider-agnostic LLM client adapter with retries and timeout."""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import dataclass
+from typing import Any, Protocol
+
+import httpx
+
+from aegis.domain.errors import EnrichmentError
+
+
+@dataclass(frozen=True)
+class LLMResult:
+    """Raw JSON text and usage accounting returned by an LLM provider."""
+
+    raw_text: str
+    tokens_used: int
+    cost_usd: float
+
+
+class LLMClient(Protocol):
+    """Protocol for LLM providers (API.md §4)."""
+
+    model_id: str
+
+    async def complete_json(
+        self,
+        system: str,
+        user: str,
+        schema: dict[str, Any],
+        max_tokens: int = 4096,
+    ) -> LLMResult: ...
+
+
+# Conservative blended (input/output) USD cost per 1M tokens for budget guardrails.
+_MODEL_COST_PER_1M_USD: tuple[tuple[str, float], ...] = (
+    ("gpt-4o-mini", 0.30),
+    ("gpt-4.1-mini", 0.80),
+    ("gpt-4.1-nano", 0.20),
+    ("gpt-4.1", 4.00),
+    ("gpt-4o", 5.00),
+    ("o3-mini", 2.20),
+    ("o4-mini", 2.20),
+    ("claude-3-5-haiku", 1.60),
+    ("claude-3-5-sonnet", 6.00),
+    ("claude-3-7-sonnet", 6.00),
+    ("claude-sonnet-4", 6.00),
+    ("claude-opus-4", 30.00),
+)
+_DEFAULT_COST_PER_1M_USD = 1.00
+
+
+def _estimate_cost_usd(model_id: str, total_tokens: int) -> float:
+    """Estimate blended USD cost for `total_tokens` using conservative per-model rates."""
+    lowered = model_id.lower()
+    if "ollama" in lowered or lowered.startswith(("llama", "qwen", "mistral", "deepseek-r1:")):
+        return 0.0
+    rate = _DEFAULT_COST_PER_1M_USD
+    for prefix, model_rate in _MODEL_COST_PER_1M_USD:
+        if prefix in lowered:
+            rate = model_rate
+            break
+    return round((total_tokens / 1_000_000) * rate, 6)
+
+
+_MAX_RETRY_DELAY_SEC = 30.0
+
+
+def _parse_retry_after(raw_value: str | None) -> float | None:
+    """Parse numeric `Retry-After` header in seconds, clamped to `_MAX_RETRY_DELAY_SEC`."""
+    if not raw_value:
+        return None
+    try:
+        seconds = float(raw_value.strip())
+    except ValueError:
+        return None
+    if seconds <= 0:
+        return None
+    return min(seconds, _MAX_RETRY_DELAY_SEC)
+
+
+def _retry_delay_seconds(attempt: int, exc: Exception) -> float:
+    """Compute retry backoff, honoring `Retry-After` on HTTP 429 responses."""
+    if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 429:
+        retry_after = _parse_retry_after(exc.response.headers.get("Retry-After"))
+        if retry_after is not None:
+            return retry_after
+        return float(min(_MAX_RETRY_DELAY_SEC, 2.0 * (2**attempt)))
+    return float(min(15.0, 1.0 * (2**attempt)))
+
+
+async def _post_with_retries(
+    url: str,
+    *,
+    headers: dict[str, str],
+    payload: dict[str, Any],
+    timeout_sec: float = 60.0,
+    max_retries: int = 3,
+) -> dict[str, Any]:
+    last_exc: Exception | None = None
+    async with httpx.AsyncClient(timeout=timeout_sec) as client:
+        for attempt in range(max_retries + 1):
+            try:
+                resp = await client.post(url, headers=headers, json=payload)
+                if resp.status_code in (429, 500, 502, 503, 504):
+                    raise httpx.HTTPStatusError(
+                        f"HTTP {resp.status_code}",
+                        request=resp.request,
+                        response=resp,
+                    )
+                resp.raise_for_status()
+                data = resp.json()
+                if not isinstance(data, dict):
+                    raise EnrichmentError("LLM yanıtı JSON nesnesi değil.")
+                return data
+            except (httpx.HTTPError, ValueError) as exc:
+                last_exc = exc
+                if attempt < max_retries:
+                    await asyncio.sleep(_retry_delay_seconds(attempt, exc))
+                    continue
+                break
+    err_detail = f"{type(last_exc).__name__}: {last_exc}" if last_exc else "bilinmeyen hata"
+    raise EnrichmentError(f"LLM API çağrısı başarısız ({err_detail})") from last_exc
+
+
+class OpenAICompatibleClient:
+    """Adapter for OpenAI and OpenAI-compatible endpoints (including Ollama)."""
+
+    def __init__(
+        self,
+        model_id: str,
+        *,
+        api_key: str | None = None,
+        base_url: str | None = None,
+    ) -> None:
+        self.model_id = model_id
+        self._api_key = api_key or ""
+        self._base_url = (base_url or "https://api.openai.com/v1").rstrip("/")
+
+    async def complete_json(
+        self,
+        system: str,
+        user: str,
+        schema: dict[str, Any],
+        max_tokens: int = 4096,
+    ) -> LLMResult:
+        headers: dict[str, str] = {"Content-Type": "application/json"}
+        if self._api_key:
+            headers["Authorization"] = f"Bearer {self._api_key}"
+
+        payload: dict[str, Any] = {
+            "model": self.model_id,
+            "temperature": 0,
+            "max_tokens": max_tokens,
+            "response_format": {"type": "json_object"},
+            "messages": [
+                {"role": "system", "content": system},
+                {"role": "user", "content": user},
+            ],
+        }
+        data = await _post_with_retries(
+            f"{self._base_url}/chat/completions",
+            headers=headers,
+            payload=payload,
+        )
+        choices = data.get("choices") or []
+        if not choices or not isinstance(choices, list):
+            raise EnrichmentError("LLM yanıtında `choices` bulunamadı.")
+        message = choices[0].get("message") or {}
+        content = str(message.get("content", ""))
+        usage = data.get("usage") or {}
+        tokens = int(usage.get("total_tokens", 0))
+        return LLMResult(
+            raw_text=content,
+            tokens_used=tokens,
+            cost_usd=_estimate_cost_usd(self.model_id, tokens),
+        )
+
+
+class AnthropicClient:
+    """Adapter for Anthropic Messages API."""
+
+    def __init__(
+        self,
+        model_id: str,
+        *,
+        api_key: str,
+        base_url: str | None = None,
+    ) -> None:
+        self.model_id = model_id
+        self._api_key = api_key
+        self._base_url = (base_url or "https://api.anthropic.com/v1").rstrip("/")
+
+    async def complete_json(
+        self,
+        system: str,
+        user: str,
+        schema: dict[str, Any],
+        max_tokens: int = 4096,
+    ) -> LLMResult:
+        headers = {
+            "Content-Type": "application/json",
+            "x-api-key": self._api_key,
+            "anthropic-version": "2023-06-01",
+        }
+        payload: dict[str, Any] = {
+            "model": self.model_id,
+            "temperature": 0,
+            "max_tokens": max_tokens,
+            "system": system,
+            "messages": [{"role": "user", "content": user}],
+        }
+        data = await _post_with_retries(
+            f"{self._base_url}/messages",
+            headers=headers,
+            payload=payload,
+        )
+        blocks = data.get("content") or []
+        text_parts = [
+            str(b.get("text", ""))
+            for b in blocks
+            if isinstance(b, dict) and b.get("type") == "text"
+        ]
+        usage = data.get("usage") or {}
+        tokens = int(usage.get("input_tokens", 0)) + int(usage.get("output_tokens", 0))
+        return LLMResult(
+            raw_text="\n".join(text_parts),
+            tokens_used=tokens,
+            cost_usd=_estimate_cost_usd(self.model_id, tokens),
+        )
+
+
+def build_llm_client(
+    provider: str,
+    model_id: str,
+    *,
+    api_key: str | None = None,
+    base_url: str | None = None,
+) -> LLMClient:
+    """Instantiate the configured `LLMClient` adapter."""
+    prov = provider.lower()
+    if prov == "anthropic":
+        if not api_key:
+            raise EnrichmentError("AEGIS_LLM_API_KEY tanımlı değil (Anthropic).")
+        return AnthropicClient(model_id=model_id, api_key=api_key, base_url=base_url)
+
+    if prov == "ollama":
+        return OpenAICompatibleClient(
+            model_id=model_id,
+            api_key=api_key,
+            base_url=base_url or "http://localhost:11434/v1",
+        )
+
+    if prov == "openai":
+        if not api_key and not base_url:
+            raise EnrichmentError("AEGIS_LLM_API_KEY tanımlı değil (OpenAI).")
+        return OpenAICompatibleClient(model_id=model_id, api_key=api_key, base_url=base_url)
+
+    raise EnrichmentError(f"Desteklenmeyen LLM sağlayıcısı: {provider}")
