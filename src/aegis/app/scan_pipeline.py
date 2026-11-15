@@ -19,9 +19,17 @@ from aegis.detection import (
     normalize_semgrep_results,
     resolve_targets,
 )
-from aegis.domain.enums import FailOnThreshold, ScanMode, Severity, TriageStatus, Verdict
-from aegis.domain.errors import EnrichmentError
+from aegis.domain.enums import (
+    FailOnThreshold,
+    ScanMode,
+    Severity,
+    SeverityAdjustment,
+    TriageStatus,
+    Verdict,
+)
+from aegis.domain.errors import EnrichmentError, ScannerError
 from aegis.domain.models import (
+    Evidence,
     Finding,
     RunMetadata,
     ScanResult,
@@ -97,11 +105,26 @@ def _build_summary(findings: list[Finding]) -> ScanSummary:
 def _verdict_from_cache(rec: dict[str, Any]) -> TriageVerdict:
     verdict_str = str(rec["verdict"])
     conf_val = rec.get("confidence")
+    adj_raw = rec.get("severity_adjustment")
+    adj = SeverityAdjustment(str(adj_raw)) if adj_raw else None
+    raw_ev = rec.get("evidence") or []
+    evidence = tuple(
+        Evidence(
+            kind=str(e.get("kind", "match")),
+            file=str(e.get("file", "")),
+            lines=str(e.get("lines", "")),
+        )
+        for e in raw_ev
+        if isinstance(e, dict)
+    )
     return TriageVerdict(
         status=TriageStatus.TRIAGED,
         verdict=Verdict(verdict_str),
         confidence=float(conf_val) if conf_val is not None else None,
+        severity_adjustment=adj,
         rationale=str(rec.get("rationale", "")),
+        remediation=str(rec.get("remediation", "")),
+        evidence=evidence,
         model_id=str(rec["model_id"]) if rec.get("model_id") else None,
         schema_ok=True,
     )
@@ -189,6 +212,12 @@ async def _enrich_findings(
                     language=finding.language,
                     semgrep_version=finding.metadata.semgrep_version,
                     rationale=outcome.verdict.rationale,
+                    severity_adjustment=(
+                        outcome.verdict.severity_adjustment.value
+                        if outcome.verdict.severity_adjustment
+                        else None
+                    ),
+                    remediation=outcome.verdict.remediation,
                 )
             )
 
@@ -221,7 +250,7 @@ def run_scan(
         changed_only=request.changed_only,
         baseline=request.baseline,
     )
-    warnings = list(resolution.warnings)
+    warnings = [*config.config_warnings, *resolution.warnings]
 
     semgrep_allow_network = not request.offline and config.security.allow_network
     scanner = backend or SemgrepRunner(allow_network=semgrep_allow_network)
@@ -234,6 +263,22 @@ def run_scan(
         rules_dir=rules_dir if rules_dir.exists() else None,
         timeout_sec=config.scan.semgrep_timeout_sec,
     )
+    raw_errors = raw_output.get("errors")
+    if isinstance(raw_errors, list) and raw_errors:
+        fatal_messages: list[str] = []
+        for err in raw_errors:
+            if isinstance(err, dict):
+                level = str(err.get("level", "error")).lower()
+                msg = str(err.get("message") or err.get("short_msg") or err.get("type") or err)
+                if level in {"warn", "warning"}:
+                    warnings.append(f"Semgrep uyarısı: {msg}")
+                else:
+                    fatal_messages.append(msg)
+            else:
+                fatal_messages.append(str(err))
+        if fatal_messages:
+            joined = "; ".join(fatal_messages[:3])
+            raise ScannerError(f"Semgrep tarama hatası bildirdi: {joined}")
 
     repo_id = compute_repo_id(resolution.root)
     findings = normalize_semgrep_results(

@@ -17,14 +17,21 @@ ANALYST_MODEL_ID = "analyst"
 """`TriageVerdict.model_id` marker for human analyst overrides."""
 
 
-def compute_fingerprint(rule_id: str, file_path: str, code_line: str) -> str:
+def compute_fingerprint(
+    rule_id: str,
+    file_path: str,
+    code_line: str,
+    *,
+    occurrence: int = 0,
+) -> str:
     """Compute a deterministic SHA-256 fingerprint for a finding.
 
     Line numbers are intentionally excluded so minor line shifts do not break
-    baseline comparisons.
+    baseline comparisons; `occurrence` disambiguates identical lines in one file.
     """
     normalized_code = " ".join(code_line.split())
-    payload = f"{rule_id}\0{file_path}\0{normalized_code}".encode("utf-8", errors="replace")
+    suffix = f"\0{occurrence}" if occurrence > 0 else ""
+    payload = f"{rule_id}\0{file_path}\0{normalized_code}{suffix}".encode("utf-8", errors="replace")
     digest = hashlib.sha256(payload).hexdigest()
     return f"sha256:{digest}"
 

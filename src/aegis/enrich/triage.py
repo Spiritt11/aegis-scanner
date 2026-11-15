@@ -81,16 +81,19 @@ def build_triage_prompts(
 ) -> tuple[str, str]:
     """Build `(system, user)` prompts with secret redaction and untrusted-code framing."""
     safe_context = _neutralize_delimiters(redact(code_context))
-    safe_message = redact(finding.message)
+    safe_message = _neutralize_delimiters(redact(finding.message))
     schema_json = json.dumps(TriageResponseSchema.model_json_schema(), ensure_ascii=False)
 
     similar_block = ""
     if similar_decisions:
-        joined = "\n".join(f"- {redact(item)}" for item in similar_decisions[:3])
-        similar_block = f"\nPast similar decisions (for consistency):\n{joined}\n"
+        joined = "\n".join(
+            f"- {_neutralize_delimiters(redact(item))}" for item in similar_decisions[:3]
+        )
+        similar_block = f"Past similar decisions (for consistency):\n{joined}\n"
 
     lang_instruction = "\nWrite 'rationale' and 'remediation' in Turkish.\n" if lang == "tr" else ""
-    runtime_line = f"- project_runtime: {redact(runtime_info)}\n" if runtime_info else ""
+    safe_runtime = _neutralize_delimiters(redact(runtime_info)) if runtime_info else ""
+    runtime_line = f"- project_runtime: {safe_runtime}\n" if safe_runtime else ""
 
     loc = finding.location
     user_prompt = (
@@ -99,10 +102,13 @@ def build_triage_prompts(
         f"- severity: {finding.severity.value}\n"
         f"- cwe: {finding.cwe or 'unknown'}\n"
         f"- file: {loc.file}:{loc.start_line}-{loc.end_line}\n"
-        f"{runtime_line}"
+        f"{lang_instruction}\n"
+        f"<untrusted_code>\n"
         f"- message: {safe_message}\n"
-        f"{similar_block}{lang_instruction}\n"
-        f"<untrusted_code>\n{safe_context}\n</untrusted_code>\n\n"
+        f"{runtime_line}"
+        f"{similar_block}"
+        f"{safe_context}\n"
+        f"</untrusted_code>\n\n"
         f"Required JSON schema:\n{schema_json}"
     )
     return _SYSTEM_PROMPT, user_prompt
@@ -128,7 +134,7 @@ async def triage_finding(
     )
 
     estimated_tokens = max(500, len(user_prompt) // 4 + 400)
-    if not await budget.can_spend(estimated_tokens):
+    if not await budget.try_reserve(estimated_tokens):
         return TriageOutcome(
             verdict=TriageVerdict.unverified("Bütçe sınırı aşıldı.", model_id=client.model_id),
             prompt_hash=prompt_hash,
@@ -146,6 +152,7 @@ async def triage_finding(
         try:
             res = await client.complete_json(system_prompt, user_prompt, schema_dict)
         except EnrichmentError as exc:
+            await budget.release_reservation(estimated_tokens)
             return TriageOutcome(
                 verdict=TriageVerdict.unverified(str(exc), model_id=client.model_id),
                 prompt_hash=prompt_hash,
@@ -156,14 +163,14 @@ async def triage_finding(
 
         total_tokens += res.tokens_used
         total_cost += res.cost_usd
-        await budget.record(res.tokens_used, res.cost_usd)
+        await budget.record(res.tokens_used, res.cost_usd, reserved=estimated_tokens)
 
         cleaned = _strip_json_fences(res.raw_text)
         try:
             parsed = TriageResponseSchema.model_validate_json(cleaned)
             break
         except ValidationError:
-            if attempt == 0 and await budget.can_spend(estimated_tokens):
+            if attempt == 0 and await budget.try_reserve(estimated_tokens):
                 continue
             return TriageOutcome(
                 verdict=TriageVerdict.unverified(

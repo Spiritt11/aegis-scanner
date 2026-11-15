@@ -85,7 +85,9 @@ def test_store_upsert_query_and_no_absolute_paths(
     finding = _sample_finding()
     written = store.upsert_findings([finding])
     assert written == 1
-    assert not Path(fake_col.records["sha256:1"]["metadata"]["file_path"]).is_absolute()
+    assert not Path(
+        fake_col.records["sha256:repoA:sha256:1"]["metadata"]["file_path"]
+    ).is_absolute()
 
     similar = store.query_similar("SQLi", repo_id="sha256:repoA")
     assert len(similar) == 1
@@ -118,7 +120,7 @@ def test_store_rebuild_from_audit_and_clear(
     ]
     count = store.rebuild_from_audit(records)
     assert count == 1
-    assert "sha256:abc" in fake_col.records
+    assert "sha256:repoA:sha256:abc" in fake_col.records
 
 
 def test_store_raises_enrichment_error_when_chromadb_missing(
@@ -150,7 +152,20 @@ def test_upsert_deduplicates_identical_fingerprints(
     f2 = _sample_finding(fp="sha256:dup")
     count = store.upsert_findings([f1, f2])
     assert count == 1
-    assert list(fake_col.records.keys()) == ["sha256:dup"]
+    assert list(fake_col.records.keys()) == ["sha256:repoA:sha256:dup"]
+
+
+def test_upsert_isolates_identical_fingerprints_across_repos(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_col = _FakeCollection()
+    store = DecisionStore(tmp_path / "chroma", enabled=True)
+    monkeypatch.setattr(store, "_get_collection", lambda: fake_col)
+
+    f_a = _sample_finding(fp="sha256:same", repo_id="sha256:repoA")
+    f_b = _sample_finding(fp="sha256:same", repo_id="sha256:repoB")
+    assert store.upsert_findings([f_a, f_b]) == 2
+    assert set(fake_col.records.keys()) == {"sha256:repoA:sha256:same", "sha256:repoB:sha256:same"}
 
 
 class _FailingCollection(_FakeCollection):

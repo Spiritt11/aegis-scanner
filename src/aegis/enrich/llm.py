@@ -165,13 +165,20 @@ class OpenAICompatibleClient:
             headers=headers,
             payload=payload,
         )
-        choices = data.get("choices") or []
-        if not choices or not isinstance(choices, list):
-            raise EnrichmentError("LLM yanıtında `choices` bulunamadı.")
-        message = choices[0].get("message") or {}
+        choices = data.get("choices")
+        if not choices or not isinstance(choices, list) or not isinstance(choices[0], dict):
+            raise EnrichmentError("LLM yanıtında geçerli `choices` bulunamadı.")
+        message = choices[0].get("message")
+        if not isinstance(message, dict):
+            raise EnrichmentError("LLM yanıtında geçerli `message` nesnesi bulunamadı.")
         content = str(message.get("content", ""))
-        usage = data.get("usage") or {}
-        tokens = int(usage.get("total_tokens", 0))
+        usage = data.get("usage")
+        if usage is not None and not isinstance(usage, dict):
+            raise EnrichmentError("LLM yanıtında geçersiz `usage` alanı.")
+        try:
+            tokens = int((usage or {}).get("total_tokens", 0))
+        except (TypeError, ValueError) as exc:
+            raise EnrichmentError("LLM yanıtında geçersiz `total_tokens` değeri.") from exc
         return LLMResult(
             raw_text=content,
             tokens_used=tokens,
@@ -218,13 +225,23 @@ class AnthropicClient:
             payload=payload,
         )
         blocks = data.get("content") or []
+        if not isinstance(blocks, list):
+            raise EnrichmentError("LLM yanıtında geçersiz `content` listesi.")
         text_parts = [
             str(b.get("text", ""))
             for b in blocks
             if isinstance(b, dict) and b.get("type") == "text"
         ]
-        usage = data.get("usage") or {}
-        tokens = int(usage.get("input_tokens", 0)) + int(usage.get("output_tokens", 0))
+        usage = data.get("usage")
+        if usage is not None and not isinstance(usage, dict):
+            raise EnrichmentError("LLM yanıtında geçersiz `usage` alanı.")
+        try:
+            usage_dict = usage or {}
+            tokens = int(usage_dict.get("input_tokens", 0)) + int(
+                usage_dict.get("output_tokens", 0)
+            )
+        except (TypeError, ValueError) as exc:
+            raise EnrichmentError("LLM yanıtında geçersiz token kullanım değeri.") from exc
         return LLMResult(
             raw_text="\n".join(text_parts),
             tokens_used=tokens,

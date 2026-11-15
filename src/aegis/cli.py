@@ -34,6 +34,14 @@ app.add_typer(audit_app, name="audit")
 app.add_typer(config_app, name="config")
 
 
+def _atomic_write_text(target: Path, content: str) -> None:
+    """Write `content` via a sibling temp file and atomic rename."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_name(f".{target.name}.tmp")
+    tmp.write_text(content, encoding="utf-8")
+    tmp.replace(target)
+
+
 @app.command()
 def scan(
     paths: Annotated[
@@ -101,11 +109,16 @@ def scan(
             report_fmt,
             include_false_positives=cfg.report.include_false_positives,
         )
-        if output is not None:
-            output.parent.mkdir(parents=True, exist_ok=True)
-            output.write_text(rendered, encoding="utf-8")
+        out_path = output
+        if out_path is None and cfg.report.output:
+            configured = Path(cfg.report.output)
+            out_path = (
+                configured if configured.suffix else configured.with_suffix(f".{report_fmt.value}")
+            )
+        if out_path is not None:
+            _atomic_write_text(out_path, rendered)
             if not quiet:
-                typer.echo(f"Rapor yazıldı: {output}")
+                typer.echo(f"Rapor yazıldı: {out_path}")
         else:
             typer.echo(rendered)
 
@@ -142,7 +155,7 @@ def triage(
         updated = run_triage(cfg, req)
         rendered = render_report(updated, ReportFormat.JSON)
         target = output or report
-        target.write_text(rendered, encoding="utf-8")
+        _atomic_write_text(target, rendered)
         typer.echo(f"Triyaj güncellendi: {target}")
     except AegisError as exc:
         typer.echo(f"Hata: {exc.message}", err=True)

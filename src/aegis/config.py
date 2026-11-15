@@ -39,7 +39,7 @@ class ScanConfig(_StrictModel):
 
 class ReportConfig(_StrictModel):
     format: ReportFormat = ReportFormat.MD
-    output: str = "reports/aegis"
+    output: str | None = None
     include_false_positives: bool = False
 
 
@@ -82,6 +82,7 @@ class AegisConfig(_StrictModel):
     # Populated strictly from environment variables (never from aegis.toml)
     llm_api_key: str | None = Field(default=None, exclude=True)
     llm_base_url: str | None = Field(default=None, exclude=True)
+    config_warnings: tuple[str, ...] = Field(default=(), exclude=True)
 
 
 def _check_no_secrets_in_toml(data: object, prefix: str = "") -> None:
@@ -112,14 +113,15 @@ def _load_dotenv_if_present(
     dotenv_path: Path = Path(".env"),
     *,
     blocked_keys: frozenset[str] = frozenset(),
-) -> None:
+) -> list[str]:
     """Load key=value pairs from `.env` without overwriting existing env vars."""
     if not dotenv_path.is_file():
-        return
+        return []
     try:
         lines = dotenv_path.read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
-        return
+        return []
+    ignored: list[str] = []
     for raw in lines:
         line = raw.strip()
         if not line or line.startswith("#") or "=" not in line:
@@ -127,8 +129,15 @@ def _load_dotenv_if_present(
         key, val = line.split("=", 1)
         key = key.strip()
         val = val.strip().strip('"').strip("'")
-        if key and key not in blocked_keys and key not in os.environ and val:
+        if not key or not val:
+            continue
+        if key in blocked_keys:
+            if key not in os.environ and key not in ignored:
+                ignored.append(key)
+            continue
+        if key not in os.environ:
             os.environ[key] = val
+    return ignored
 
 
 def _global_dotenv_path() -> Path:
@@ -138,7 +147,7 @@ def _global_dotenv_path() -> Path:
 
 def load_config(config_path: Path | None = None) -> AegisConfig:
     """Load configuration from `aegis.toml` (if present) and `AEGIS_*` env vars."""
-    _load_dotenv_if_present(Path(".env"), blocked_keys=_LOCAL_DOTENV_BLOCKED_KEYS)
+    ignored_local = _load_dotenv_if_present(Path(".env"), blocked_keys=_LOCAL_DOTENV_BLOCKED_KEYS)
     _load_dotenv_if_present(_global_dotenv_path())
     raw_data: dict[str, object] = {}
 
@@ -158,7 +167,15 @@ def load_config(config_path: Path | None = None) -> AegisConfig:
     except ValidationError as exc:
         raise ConfigError(f"Yapılandırma doğrulama hatası: {exc}") from exc
 
-    return _apply_env_overrides(cfg)
+    loaded = _apply_env_overrides(cfg)
+    still_unset = [k for k in ignored_local if not os.getenv(k)]
+    if still_unset:
+        warn = (
+            "Güvenlik nedeniyle yerel `.env` dosyasındaki hassas anahtarlar yoksayıldı "
+            f"({', '.join(still_unset)}); ortam değişkeni veya `~/.config/aegis/.env` kullanın."
+        )
+        return loaded.model_copy(update={"config_warnings": (warn,)})
+    return loaded
 
 
 def _read_toml(path: Path) -> dict[str, object]:

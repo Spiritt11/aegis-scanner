@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import fnmatch
 import hashlib
+import os
 import shutil
 import subprocess
 from dataclasses import dataclass, field
@@ -114,9 +115,17 @@ def _git_changed_files(root: Path, baseline: str | None) -> set[Path] | None:
     if git_bin is None:
         raise TargetError("git komutu bulunamadı.")
     if baseline is None:
-        args = [git_bin, "-C", str(root), "diff", "--name-only", "HEAD"]
+        args = [git_bin, "-C", str(root), "diff", "--name-only", "--relative", "HEAD"]
     else:
-        args = [git_bin, "-C", str(root), "diff", "--name-only", f"{baseline}...HEAD"]
+        args = [
+            git_bin,
+            "-C",
+            str(root),
+            "diff",
+            "--name-only",
+            "--relative",
+            f"{baseline}...HEAD",
+        ]
     try:
         proc = subprocess.run(  # noqa: S603
             args,
@@ -187,9 +196,34 @@ def resolve_targets(
         if target_path.is_file():
             candidates.append(target_path)
         elif target_path.is_dir():
-            for child in sorted(target_path.rglob("*")):
-                if child.is_file():
-                    candidates.append(child.resolve())
+            for dirpath, dirnames, filenames in os.walk(target_path, followlinks=False):
+                dir_p = Path(dirpath)
+                kept_dirs: list[str] = []
+                for dname in sorted(dirnames):
+                    sub = dir_p / dname
+                    try:
+                        sub_rel = sub.resolve().relative_to(root).as_posix()
+                    except ValueError:
+                        warnings.append(
+                            f"{dname}: çalışma alanı dışına işaret eden symlink atlandı"
+                        )
+                        continue
+                    if not _is_excluded(sub_rel, exclude_patterns):
+                        kept_dirs.append(dname)
+                dirnames[:] = kept_dirs
+
+                for fname in sorted(filenames):
+                    child = dir_p / fname
+                    try:
+                        resolved_child = child.resolve()
+                        resolved_child.relative_to(root)
+                    except (OSError, ValueError):
+                        warnings.append(
+                            f"{fname}: çalışma alanı dışına işaret eden symlink atlandı"
+                        )
+                        continue
+                    if resolved_child.is_file():
+                        candidates.append(resolved_child)
 
     resolved_files: list[Path] = []
     seen: set[Path] = set()

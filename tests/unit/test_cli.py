@@ -222,3 +222,18 @@ def test_load_config_uses_global_dotenv_fallback(
     cfg = load_config()
     assert cfg.triage.model == "local-model"
     assert cfg.security.allow_network is True
+
+
+def test_cli_scan_uses_configured_report_output_when_flag_omitted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    cfg_path = tmp_path / "aegis.toml"
+    cfg_path.write_text('[report]\nformat = "json"\noutput = "reports/aegis"\n', encoding="utf-8")
+    monkeypatch.setattr("aegis.cli.run_scan", lambda cfg, req, **kwargs: _sample_result())
+
+    res = runner.invoke(app, ["scan", "src", "--config", str(cfg_path), "--no-llm"])
+    assert res.exit_code == 0
+    expected = tmp_path / "reports" / "aegis.json"
+    assert expected.exists()
+    assert '"rule_id": "py.sqli"' in expected.read_text(encoding="utf-8")

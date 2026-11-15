@@ -61,87 +61,96 @@ def _load_scan_result(report_path: Path) -> ScanResult:
     if not isinstance(raw, dict) or str(raw.get("schema_version")) != "1":
         raise ConfigError(f"Desteklenmeyen rapor şeması: {report_path}")
 
-    findings: list[Finding] = []
-    for item in raw.get("findings", []):
-        loc_raw = item["location"]
-        triage_raw = item["triage"]
-        meta_raw = item["metadata"]
-        adj_val = triage_raw.get("severity_adjustment")
-        verdict_val = triage_raw.get("verdict")
-        findings.append(
-            Finding(
-                schema_version=str(item.get("schema_version", "1")),
-                fingerprint=str(item["fingerprint"]),
-                rule_id=str(item["rule_id"]),
-                title=str(item["title"]),
-                severity=Severity(item["severity"]),
-                cwe=item.get("cwe"),
-                owasp=item.get("owasp"),
-                language=str(item.get("language", "unknown")),
-                location=Location(
-                    file=str(loc_raw["file"]),
-                    start_line=int(loc_raw["start_line"]),
-                    end_line=int(loc_raw["end_line"]),
-                    start_col=int(loc_raw.get("start_col", 1)),
-                    end_col=int(loc_raw.get("end_col", 1)),
-                ),
-                evidence=tuple(
-                    Evidence(
-                        kind=str(e["kind"]),
-                        file=str(e["file"]),
-                        lines=str(e["lines"]),
-                        snippet=str(e.get("snippet", "")),
-                    )
-                    for e in item.get("evidence", [])
-                ),
-                message=str(item["message"]),
-                triage=TriageVerdict(
-                    status=TriageStatus(triage_raw["status"]),
-                    verdict=Verdict(verdict_val) if verdict_val else None,
-                    confidence=triage_raw.get("confidence"),
-                    severity_adjustment=SeverityAdjustment(adj_val) if adj_val else None,
-                    rationale=str(triage_raw.get("rationale", "")),
-                    remediation=str(triage_raw.get("remediation", "")),
-                    model_id=triage_raw.get("model_id"),
-                    schema_ok=triage_raw.get("schema_ok"),
-                ),
-                metadata=FindingMetadata(
-                    semgrep_version=str(meta_raw["semgrep_version"]),
-                    scanned_at=str(meta_raw["scanned_at"]),
-                    repo_id=str(meta_raw["repo_id"]),
-                    source=str(meta_raw.get("source", "semgrep")),
-                ),
-            )
-        )
+    try:
+        raw_findings = raw.get("findings")
+        if not isinstance(raw_findings, list):
+            raise ConfigError(f"Geçersiz rapor formatı (`findings` listesi yok): {report_path}")
 
-    run_raw: dict[str, Any] = raw["run"]
-    budget_raw: dict[str, Any] = run_raw.get("budget", {})
-    summary_raw: dict[str, Any] = raw["summary"]
-    return ScanResult(
-        schema_version=str(raw.get("schema_version", "1")),
-        tool_name=str(raw.get("tool", {}).get("name", "aegis")),
-        tool_version=str(raw.get("tool", {}).get("version", "0.1.0")),
-        run=RunMetadata(
-            started_at=str(run_raw["started_at"]),
-            duration_ms=int(run_raw["duration_ms"]),
-            target=str(run_raw["target"]),
-            mode=ScanMode(run_raw["mode"]),
-            semgrep_version=str(run_raw["semgrep_version"]),
-            llm_model=run_raw.get("llm_model"),
-            budget=BudgetSummary(
-                tokens_used=int(budget_raw.get("tokens_used", 0)),
-                cost_usd=float(budget_raw.get("cost_usd", 0.0)),
-                exceeded=bool(budget_raw.get("exceeded", False)),
+        findings: list[Finding] = []
+        for item in raw_findings:
+            if not isinstance(item, dict):
+                raise ConfigError(f"Geçersiz bulgu kaydı ({report_path})")
+            loc_raw = item["location"]
+            triage_raw = item["triage"]
+            meta_raw = item["metadata"]
+            adj_val = triage_raw.get("severity_adjustment")
+            verdict_val = triage_raw.get("verdict")
+            findings.append(
+                Finding(
+                    schema_version=str(item.get("schema_version", "1")),
+                    fingerprint=str(item["fingerprint"]),
+                    rule_id=str(item["rule_id"]),
+                    title=str(item["title"]),
+                    severity=Severity(item["severity"]),
+                    cwe=item.get("cwe"),
+                    owasp=item.get("owasp"),
+                    language=str(item.get("language", "unknown")),
+                    location=Location(
+                        file=str(loc_raw["file"]),
+                        start_line=int(loc_raw["start_line"]),
+                        end_line=int(loc_raw["end_line"]),
+                        start_col=int(loc_raw.get("start_col", 1)),
+                        end_col=int(loc_raw.get("end_col", 1)),
+                    ),
+                    evidence=tuple(
+                        Evidence(
+                            kind=str(e["kind"]),
+                            file=str(e["file"]),
+                            lines=str(e["lines"]),
+                            snippet=str(e.get("snippet", "")),
+                        )
+                        for e in item.get("evidence", [])
+                    ),
+                    message=str(item["message"]),
+                    triage=TriageVerdict(
+                        status=TriageStatus(triage_raw["status"]),
+                        verdict=Verdict(verdict_val) if verdict_val else None,
+                        confidence=triage_raw.get("confidence"),
+                        severity_adjustment=SeverityAdjustment(adj_val) if adj_val else None,
+                        rationale=str(triage_raw.get("rationale", "")),
+                        remediation=str(triage_raw.get("remediation", "")),
+                        model_id=triage_raw.get("model_id"),
+                        schema_ok=triage_raw.get("schema_ok"),
+                    ),
+                    metadata=FindingMetadata(
+                        semgrep_version=str(meta_raw["semgrep_version"]),
+                        scanned_at=str(meta_raw["scanned_at"]),
+                        repo_id=str(meta_raw["repo_id"]),
+                        source=str(meta_raw.get("source", "semgrep")),
+                    ),
+                )
+            )
+
+        run_raw: dict[str, Any] = raw["run"]
+        budget_raw: dict[str, Any] = run_raw.get("budget", {})
+        summary_raw: dict[str, Any] = raw["summary"]
+        return ScanResult(
+            schema_version=str(raw.get("schema_version", "1")),
+            tool_name=str(raw.get("tool", {}).get("name", "aegis")),
+            tool_version=str(raw.get("tool", {}).get("version", "0.1.0")),
+            run=RunMetadata(
+                started_at=str(run_raw["started_at"]),
+                duration_ms=int(run_raw["duration_ms"]),
+                target=str(run_raw["target"]),
+                mode=ScanMode(run_raw["mode"]),
+                semgrep_version=str(run_raw["semgrep_version"]),
+                llm_model=run_raw.get("llm_model"),
+                budget=BudgetSummary(
+                    tokens_used=int(budget_raw.get("tokens_used", 0)),
+                    cost_usd=float(budget_raw.get("cost_usd", 0.0)),
+                    exceeded=bool(budget_raw.get("exceeded", False)),
+                ),
             ),
-        ),
-        summary=ScanSummary(
-            total=int(summary_raw["total"]),
-            by_severity=dict(summary_raw["by_severity"]),
-            by_verdict=dict(summary_raw["by_verdict"]),
-        ),
-        findings=findings,
-        warnings=list(raw.get("warnings", [])),
-    )
+            summary=ScanSummary(
+                total=int(summary_raw["total"]),
+                by_severity=dict(summary_raw["by_severity"]),
+                by_verdict=dict(summary_raw["by_verdict"]),
+            ),
+            findings=findings,
+            warnings=list(raw.get("warnings", [])),
+        )
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ConfigError(f"Geçersiz rapor formatı ({report_path}): {exc}") from exc
 
 
 def _recompute_verdict_summary(findings: list[Finding]) -> dict[str, int]:
