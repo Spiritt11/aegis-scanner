@@ -247,3 +247,20 @@ def test_get_collection_disables_telemetry_and_caches_handle(
     assert os.environ["ANONYMIZED_TELEMETRY"] == "False"
     store.clear()
     assert store._collection is None
+
+
+class _FailingQueryCollection(_FakeCollection):
+    def count(self) -> int:
+        return 1
+
+    def query(self, **kwargs: Any) -> dict[str, Any]:
+        raise RuntimeError("corrupt hnsw index")
+
+
+def test_query_similar_wraps_backend_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = DecisionStore(tmp_path / "chroma", enabled=True)
+    monkeypatch.setattr(store, "_get_collection", lambda: _FailingQueryCollection())
+    with pytest.raises(EnrichmentError, match="sorgusu başarısız"):
+        store.query_similar("sql injection", repo_id="sha256:repo1")

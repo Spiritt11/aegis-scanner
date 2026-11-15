@@ -154,3 +154,13 @@ def test_retry_delay_honors_retry_after_and_backoff() -> None:
 
     assert _retry_delay_seconds(0, httpx.ReadTimeout("timeout", request=req)) == 1.0
     assert _retry_delay_seconds(1, httpx.ReadTimeout("timeout", request=req)) == 2.0
+
+
+def test_estimate_cost_usd_varies_by_model() -> None:
+    from aegis.enrich.llm import _estimate_cost_usd
+
+    assert _estimate_cost_usd("llama3.1:8b", 1_000_000) == 0.0
+    assert _estimate_cost_usd("gpt-4o-mini", 1_000_000) == 0.30
+    assert _estimate_cost_usd("claude-3-5-sonnet-latest", 1_000_000) == 6.00
+    assert _estimate_cost_usd("claude-opus-4-20250514", 1_000_000) == 30.00
+    assert _estimate_cost_usd("custom-unknown-model", 1_000_000) == 1.00

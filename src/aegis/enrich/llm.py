@@ -34,11 +34,35 @@ class LLMClient(Protocol):
     ) -> LLMResult: ...
 
 
+# Conservative blended (input/output) USD cost per 1M tokens for budget guardrails.
+_MODEL_COST_PER_1M_USD: tuple[tuple[str, float], ...] = (
+    ("gpt-4o-mini", 0.30),
+    ("gpt-4.1-mini", 0.80),
+    ("gpt-4.1-nano", 0.20),
+    ("gpt-4.1", 4.00),
+    ("gpt-4o", 5.00),
+    ("o3-mini", 2.20),
+    ("o4-mini", 2.20),
+    ("claude-3-5-haiku", 1.60),
+    ("claude-3-5-sonnet", 6.00),
+    ("claude-3-7-sonnet", 6.00),
+    ("claude-sonnet-4", 6.00),
+    ("claude-opus-4", 30.00),
+)
+_DEFAULT_COST_PER_1M_USD = 1.00
+
+
 def _estimate_cost_usd(model_id: str, total_tokens: int) -> float:
-    # Conservative default estimate (~$0.30 / 1M blended tokens) when provider omits cost.
-    if "ollama" in model_id.lower() or model_id.startswith("llama"):
+    """Estimate blended USD cost for `total_tokens` using conservative per-model rates."""
+    lowered = model_id.lower()
+    if "ollama" in lowered or lowered.startswith(("llama", "qwen", "mistral", "deepseek-r1:")):
         return 0.0
-    return round((total_tokens / 1_000_000) * 0.30, 6)
+    rate = _DEFAULT_COST_PER_1M_USD
+    for prefix, model_rate in _MODEL_COST_PER_1M_USD:
+        if prefix in lowered:
+            rate = model_rate
+            break
+    return round((total_tokens / 1_000_000) * rate, 6)
 
 
 _MAX_RETRY_DELAY_SEC = 30.0

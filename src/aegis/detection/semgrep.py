@@ -10,12 +10,15 @@ from typing import Any
 
 from aegis.domain.errors import ScannerError
 
+_MAX_FILES_PER_BATCH = 250
+
 
 class SemgrepRunner:
     """Executes Semgrep as an isolated subprocess without shell expansion."""
 
-    def __init__(self, binary: str = "semgrep") -> None:
+    def __init__(self, binary: str = "semgrep", *, allow_network: bool = True) -> None:
         self._binary = binary
+        self._allow_network = allow_network
         self._cached_version: str | None = None
 
     def _resolve_binary(self) -> str:
@@ -51,26 +54,36 @@ class SemgrepRunner:
         self._cached_version = proc.stdout.strip().splitlines()[0].strip()
         return self._cached_version
 
-    def scan(
-        self,
-        files: list[Path],
-        *,
-        rules_dir: Path | None = None,
-        timeout_sec: int = 120,
-    ) -> dict[str, Any]:
-        """Run Semgrep on `files` and return parsed JSON output."""
-        if not files:
-            return {"results": [], "errors": []}
-
+    def validate_rules(self, rules_dir: Path, *, timeout_sec: int = 30) -> None:
+        """Validate Semgrep rule files in `rules_dir` via `semgrep --validate`."""
         exe = self._resolve_binary()
-        args: list[str] = [exe, "scan", "--json", "--quiet"]
+        try:
+            proc = subprocess.run(  # noqa: S603
+                [exe, "scan", "--validate", "--config", str(rules_dir)],
+                shell=False,
+                capture_output=True,
+                text=True,
+                timeout=timeout_sec,
+                check=False,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise ScannerError(f"Semgrep kural doğrulaması zaman aşımına uğradı ({timeout_sec} sn).") from exc
+        except OSError as exc:
+            raise ScannerError(f"Semgrep çalıştırılamadı: {exc}") from exc
 
-        if rules_dir is not None and rules_dir.exists():
-            args.extend(["--config", str(rules_dir)])
-        else:
-            args.extend(["--config", "auto"])
+        if proc.returncode != 0:
+            snippet = (proc.stderr or proc.stdout or "").strip()[:500]
+            raise ScannerError(f"Semgrep kural doğrulaması başarısız: {snippet}")
 
-        args.extend(str(f) for f in files)
+    def _scan_batch(
+        self,
+        exe: str,
+        batch: list[Path],
+        config_arg: str,
+        timeout_sec: int,
+    ) -> dict[str, Any]:
+        args: list[str] = [exe, "scan", "--json", "--quiet", "--config", config_arg]
+        args.extend(str(f) for f in batch)
 
         try:
             proc = subprocess.run(  # noqa: S603
@@ -103,3 +116,41 @@ class SemgrepRunner:
         if not isinstance(parsed, dict):
             raise ScannerError("Semgrep JSON kökü dict değil.")
         return parsed
+
+    def scan(
+        self,
+        files: list[Path],
+        *,
+        rules_dir: Path | None = None,
+        timeout_sec: int = 120,
+    ) -> dict[str, Any]:
+        """Run Semgrep on `files` and return parsed JSON output."""
+        if not files:
+            return {"results": [], "errors": []}
+
+        if rules_dir is not None and rules_dir.exists():
+            config_arg = str(rules_dir)
+        elif self._allow_network:
+            config_arg = "auto"
+        else:
+            raise ScannerError(
+                "Çevrimdışı modda (`--offline` / `allow_network=false`) yerel `--rules` "
+                "dizini zorunludur; `--config auto` ağ erişimi gerektirir."
+            )
+
+        exe = self._resolve_binary()
+        if len(files) <= _MAX_FILES_PER_BATCH:
+            return self._scan_batch(exe, files, config_arg, timeout_sec)
+
+        merged_results: list[Any] = []
+        merged_errors: list[Any] = []
+        for idx in range(0, len(files), _MAX_FILES_PER_BATCH):
+            batch = files[idx : idx + _MAX_FILES_PER_BATCH]
+            data = self._scan_batch(exe, batch, config_arg, timeout_sec)
+            results = data.get("results")
+            if isinstance(results, list):
+                merged_results.extend(results)
+            errors = data.get("errors")
+            if isinstance(errors, list):
+                merged_errors.extend(errors)
+        return {"results": merged_results, "errors": merged_errors}

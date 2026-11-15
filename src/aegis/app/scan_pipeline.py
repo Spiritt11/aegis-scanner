@@ -223,7 +223,8 @@ def run_scan(
     )
     warnings = list(resolution.warnings)
 
-    scanner = backend or SemgrepRunner()
+    semgrep_allow_network = not request.offline and config.security.allow_network
+    scanner = backend or SemgrepRunner(allow_network=semgrep_allow_network)
     semgrep_version = scanner.get_version()
     if on_progress is not None:
         on_progress(f"Semgrep ({semgrep_version}) taranıyor: {len(resolution.files)} dosya...")

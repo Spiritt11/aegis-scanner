@@ -76,11 +76,14 @@ class DecisionStore:
                 {"verdict": {"$ne": Verdict.UNCERTAIN.value}},
             ]
         }
-        res = collection.query(
-            query_texts=[summary_text],
-            n_results=min(n_results, collection.count()),
-            where=where_filter,
-        )
+        try:
+            res = collection.query(
+                query_texts=[summary_text],
+                n_results=min(n_results, collection.count()),
+                where=where_filter,
+            )
+        except Exception as exc:
+            raise EnrichmentError(f"ChromaDB sorgusu başarısız ({self._path}): {exc}") from exc
         docs = res.get("documents") or []
         if not docs or not isinstance(docs[0], list):
             return []

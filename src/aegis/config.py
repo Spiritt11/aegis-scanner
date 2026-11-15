@@ -13,6 +13,9 @@ from aegis.domain.enums import ReportFormat
 from aegis.domain.errors import ConfigError
 
 _FORBIDDEN_CONFIG_KEYS = frozenset({"api_key", "secret", "password", "token"})
+_LOCAL_DOTENV_BLOCKED_KEYS = frozenset(
+    {"AEGIS_ALLOW_NETWORK", "AEGIS_LLM_BASE_URL", "AEGIS_LLM_API_KEY"}
+)
 
 
 class _StrictModel(BaseModel):
@@ -105,7 +108,11 @@ def _parse_bool_env(value: str) -> bool:
     raise ConfigError(f"Geçersiz boolean ortam değişkeni değeri: {value!r}")
 
 
-def _load_dotenv_if_present(dotenv_path: Path = Path(".env")) -> None:
+def _load_dotenv_if_present(
+    dotenv_path: Path = Path(".env"),
+    *,
+    blocked_keys: frozenset[str] = frozenset(),
+) -> None:
     """Load key=value pairs from `.env` without overwriting existing env vars."""
     if not dotenv_path.is_file():
         return
@@ -120,7 +127,7 @@ def _load_dotenv_if_present(dotenv_path: Path = Path(".env")) -> None:
         key, val = line.split("=", 1)
         key = key.strip()
         val = val.strip().strip('"').strip("'")
-        if key and key not in os.environ and val:
+        if key and key not in blocked_keys and key not in os.environ and val:
             os.environ[key] = val
 
 
@@ -131,7 +138,7 @@ def _global_dotenv_path() -> Path:
 
 def load_config(config_path: Path | None = None) -> AegisConfig:
     """Load configuration from `aegis.toml` (if present) and `AEGIS_*` env vars."""
-    _load_dotenv_if_present(Path(".env"))
+    _load_dotenv_if_present(Path(".env"), blocked_keys=_LOCAL_DOTENV_BLOCKED_KEYS)
     _load_dotenv_if_present(_global_dotenv_path())
     raw_data: dict[str, object] = {}
 

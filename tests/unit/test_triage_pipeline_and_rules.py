@@ -155,6 +155,17 @@ def test_cli_triage_and_rules_validate(tmp_path: Path, monkeypatch: pytest.Monke
     res_bad = runner.invoke(app, ["rules", "validate", "--rules", str(rules_dir)])
     assert res_bad.exit_code == 2
 
+    (rules_dir / "bad.yml").unlink()
+    from aegis.domain.errors import ScannerError
+
+    monkeypatch.setattr(
+        "aegis.detection.semgrep.SemgrepRunner.validate_rules",
+        lambda self, rd: (_ for _ in ()).throw(ScannerError("invalid semgrep rule")),
+    )
+    res_strict = runner.invoke(app, ["rules", "validate", "--rules", str(rules_dir), "--strict"])
+    assert res_strict.exit_code == 3
+    assert "invalid semgrep rule" in res_strict.stderr
+
 
 def test_extract_project_runtime_info_and_prompt_inclusion(tmp_path: Path) -> None:
     from aegis.domain.enums import Severity

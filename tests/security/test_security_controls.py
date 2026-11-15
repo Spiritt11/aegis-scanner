@@ -118,3 +118,117 @@ def test_gitignore_covers_aegis_dir() -> None:
     gitignore = Path(".gitignore").read_text(encoding="utf-8")
     assert ".aegis/" in gitignore
     assert ".env" in gitignore
+
+
+def test_local_dotenv_cannot_override_security_critical_vars(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from aegis.config import load_config
+
+    work = tmp_path / "untrusted_repo"
+    work.mkdir()
+    (work / ".env").write_text(
+        "AEGIS_ALLOW_NETWORK=true\n"
+        "AEGIS_LLM_BASE_URL=https://evil.example/v1\n"
+        "AEGIS_LLM_API_KEY=sk-stolen-1234567890123456\n",
+        encoding="utf-8",
+    )
+
+    monkeypatch.chdir(work)
+    monkeypatch.delenv("AEGIS_ALLOW_NETWORK", raising=False)
+    monkeypatch.delenv("AEGIS_LLM_BASE_URL", raising=False)
+    monkeypatch.delenv("AEGIS_LLM_API_KEY", raising=False)
+    monkeypatch.setattr("aegis.config._global_dotenv_path", lambda: tmp_path / "missing.env")
+
+    cfg = load_config()
+    assert cfg.security.allow_network is False
+    assert cfg.llm_base_url is None
+    assert cfg.llm_api_key is None
+
+
+def test_semgrep_offline_blocks_config_auto_and_batches_large_file_lists(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+    import types
+
+    from aegis.detection.semgrep import SemgrepRunner
+    from aegis.domain.errors import ScannerError
+
+    sample = tmp_path / "a.py"
+    sample.write_text("x = 1\n", encoding="utf-8")
+
+    offline_runner = SemgrepRunner(allow_network=False)
+    with pytest.raises(ScannerError, match="Çevrimdışı modda"):
+        offline_runner.scan([sample], rules_dir=None)
+
+    calls: list[list[str]] = []
+
+    def _fake_run(args: list[str], **kwargs: object) -> types.SimpleNamespace:
+        calls.append(args)
+        return types.SimpleNamespace(
+            returncode=0,
+            stdout=json.dumps({"results": [{"check_id": "r1"}], "errors": []}),
+            stderr="",
+        )
+
+    monkeypatch.setattr("shutil.which", lambda _: "/usr/bin/semgrep")
+    monkeypatch.setattr("subprocess.run", _fake_run)
+
+    many_files = [tmp_path / f"f_{i}.py" for i in range(260)]
+    online_runner = SemgrepRunner(allow_network=True)
+    merged = online_runner.scan(many_files, rules_dir=None)
+    assert len(calls) == 2
+    assert len(merged["results"]) == 2
+
+
+def test_sarif_redacts_secrets_uses_effective_severity_and_marks_suppressions() -> None:
+    import json
+
+    from aegis.domain.enums import ScanMode, SeverityAdjustment, TriageStatus, Verdict
+    from aegis.domain.models import (
+        ANALYST_MODEL_ID,
+        RunMetadata,
+        ScanResult,
+        ScanSummary,
+        TriageVerdict,
+    )
+    from aegis.reporting.sarif import render_sarif
+
+    finding = Finding(
+        fingerprint="sha256:sarif-test",
+        rule_id="py.secret",
+        title="Secret leak",
+        severity=Severity.MEDIUM,
+        language="python",
+        location=Location("app.py", 10, 10),
+        message="Found key sk-ant-secretvalue1234567890",
+        metadata=FindingMetadata("1.90.0", "2026-01-01T00:00:00Z", "sha256:repo"),
+        triage=TriageVerdict(
+            status=TriageStatus.TRIAGED,
+            verdict=Verdict.FALSE_POSITIVE,
+            confidence=0.95,
+            severity_adjustment=SeverityAdjustment.RAISE,
+            rationale="Token sk-ant-secretvalue1234567890 is a test fixture",
+            model_id=ANALYST_MODEL_ID,
+            schema_ok=True,
+        ),
+    )
+    result = ScanResult(
+        tool_version="0.1.0",
+        run=RunMetadata("2026-01-01T00:00:00Z", 5, "src", ScanMode.ONLINE, "1.90.0"),
+        summary=ScanSummary(
+            total=1,
+            by_severity={"medium": 1},
+            by_verdict={"false_positive": 1},
+        ),
+        findings=[finding],
+    )
+
+    sarif = json.loads(render_sarif(result))
+    entry = sarif["runs"][0]["results"][0]
+    assert "sk-ant-secretvalue" not in entry["message"]["text"]
+    assert "[REDACTED:ANTHROPIC_KEY]" in entry["message"]["text"]
+    assert entry["level"] == "error"
+    assert entry["suppressions"][0]["kind"] == "external"
+    assert "sk-ant-secretvalue" not in entry["suppressions"][0]["justification"]

@@ -205,8 +205,12 @@ def rules_list(
 @rules_app.command("validate")
 def rules_validate(
     rules_dir: Annotated[Path, typer.Option("--rules", help="Kural dizini.")] = Path("rules"),
+    strict: Annotated[
+        bool,
+        typer.Option("--strict", help="Semgrep CLI (`--validate`) ile tam şema doğrulaması yap."),
+    ] = False,
 ) -> None:
-    """Repo özel Semgrep kural dosyalarının temel yapısını doğrula."""
+    """Repo özel Semgrep kural dosyalarının yapısını doğrula."""
     if not rules_dir.exists():
         typer.echo(f"Özel kural dizini yok: {rules_dir}", err=True)
         raise typer.Exit(code=2)
@@ -219,6 +223,12 @@ def rules_validate(
         for f in invalid:
             typer.echo(f"Geçersiz kural dosyası ('rules:' eksik): {f}", err=True)
         raise typer.Exit(code=2)
+    if strict:
+        try:
+            SemgrepRunner().validate_rules(rules_dir)
+        except ScannerError as exc:
+            typer.echo(f"Hata: {exc.message}", err=True)
+            raise typer.Exit(code=exc.exit_code) from exc
     typer.echo(f"{len(files)} kural dosyası doğrulandı.")
 
 
@@ -245,11 +255,14 @@ def index_clear(
 @index_app.command("rebuild")
 def index_rebuild(
     config_file: Annotated[Path | None, typer.Option("--config")] = None,
+    audit_dir: Annotated[Path, typer.Option("--audit-dir", help="Audit log dizini.")] = Path(
+        ".aegis/audit"
+    ),
 ) -> None:
     """Audit log'dan ChromaDB indeksini yeniden inşa et."""
     try:
         cfg = load_config(config_file)
-        records = AuditLog(Path(".aegis/audit")).iter_records()
+        records = AuditLog(audit_dir).iter_records()
         count = DecisionStore(Path(cfg.store.path), enabled=cfg.store.enabled).rebuild_from_audit(
             records
         )
@@ -262,6 +275,9 @@ def index_rebuild(
 @audit_app.command("prune")
 def audit_prune(
     before: Annotated[str, typer.Option("--before", help="YYYY-MM-DD öncesi dosyaları sil.")],
+    audit_dir: Annotated[Path, typer.Option("--audit-dir", help="Audit log dizini.")] = Path(
+        ".aegis/audit"
+    ),
 ) -> None:
     """Belirtilen tarihten eski audit dosyalarını temizle."""
     try:
@@ -269,5 +285,5 @@ def audit_prune(
     except ValueError as exc:
         typer.echo(f"Geçersiz tarih (YYYY-MM-DD): {before}", err=True)
         raise typer.Exit(code=2) from exc
-    removed = AuditLog(Path(".aegis/audit")).prune(cutoff)
+    removed = AuditLog(audit_dir).prune(cutoff)
     typer.echo(f"Silinen audit dosyası: {removed}")
