@@ -58,6 +58,9 @@ def _cite_prompt_file(raw: str, user_prompt: str) -> str:
 class _FakeLLM:
     model_id = "fake-gpt-4o-mini"
 
+    def __init__(self) -> None:
+        self.prompts: list[str] = []
+
     async def complete_json(
         self,
         system: str,
@@ -65,6 +68,7 @@ class _FakeLLM:
         schema: dict[str, Any],
         max_tokens: int = 1500,
     ) -> LLMResult:
+        self.prompts.append(user)
         payload = json.dumps(
             {
                 "verdict": "true_positive",
@@ -218,3 +222,24 @@ def test_extract_project_runtime_info_and_prompt_inclusion(tmp_path: Path) -> No
     )
     assert "compatibility warning" in sys_prompt
     assert "project_runtime: requires-python=>=3.10" in user_prompt
+
+
+def test_triage_uses_configured_language_for_prompt_and_version(tmp_path: Path) -> None:
+    from aegis.config import TriageConfig
+    from aegis.enrich import triage_prompt_version
+
+    report_path = _write_initial_report(tmp_path)
+    audit = AuditLog(tmp_path / ".aegis" / "audit")
+    store = DecisionStore(tmp_path / ".aegis" / "chroma", enabled=False)
+    llm = _FakeLLM()
+    cfg = AegisConfig(triage=TriageConfig(lang="tr"))
+    run_triage(
+        cfg,
+        TriageRequest(report_path=report_path, workspace_root=tmp_path),
+        llm_client=llm,
+        store=store,
+        audit_log=audit,
+    )
+    assert llm.prompts and all("Turkish" in p for p in llm.prompts)
+    versions = {r["prompt_version"] for r in audit.iter_records()}
+    assert versions == {triage_prompt_version("tr")}

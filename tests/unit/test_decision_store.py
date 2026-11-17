@@ -296,3 +296,21 @@ def test_query_similar_filters_by_prompt_version_but_keeps_analyst(tmp_path: Pat
     # Without a version (legacy callers) no version clause is added.
     store.query_similar("py.sqli msg", repo_id="sha256:repoA")
     assert all("$or" not in c for c in fake_col.last_where["$and"])
+
+
+def test_rebuild_from_audit_keeps_prompt_version(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_col = _FakeCollection()
+    store = DecisionStore(tmp_path / "chroma", enabled=True)
+    monkeypatch.setattr(store, "_get_collection", lambda: fake_col)
+    base = {"rule_id": "py.sqli", "verdict": "true_positive", "repo_id": "sha256:repoA"}
+    store.rebuild_from_audit(
+        [
+            {**base, "fingerprint": "sha256:cur", "prompt_version": "sha256:v2"},
+            {**base, "fingerprint": "sha256:legacy"},  # pre-versioning record
+        ]
+    )
+    meta = {k: v["metadata"] for k, v in fake_col.records.items()}
+    assert meta["sha256:repoA:sha256:cur"]["prompt_version"] == "sha256:v2"
+    assert meta["sha256:repoA:sha256:legacy"]["prompt_version"] == ""

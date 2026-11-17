@@ -3,7 +3,7 @@
 > Öncelik sırasına göre. Bitince buradan çıkar ve HISTORY.md oturum günlüğüne yaz.
 > "Onay gerekir" yazanlara sahibine sormadan başlama.
 
-## N1 — v0.1.0 sürümünü çıkar  *(onay gerekir: main'e yazar ve herkese görünür)*
+## N1 — v0.1.0 sürümünü çıkar  *(ONAYLANDI 2026-11-17; PR #3 merge edildikten sonra)*
 - `CHANGELOG.md`: `[Unreleased]` → `[0.1.0] - <tarih>`, üstüne boş `[Unreleased]`.
 - Commit → `git tag -a v0.1.0 -m "Aegis Scanner 0.1.0"` → push (tag dahil).
 - Kabul: `git tag` içinde `v0.1.0`; CI yeşil; GitHub'da release (isteğe bağlı, sahibine sor).
@@ -35,12 +35,12 @@ Saha denemesinde LLM 12 bulgunun 12'sine "Gerçek Açık" dedi; koda bakınca ç
   (Markdown'da kural başına tek başlık + konum listesi). JSON/SARIF şeması değişmemeli.
 - Kabul: golden testler güncellenir, `--no-llm` çıktısı deterministik kalır.
 
-## N4 — PRD v0.2 adayları (henüz başlanmadı)
+## N4 — PRD v0.2 adayları — **İPTAL** (sahibinin kararı 2026-11-17: okul projesi, v0.1.0'da duruyor)
 Kolaydan zora: Go/Java desteği (Semgrep kuralı + `_LANGUAGE_EXTENSIONS`), yerel embedding
 (`sentence-transformers` — **yeni bağımlılık, onay gerekir**), artımlı indeksleme, kurum içi
 kural paylaşımı, SBOM/dependency taraması, VS Code eklentisi. Önerilen ilk iş: Go/Java.
 
-## N5 — `aegis review` (Qodo benzeri diff incelemesi)  *(karar bekliyor: DECISIONS.md D-P1)*
+## N5 — `aegis review` — **İPTAL** (DECISIONS.md D-P1)
 Onaylanırsa sıra: ADR-0003 → benchmark (PR #1 + PR #2'deki Qodo bulgularının düzeltme öncesi
 commit'lerinde recall/yanlış alarm ölçümü) → küçük adımlarla `aegis review --staged|--base`.
 

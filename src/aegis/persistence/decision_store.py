@@ -226,6 +226,7 @@ class DecisionStore:
                     "created_at": str(rec.get("ts", "")),
                     "model_id": str(rec.get("model_id") or ""),
                     "semgrep_version": str(rec.get("semgrep_version", "")),
+                    "prompt_version": str(rec.get("prompt_version") or ""),
                 }
             )
 

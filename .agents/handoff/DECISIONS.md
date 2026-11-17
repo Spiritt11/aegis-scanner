@@ -18,7 +18,11 @@ ama bilinmesi gereken kararlar.
 
 ## Proje sahibinin onayını bekleyen kararlar
 
-### D-P1 — Aegis'e LLM'in bulgu *üretebildiği* ayrı bir `review` modu eklensin mi?
+### D-P1 — (KARAR: HAYIR, 2026-11-17) `aegis review` modu
+- **Sahibinin kararı:** Bu bir okul projesi; v0.1.0 yeterli, ilerisine geçilmeyecek. `aegis review` ve
+  PRD v0.2 özellikleri yapılmayacak. Sahibi kendisi açmadıkça yeni özellik önerme.
+
+#### (Arşiv) Önceki öneri metni
 - **Bağlam:** Sahibi "Qodo kadar başarılı bir program" istiyor. Qodo'nun bulduğu hataların hiçbiri
   Semgrep kuralıyla yakalanamaz (mantık/davranış hataları). Bu, D1 ile çelişir.
 - **Öneri (Claude):** `scan` deterministik kalsın; ayrı `aegis review --staged|--base main` modu:
@@ -39,5 +43,5 @@ ama bilinmesi gereken kararlar.
 - Bulgular sahibinin arkadaşına ait üçüncü taraf repolardan geldi. Kod alıntısı **ancak repo sahibinin
   izniyle** repoya girebilir; aksi halde aynı örüntüleri gösteren kendi yazdığımız örnekler kullanılmalı.
 
-### D-P3 — v0.1.0 tag'i ve GitHub release
-- Önerildi; sahibi PR #2'yi merge etti ama tag için açık onay vermedi.
+### D-P3 — (KARAR: EVET, 2026-11-17) v0.1.0 çıkarılsın
+- Sahibi onayladı: PR #3 Qodo'dan temiz geçince merge, ardından `v0.1.0` tag + GitHub release.

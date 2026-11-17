@@ -203,12 +203,15 @@ def test_source_in_unrelated_file_does_not_confirm() -> None:
     ctx = "1: x = request.args['q']\n2: run(x)"
     other = [TriageEvidenceSchema(file="lib/other.py", lines="1", kind="source")]
     same = [TriageEvidenceSchema(file="./app/views.py", lines="1", kind="source")]
-    suffix = [TriageEvidenceSchema(file="views.py", lines="1", kind="source")]
+    basename = [TriageEvidenceSchema(file="views.py", lines="1", kind="source")]
     lookalike = [TriageEvidenceSchema(file="app/oldviews.py", lines="1", kind="source")]
+    same_suffix = [TriageEvidenceSchema(file="other/app/views.py", lines="1", kind="source")]
     assert not _has_visible_source_evidence(other, ctx, "app/views.py")
     assert _has_visible_source_evidence(same, ctx, "app/views.py")
-    assert _has_visible_source_evidence(suffix, ctx, "app/views.py")
+    # Only the exact repository-relative path counts; suffix/basename may be another file.
+    assert not _has_visible_source_evidence(basename, ctx, "app/views.py")
     assert not _has_visible_source_evidence(lookalike, ctx, "app/views.py")
+    assert not _has_visible_source_evidence(same_suffix, ctx, "app/views.py")
     # Right file but a line that is not in the shown context.
     hidden = [TriageEvidenceSchema(file="app/views.py", lines="40", kind="source")]
     assert not _has_visible_source_evidence(hidden, ctx, "app/views.py")

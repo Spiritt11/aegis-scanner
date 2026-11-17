@@ -41,7 +41,8 @@ _SYSTEM_PROMPT = (
     "of a risky API (pickle, torch.load, subprocess, wildcard CORS) is not enough. For a "
     "misconfiguration finding (no data flow), the source is the externally reachable entry point "
     "whose sensitive or authenticated data the misconfiguration actually exposes; cite that "
-    'line as kind "source", or use uncertain if no such entry point is visible.\n'
+    'line as kind "source", or use uncertain if no such entry point is visible. In evidence, '
+    "use the exact file path shown after `- file:`.\n"
     '9. If your rationale depends on an unverified condition ("if the file is untrusted", '
     '"if an attacker can write to this path", "if user input reaches this"), the verdict '
     "MUST be uncertain, not true_positive.\n"
@@ -55,7 +56,7 @@ _SYSTEM_PROMPT = (
 # Bump when post-parse enforcement in `triage_finding` changes (code, not prompt text).
 # Prompt text, the user-prompt template, the response schema and the language are covered
 # automatically by `triage_prompt_version`, which hashes a full rendered prompt.
-_TRIAGE_POLICY_TAG = "policy-3"
+_TRIAGE_POLICY_TAG = "policy-4"
 
 _SEVERE_FP_NOTE = (
     "[LLM false_positive önerdi; high/critical bulgular yalnızca analist onayıyla "
@@ -76,11 +77,13 @@ def _normalize_path(path: str) -> str:
 
 
 def _same_file(cited: str, finding_file: str) -> bool:
-    """True if `cited` names the finding's file (exact, or a path suffix on a `/` boundary)."""
+    """True only if `cited` is exactly the finding's repository-relative path (normalized).
+
+    Suffix or basename matches are rejected: `other/app/views.py` or `views.py` could name a
+    different file than `app/views.py`. The prompt shows the exact path to cite.
+    """
     a, b = _normalize_path(cited), _normalize_path(finding_file)
-    if not a or not b:
-        return False
-    return a == b or a.endswith(f"/{b}") or b.endswith(f"/{a}")
+    return bool(a) and a == b
 
 
 def _has_visible_source_evidence(

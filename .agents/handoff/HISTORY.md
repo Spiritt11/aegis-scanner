@@ -79,3 +79,12 @@ PR #1 (`full-review`) yalnızca Qodo'ya tüm kodu inceletmek için açılıp kap
   tam render edilmiş prompt'u (şablon + şema + dil) hash'liyor; dil önbellek anahtarına girdi
   (tr kararı en taramada kullanılmaz). Politika etiketi `policy-3`.
 - Doğrulama: 134 test; 4 yeni regresyon testi eski kodda FAIL. flash-lite ölçümü 13/13, iki çalıştırmada aynı.
+
+### 2026-11-17 — Claude Code — PR #3 Qodo tur 3 (3 bulgu) düzeltildi; sahibinin kararları
+- (11) Kaynak kanıtında yalnızca **tam** yol eşleşmesi; prompt'a "evidence'ta `- file:` yolunu aynen kullan"
+  eklendi; politika `policy-4`. (12) `rebuild_from_audit` `prompt_version`'ı taşıyor. (13) `run_triage`
+  `config.triage.lang`'ı tek yerden prompt'a, audit'e ve ChromaDB'ye veriyor.
+- Doğrulama: 136 test; 3 yeni regresyon testi eski kodda FAIL. flash-lite: 13/13 ve 12/13 (ikincide 1 vaka
+  "şemaya uymayan JSON" → doğrulanamadı; verilen tüm kararlar doğru).
+- **Sahibinin kararları (2026-11-17):** (1) PR #3 Qodo temiz çıkarsa merge; (2) **v0.1.0 çıkarılsın**;
+  (3) okul projesi — **v0.1.0'dan öteye geçilmeyecek** (`aegis review` ve v0.2 özellikleri yok).

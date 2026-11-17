@@ -1,6 +1,6 @@
 # Dersler — harici incelemelerin bulduğu hatalar
 
-Qodo (`qodo-code-review[bot]`) şimdiye kadar **45 hata** buldu (PR #1: 28, PR #2: 7, PR #3: 10). Hiçbirini
+Qodo (`qodo-code-review[bot]`) şimdiye kadar **48 hata** buldu (PR #1: 28, PR #2: 7, PR #3: 13). Hiçbirini
 ruff/mypy/testler yakalamadı. Bu hatalardan çıkan *türler* kontrol listesi olarak
 [`.agents/skills/code-review/SKILL.md`](../skills/code-review/SKILL.md)'de; kod yazmadan ve push'tan
 önce o listeyle diff'i incele.
@@ -40,6 +40,14 @@ ruff/mypy/testler yakalamadı. Bu hatalardan çıkan *türler* kontrol listesi o
 | 8 | Eski kararlar "benzer geçmiş kararlar" olarak yeni prompt'a sızıyor | Sürümleme yalnızca audit önbelleğine eklendi, ChromaDB'ye değil | Bir sürüm kuralı getirince **aynı veriyi tüketen her yolu** bul (audit + vektör deposu) |
 | 9 | Başka dosyadan alıntılanan kaynak onaylıyor | Kontrol yalnızca satır numarasına bakıyordu | Kanıt doğrulaması tüm alanları (dosya + satır) kapsamalı |
 | 10 | Şablon/şema/dil değişince sürüm değişmiyor | Yalnızca system prompt hash'lendi; dil anahtarda yoktu | Sürümü elle seçilen parçalardan değil, **tam render edilmiş çıktıdan** üret |
+
+### PR #3 — tur 3: 3 bulgu, hepsi düzeltildi
+
+| # | Bulgu | Kök neden | Ders |
+|---|---|---|---|
+| 11 | `other/app/views.py` alıntısı `app/views.py` bulgusunu onaylıyor | Dosya eşleşmesinde sonek kabul edildi | Kimlik karşılaştırmasında "yakın eşleşme" kabul etme; tam eşleşme + prompt'ta tam yolu göster |
+| 12 | `aegis index rebuild` sonrası güncel kararlar kayboluyor | Yeni alan (`prompt_version`) yeniden inşa yoluna eklenmedi | Yeni bir alan eklerken o veriyi **yazan her yolu** da bul (upsert + rebuild) |
+| 13 | `triage` komutu dili iki yerde "en" sabitliyor | Sürüm etiketi ile gerçek prompt dili ayrı yerlerden geliyordu | Aynı değeri iki yerde üretme; bir kez hesapla, her yere aynısını geçir |
 
 Ek ders: (2)'nin ilk hâli yanlış yapılandırma türü gerçek bir açığı düşürdü; **ölçüm olmasa fark edilmezdi.**
 
