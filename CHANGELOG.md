@@ -20,7 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CI: Python 3.11–3.15 test matrix and a `dogfood` job running `aegis scan src --no-llm --fail-on high`.
 
 ### Changed
-- `RequestPacer` is event-loop independent (slot reservation under a thread lock, no lock held across `await`), so a paced LLM client can be reused across successive or concurrent `asyncio.run` calls.
+- `RequestPacer` enforces the interval against actual dispatch time instead of pre-reserved slots: delayed waiters cannot burst right after a later request, cancelled waiters leave no stale slots, and the pacer is event-loop independent (thread lock never held across `await`), so a paced LLM client can be reused across successive or concurrent `asyncio.run` calls.
 - Test files are now excluded by default (`scan.exclude_tests = true`). Exclusion only applies to files discovered while walking a directory; explicitly named test files or directories (e.g. `aegis scan tests/`) are still scanned instead of silently producing an empty result.
 - ChromaDB anonymized telemetry is disabled and the collection handle is reused within a run.
 - Decision store de-duplicates findings by fingerprint before `upsert` and reports write failures as `EnrichmentError`.

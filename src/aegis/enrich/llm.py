@@ -97,28 +97,35 @@ class RequestPacer:
     """Enforce a minimum interval between consecutive provider HTTP requests (HTTP 429 guard).
 
     Shared by every request a client dispatches, including schema and HTTP retries.
-    Event-loop independent: slots are reserved under a `threading.Lock` (never held across an
-    `await`), so one client can be reused across successive or concurrent `asyncio.run` calls.
+
+    The interval is enforced against *actual* dispatch: a caller is admitted only when at least
+    `min_interval_sec` has passed since the last admitted request, and the admission time is
+    recorded atomically. No future slots are reserved, so a delayed waiter cannot send right after
+    a later one, and a cancelled waiter leaves nothing behind. State is guarded by a
+    `threading.Lock` that is never held across an `await`, so one client can be reused across
+    successive or concurrent `asyncio.run` calls.
     """
 
     def __init__(self, min_interval_sec: float) -> None:
         self._interval = max(0.0, min_interval_sec)
         self._lock = threading.Lock()
-        self._next_allowed = 0.0
+        self._last_dispatch: float | None = None
 
-    def _reserve_slot(self) -> float:
-        """Reserve the next request slot and return how long the caller must wait for it."""
+    def _try_admit(self) -> float:
+        """Admit the caller now (returns 0.0) or return how long it must wait before retrying."""
         with self._lock:
             now = time.monotonic()
-            slot = max(now, self._next_allowed)
-            self._next_allowed = slot + self._interval
-            return slot - now
+            if self._last_dispatch is not None:
+                remaining = self._last_dispatch + self._interval - now
+                if remaining > 0.0:
+                    return remaining
+            self._last_dispatch = now
+            return 0.0
 
     async def wait_turn(self) -> None:
         if self._interval <= 0.0:
             return
-        delay = self._reserve_slot()
-        if delay > 0.0:
+        while (delay := self._try_admit()) > 0.0:
             await asyncio.sleep(delay)
 
 

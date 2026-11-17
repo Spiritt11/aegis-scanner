@@ -250,6 +250,70 @@ def test_paced_client_reusable_across_event_loops(monkeypatch: pytest.MonkeyPatc
     assert errors == []
 
 
+def test_pacer_spacing_holds_for_actual_dispatch_order_across_loops() -> None:
+    """A waiter delayed past a later waiter's turn must not dispatch right after it."""
+    import threading
+    import time
+
+    interval = 0.05
+    pacer = RequestPacer(interval)
+    admitted: list[float] = []
+    admitted_lock = threading.Lock()
+
+    async def _caller(stall: float) -> None:
+        await pacer.wait_turn()
+        with admitted_lock:
+            admitted.append(time.monotonic())
+        # Stall this loop so other loops' waiters are scheduled late / out of order.
+        time.sleep(stall)
+
+    def _worker(stalls: list[float]) -> None:
+        async def _run() -> None:
+            await asyncio.gather(*(_caller(s) for s in stalls))
+
+        asyncio.run(_run())
+
+    threads = [
+        threading.Thread(target=_worker, args=([0.07, 0.0, 0.0],)),
+        threading.Thread(target=_worker, args=([0.0, 0.07, 0.0],)),
+    ]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    admitted.sort()
+    assert len(admitted) == 6
+    gaps = [b - a for a, b in zip(admitted, admitted[1:], strict=False)]
+    assert min(gaps) >= interval * 0.95
+
+
+def test_cancelled_waiters_do_not_delay_reused_pacer() -> None:
+    import time
+
+    interval = 0.05
+    pacer = RequestPacer(interval)
+
+    async def _queue_and_cancel() -> None:
+        await pacer.wait_turn()  # first request dispatches immediately
+        waiters = [asyncio.create_task(pacer.wait_turn()) for _ in range(10)]
+        await asyncio.sleep(0.01)
+        for w in waiters:
+            w.cancel()
+        await asyncio.gather(*waiters, return_exceptions=True)
+
+    asyncio.run(_queue_and_cancel())
+
+    async def _next() -> float:
+        t0 = time.monotonic()
+        await pacer.wait_turn()
+        return time.monotonic() - t0
+
+    # Without leftover reservations the next request waits at most one interval,
+    # not 10 cancelled slots (~0.5s).
+    assert asyncio.run(_next()) < interval * 2
+
+
 class _CountingPacer(RequestPacer):
     def __init__(self) -> None:
         super().__init__(0.0)
