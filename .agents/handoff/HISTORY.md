@@ -95,3 +95,9 @@ PR #1 (`full-review`) yalnızca Qodo'ya tüm kodu inceletmek için açılıp kap
   sınırlanıyor (politika `policy-5`); CHANGELOG ve PR açıklamasındaki "blended" ifadesi düzeltildi.
 - Doğrulama: 139 test; 3 yeni regresyon testi eski kodda FAIL. Kararlar değişmediği için (yalnızca güven
   değeri) gerçek model ölçümü tekrarlanmadı.
+
+### 2026-11-17 — Claude Code — PR #3 merge ve v0.1.0
+- Qodo PR #3'ün son commit'ini (`aeb3f49`) 0 bulguyla inceledi, tüm thread'ler resolved, CI yeşil →
+  sahibinin talimatıyla merge edildi (`4bf4fbb`).
+- `release/v0.1.0` PR'ı: CHANGELOG `[Unreleased]` → `[0.1.0] - 2026-11-17`, handoff güncellendi;
+  ardından `v0.1.0` tag'i ve GitHub release. Proje sahibinin kararıyla bu sürümde tamamlandı.
