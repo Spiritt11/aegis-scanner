@@ -37,13 +37,13 @@ from aegis.domain.models import (
     TriageVerdict,
 )
 from aegis.enrich import (
-    TRIAGE_PROMPT_VERSION,
     BudgetGuard,
     LLMClient,
     build_llm_client,
     extract_context,
     extract_project_runtime_info,
     triage_finding,
+    triage_prompt_version,
 )
 from aegis.persistence import AuditLog, AuditRecord, DecisionStore
 
@@ -147,6 +147,7 @@ async def _enrich_findings(
 ) -> None:
     sem = asyncio.Semaphore(max(1, jobs))
     runtime_info = extract_project_runtime_info(root)
+    prompt_version = triage_prompt_version(lang)
     total = len(findings)
     completed = 0
 
@@ -159,6 +160,7 @@ async def _enrich_findings(
                     similar = store.query_similar(
                         f"{finding.rule_id} {finding.message}",
                         repo_id=finding.metadata.repo_id,
+                        prompt_version=prompt_version,
                     )
                 except EnrichmentError as exc:
                     warn = f"ChromaDB sorgusu atlandı: {exc.message}"
@@ -219,7 +221,7 @@ async def _enrich_findings(
                         else None
                     ),
                     remediation=outcome.verdict.remediation,
-                    prompt_version=TRIAGE_PROMPT_VERSION,
+                    prompt_version=prompt_version,
                 )
             )
 
@@ -343,10 +345,12 @@ def run_scan(
             )
             active_audit = audit_log or AuditLog(resolution.root / ".aegis" / "audit")
 
+            lang = request.lang or config.triage.lang
+            prompt_version = triage_prompt_version(lang)
             pending = findings
             if not request.no_cache:
                 cached_map = active_audit.latest_verified_by_fingerprint(
-                    model_id=used_model, prompt_version=TRIAGE_PROMPT_VERSION
+                    model_id=used_model, prompt_version=prompt_version
                 )
                 uncached: list[Finding] = []
                 cache_hits = 0
@@ -362,7 +366,6 @@ def run_scan(
 
             if pending:
                 jobs = request.jobs if request.jobs is not None else config.triage.jobs
-                lang = request.lang or config.triage.lang
                 if on_progress is not None:
                     on_progress(
                         f"{len(pending)} bulgu LLM ({used_model}, jobs={jobs}) ile triyajlanıyor..."
@@ -383,7 +386,7 @@ def run_scan(
                     )
                 )
             try:
-                active_store.upsert_findings(findings)
+                active_store.upsert_findings(findings, prompt_version=prompt_version)
             except EnrichmentError as exc:
                 warnings.append(f"ChromaDB yazımı atlandı: {exc.message}")
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -35,6 +36,20 @@ class _FakeSemgrep:
         return self._payload
 
 
+def _cite_prompt_file(raw: str, user_prompt: str) -> str:
+    """Make `source` evidence cite the file of the finding in the prompt (compliant fake LLM)."""
+    match = re.search(r"^- file: (.+?):\d+-\d+$", user_prompt, re.MULTILINE)
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return raw
+    if match and isinstance(data, dict):
+        for item in data.get("evidence", []):
+            if item.get("kind") == "source":
+                item["file"] = match.group(1)
+    return json.dumps(data)
+
+
 class _FakeLLM:
     model_id = "fake-gpt-4o-mini"
 
@@ -49,6 +64,7 @@ class _FakeLLM:
         max_tokens: int = 1500,
     ) -> LLMResult:
         raw = self._responses.pop(0) if self._responses else "{}"
+        raw = _cite_prompt_file(raw, user)
         return LLMResult(raw_text=raw, tokens_used=250, cost_usd=0.0001)
 
 
@@ -155,11 +171,11 @@ def test_audit_cache_reuses_triaged_findings_and_reports_progress(tmp_path: Path
         audit_log=audit,
     )
 
-    # Second run with empty LLM responses should hit cache with 0 tokens
+    # Second run in the same language with empty LLM responses should hit cache with 0 tokens
     progress_msgs: list[str] = []
     res2 = run_scan(
         cfg,
-        ScanRequest(targets=["app"], workspace_root=root),
+        ScanRequest(targets=["app"], workspace_root=root, lang="tr"),
         backend=_FakeSemgrep(raw),
         llm_client=_FakeLLM([]),
         store=store,
@@ -169,6 +185,20 @@ def test_audit_cache_reuses_triaged_findings_and_reports_progress(tmp_path: Path
     assert res2.run.budget.tokens_used == 0
     assert all(f.triage.status is TriageStatus.TRIAGED for f in res2.findings)
     assert any("Önbellekten 2 bulgu geri getirildi" in m for m in progress_msgs)
+
+    # A different language must not reuse Turkish verdicts (rationale would be in Turkish).
+    en_progress: list[str] = []
+    res3 = run_scan(
+        cfg,
+        ScanRequest(targets=["app"], workspace_root=root, lang="en"),
+        backend=_FakeSemgrep(raw),
+        llm_client=_FakeLLM([valid_json, valid_json]),
+        store=store,
+        audit_log=audit,
+        on_progress=en_progress.append,
+    )
+    assert res3.run.budget.tokens_used > 0
+    assert not any("Önbellekten" in m for m in en_progress)
 
 
 def test_audit_cache_skips_verdicts_from_older_prompt_version(tmp_path: Path) -> None:

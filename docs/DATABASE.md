@@ -132,7 +132,7 @@ ChromaDB bir *arama indeksidir*, doğruluk kaynağı değil. Doğruluk kaynağı
 | Secret | `redact()` sonrası yazılır; ham prompt **yazılmaz**, `prompt_hash` yazılır |
 | Saklama | Varsayılan sınırsız; `aegis audit prune --before DATE` ile |
 | Amaç | "Bu karar neden verildi?" sorusunu aylar sonra yanıtlayabilmek |
-| Önbellek | `scan`, bulgu başına **en son** şema-geçerli LLM kaydını yeniden kullanır; yalnızca `true_positive`/`false_positive` ise ve `prompt_version` güncel triage prompt'u/politikasıyla eşleşiyorsa. Prompt değişince eski kararlar otomatik olarak yeniden triyajlanır; daha yeni bir `uncertain` eski bir onayı geçersiz kılar. Analist kayıtları hiçbir zaman otomatik yeniden kullanılmaz. |
+| Önbellek | `scan`, bulgu başına **en son** şema-geçerli LLM kaydını yeniden kullanır; yalnızca `true_positive`/`false_positive` ise ve `prompt_version` güncel triage prompt'u/politikası **ve dili** (`tr`/`en`) ile eşleşiyorsa. `prompt_version`, tam render edilmiş prompt'un (system + kullanıcı şablonu + JSON şeması + dil talimatı) ve politika etiketinin hash'idir; herhangi biri değişince eski kararlar otomatik olarak yeniden triyajlanır. ChromaDB kararları da `prompt_version` ile saklanır; "benzer geçmiş kararlar" yalnızca güncel sürümden (ve analist kararlarından) gelir; daha yeni bir `uncertain` eski bir onayı geçersiz kılar. Analist kayıtları hiçbir zaman otomatik yeniden kullanılmaz. |
 
 ---
 

@@ -1,6 +1,6 @@
 # Dersler — harici incelemelerin bulduğu hatalar
 
-Qodo (`qodo-code-review[bot]`) şimdiye kadar **42 hata** buldu (PR #1: 28, PR #2: 7, PR #3: 7). Hiçbirini
+Qodo (`qodo-code-review[bot]`) şimdiye kadar **45 hata** buldu (PR #1: 28, PR #2: 7, PR #3: 10). Hiçbirini
 ruff/mypy/testler yakalamadı. Bu hatalardan çıkan *türler* kontrol listesi olarak
 [`.agents/skills/code-review/SKILL.md`](../skills/code-review/SKILL.md)'de; kod yazmadan ve push'tan
 önce o listeyle diff'i incele.
@@ -32,6 +32,14 @@ ruff/mypy/testler yakalamadı. Bu hatalardan çıkan *türler* kontrol listesi o
 | 5 | Ölçüm Türkçe ayarında İngilizce prompt ölçüyor | `lang` geçirilmemiş | Ölçüm, üretimle **aynı** ayarlarla yapılmalı |
 | 6 | Gemini maliyeti bütçeyi aşabilir | Sabit 70/30 karışım; çıktı ağırlıklı yanıtta düşük tahmin | Bütçe tahmini muhafazakâr (üst sınır) olmalı |
 | 7 | STATE.md push sonrası yanlış | Anlık dal/PR durumu düz metin | Durum dosyası canlı kaynağa (`gh pr list`) yönlendirmeli |
+
+### PR #3 — tur 2: 3 bulgu, hepsi düzeltildi
+
+| # | Bulgu | Kök neden | Ders |
+|---|---|---|---|
+| 8 | Eski kararlar "benzer geçmiş kararlar" olarak yeni prompt'a sızıyor | Sürümleme yalnızca audit önbelleğine eklendi, ChromaDB'ye değil | Bir sürüm kuralı getirince **aynı veriyi tüketen her yolu** bul (audit + vektör deposu) |
+| 9 | Başka dosyadan alıntılanan kaynak onaylıyor | Kontrol yalnızca satır numarasına bakıyordu | Kanıt doğrulaması tüm alanları (dosya + satır) kapsamalı |
+| 10 | Şablon/şema/dil değişince sürüm değişmiyor | Yalnızca system prompt hash'lendi; dil anahtarda yoktu | Sürümü elle seçilen parçalardan değil, **tam render edilmiş çıktıdan** üret |
 
 Ek ders: (2)'nin ilk hâli yanlış yapılandırma türü gerçek bir açığı düşürdü; **ölçüm olmasa fark edilmezdi.**
 

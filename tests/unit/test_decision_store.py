@@ -279,3 +279,20 @@ def test_query_similar_wraps_backend_errors(
     monkeypatch.setattr(store, "_get_collection", lambda: _FailingQueryCollection())
     with pytest.raises(EnrichmentError, match="sorgusu başarısız"):
         store.query_similar("sql injection", repo_id="sha256:repo1")
+
+
+def test_query_similar_filters_by_prompt_version_but_keeps_analyst(tmp_path: Path) -> None:
+    store = DecisionStore(tmp_path / "chroma")
+    fake_col = _FakeCollection()
+    store._collection = fake_col
+    store.upsert_findings([_sample_finding()], prompt_version="sha256:v2")
+    assert fake_col.records["sha256:repoA:sha256:1"]["metadata"]["prompt_version"] == "sha256:v2"
+
+    store.query_similar("py.sqli msg", repo_id="sha256:repoA", prompt_version="sha256:v2")
+    assert fake_col.last_where is not None
+    version_clause = {"$or": [{"prompt_version": "sha256:v2"}, {"model_id": "analyst"}]}
+    assert version_clause in fake_col.last_where["$and"]
+
+    # Without a version (legacy callers) no version clause is added.
+    store.query_similar("py.sqli msg", repo_id="sha256:repoA")
+    assert all("$or" not in c for c in fake_col.last_where["$and"])

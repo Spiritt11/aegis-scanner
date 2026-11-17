@@ -41,8 +41,9 @@ Lint and tests did not catch any of these; each one shipped and was found in ext
    LLM needs to judge the finding?
 9. **Config ↔ CLI precedence:** For each new option, is the precedence explicit
    (CLI flag > `aegis.toml` > default) and does an omitted flag defer to config (`None`, not `False`)?
-10. **Versioned caches:** If a cached result depends on code/prompt/policy, is that version part of
-    the cache key, and does a newer result for the same key win over an older one?
+10. **Versioned caches:** If a cached result depends on code/prompt/policy/language, is that version
+    part of the key in *every* store that holds it (audit log, vector store, …), derived from the
+    fully rendered input rather than hand-picked parts, and does a newer result win over an older one?
 11. **Instruction ≠ enforcement:** A rule that only exists in an LLM prompt is a request. Enforce
     critical rules in code after parsing, and re-measure with `scripts/triage_eval.py`.
 12. **Docs drift:** New options appear in `aegis.toml.example`, `docs/API.md`, and `CHANGELOG.md`.

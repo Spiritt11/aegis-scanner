@@ -6,12 +6,13 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass
+from functools import lru_cache
 
 from pydantic import ValidationError
 
 from aegis.domain.enums import Severity, SeverityAdjustment, TriageStatus, Verdict
 from aegis.domain.errors import EnrichmentError
-from aegis.domain.models import Evidence, Finding, TriageVerdict
+from aegis.domain.models import Evidence, Finding, FindingMetadata, Location, TriageVerdict
 from aegis.enrich.budget import BudgetGuard
 from aegis.enrich.llm import LLMClient
 from aegis.enrich.redact import redact
@@ -51,13 +52,10 @@ _SYSTEM_PROMPT = (
     "only when both the source and the sink are visible and the flow between them is clear."
 )
 
-# Identifies the triage policy that produced a verdict. Stored on audit records so cached
-# verdicts from an older prompt/policy are never reused. Bump the policy tag when post-parse
-# enforcement changes; prompt text changes are picked up automatically by the hash.
-_TRIAGE_POLICY_TAG = "policy-2"
-TRIAGE_PROMPT_VERSION = (
-    "sha256:" + hashlib.sha256(f"{_TRIAGE_POLICY_TAG}\n{_SYSTEM_PROMPT}".encode()).hexdigest()[:16]
-)
+# Bump when post-parse enforcement in `triage_finding` changes (code, not prompt text).
+# Prompt text, the user-prompt template, the response schema and the language are covered
+# automatically by `triage_prompt_version`, which hashes a full rendered prompt.
+_TRIAGE_POLICY_TAG = "policy-3"
 
 _SEVERE_FP_NOTE = (
     "[LLM false_positive önerdi; high/critical bulgular yalnızca analist onayıyla "
@@ -73,13 +71,31 @@ _CONTEXT_LINE_RE = re.compile(r"^(\d+): ", re.MULTILINE)
 _LINE_NUMBER_RE = re.compile(r"\d+")
 
 
-def _has_visible_source_evidence(evidence: list[TriageEvidenceSchema], code_context: str) -> bool:
-    """True if at least one `source` evidence item references a line shown in the context."""
+def _normalize_path(path: str) -> str:
+    return path.strip().replace("\\", "/").removeprefix("./").lstrip("/")
+
+
+def _same_file(cited: str, finding_file: str) -> bool:
+    """True if `cited` names the finding's file (exact, or a path suffix on a `/` boundary)."""
+    a, b = _normalize_path(cited), _normalize_path(finding_file)
+    if not a or not b:
+        return False
+    return a == b or a.endswith(f"/{b}") or b.endswith(f"/{a}")
+
+
+def _has_visible_source_evidence(
+    evidence: list[TriageEvidenceSchema], code_context: str, finding_file: str
+) -> bool:
+    """True if a `source` evidence item cites the finding's file at a line shown in the context.
+
+    The context only ever contains the finding's own file, so a citation of another file (even
+    with a matching line number) cannot be verified and does not count.
+    """
     visible = {int(n) for n in _CONTEXT_LINE_RE.findall(code_context)}
     if not visible:
         return False
     for item in evidence:
-        if item.kind != "source":
+        if item.kind != "source" or not _same_file(item.file, finding_file):
             continue
         referenced = [int(n) for n in _LINE_NUMBER_RE.findall(item.lines)]
         if any(n in visible for n in referenced):
@@ -160,6 +176,34 @@ def build_triage_prompts(
     return _SYSTEM_PROMPT, user_prompt
 
 
+_VERSION_PROBE = Finding(
+    fingerprint="sha256:version-probe",
+    rule_id="version.probe",
+    title="probe",
+    severity=Severity.MEDIUM,
+    language="python",
+    location=Location(file="probe.py", start_line=1, end_line=1),
+    message="probe",
+    metadata=FindingMetadata(semgrep_version="probe", scanned_at="probe", repo_id="probe"),
+    cwe="CWE-0",
+)
+
+
+@lru_cache(maxsize=8)
+def triage_prompt_version(lang: str = "en") -> str:
+    """Version of the full triage prompt + policy for `lang`, stored with cached decisions.
+
+    Hashes a prompt rendered for a fixed probe finding with every optional block enabled, so any
+    change to the system prompt, user-prompt template, response schema or language instruction
+    changes the version. `_TRIAGE_POLICY_TAG` covers post-parse enforcement changes.
+    """
+    system, user = build_triage_prompts(
+        _VERSION_PROBE, "1: probe", ["probe"], lang=lang, runtime_info="probe"
+    )
+    material = f"{_TRIAGE_POLICY_TAG}\n{lang}\n{system}\n{user}"
+    return "sha256:" + hashlib.sha256(material.encode("utf-8")).hexdigest()[:16]
+
+
 async def triage_finding(
     finding: Finding,
     code_context: str,
@@ -236,7 +280,7 @@ async def triage_finding(
         verdict = Verdict.UNCERTAIN
 
     if verdict is Verdict.TRUE_POSITIVE and not _has_visible_source_evidence(
-        parsed.evidence, code_context
+        parsed.evidence, code_context, finding.location.file
     ):
         # Rule 8 is enforced here, not only requested in the prompt.
         verdict = Verdict.UNCERTAIN

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -40,6 +41,20 @@ class _FakeSemgrep:
         return json.loads(_FIXTURE_PATH.read_text(encoding="utf-8"))
 
 
+def _cite_prompt_file(raw: str, user_prompt: str) -> str:
+    """Make `source` evidence cite the file of the finding in the prompt (compliant fake LLM)."""
+    match = re.search(r"^- file: (.+?):\d+-\d+$", user_prompt, re.MULTILINE)
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return raw
+    if match and isinstance(data, dict):
+        for item in data.get("evidence", []):
+            if item.get("kind") == "source":
+                item["file"] = match.group(1)
+    return json.dumps(data)
+
+
 class _FakeLLM:
     model_id = "fake-gpt-4o-mini"
 
@@ -61,6 +76,7 @@ class _FakeLLM:
                 "remediation": "Use parameterized query.",
             }
         )
+        payload = _cite_prompt_file(payload, user)
         return LLMResult(raw_text=payload, tokens_used=100, cost_usd=0.0001)
 
 

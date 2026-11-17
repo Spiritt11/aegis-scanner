@@ -6,14 +6,13 @@ from aegis.enrich.llm import LLMClient, LLMResult, build_llm_client
 from aegis.enrich.redact import redact
 from aegis.enrich.schemas import TriageEvidenceSchema, TriageResponseSchema
 from aegis.enrich.triage import (
-    TRIAGE_PROMPT_VERSION,
     TriageOutcome,
     build_triage_prompts,
     triage_finding,
+    triage_prompt_version,
 )
 
 __all__ = [
-    "TRIAGE_PROMPT_VERSION",
     "BudgetGuard",
     "LLMClient",
     "LLMResult",
@@ -26,4 +25,5 @@ __all__ = [
     "extract_project_runtime_info",
     "redact",
     "triage_finding",
+    "triage_prompt_version",
 ]

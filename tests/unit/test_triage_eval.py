@@ -42,6 +42,13 @@ class _ScriptedLLM:
         self._cite_source = cite_source
         self.prompts: list[str] = []
 
+    @staticmethod
+    def _prompt_file(user: str) -> str:
+        for line in user.splitlines():
+            if line.startswith("- file: "):
+                return line.removeprefix("- file: ").rsplit(":", 1)[0]
+        return "unknown.py"
+
     async def complete_json(
         self, system: str, user: str, schema: dict[str, Any], max_tokens: int = 4096
     ) -> LLMResult:
@@ -57,7 +64,9 @@ class _ScriptedLLM:
                 "severity_adjustment": "keep",
                 "rationale": "scripted",
                 "evidence": (
-                    [{"file": "x.py", "lines": "1", "kind": "source"}] if self._cite_source else []
+                    [{"file": self._prompt_file(user), "lines": "1", "kind": "source"}]
+                    if self._cite_source
+                    else []
                 ),
                 "remediation": "",
             }
@@ -185,3 +194,48 @@ def test_load_cases_rejects_duplicate_ids(tmp_path: Path) -> None:
     path.write_text(json.dumps(data), encoding="utf-8")
     with pytest.raises(ConfigError, match="tekrarlanan"):
         load_cases(path)
+
+
+def test_source_in_unrelated_file_does_not_confirm() -> None:
+    from aegis.enrich.schemas import TriageEvidenceSchema
+    from aegis.enrich.triage import _has_visible_source_evidence
+
+    ctx = "1: x = request.args['q']\n2: run(x)"
+    other = [TriageEvidenceSchema(file="lib/other.py", lines="1", kind="source")]
+    same = [TriageEvidenceSchema(file="./app/views.py", lines="1", kind="source")]
+    suffix = [TriageEvidenceSchema(file="views.py", lines="1", kind="source")]
+    lookalike = [TriageEvidenceSchema(file="app/oldviews.py", lines="1", kind="source")]
+    assert not _has_visible_source_evidence(other, ctx, "app/views.py")
+    assert _has_visible_source_evidence(same, ctx, "app/views.py")
+    assert _has_visible_source_evidence(suffix, ctx, "app/views.py")
+    assert not _has_visible_source_evidence(lookalike, ctx, "app/views.py")
+    # Right file but a line that is not in the shown context.
+    hidden = [TriageEvidenceSchema(file="app/views.py", lines="40", kind="source")]
+    assert not _has_visible_source_evidence(hidden, ctx, "app/views.py")
+
+
+def test_prompt_version_tracks_language_template_and_schema(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from aegis.enrich import triage as triage_mod
+
+    en = triage_mod.triage_prompt_version("en")
+    tr = triage_mod.triage_prompt_version("tr")
+    assert en != tr
+    assert en == triage_mod.triage_prompt_version("en")
+
+    # Any change to the rendered user prompt (template / schema) changes the version.
+    original = triage_mod.build_triage_prompts
+
+    def _changed(*args: Any, **kwargs: Any) -> tuple[str, str]:
+        system, user = original(*args, **kwargs)
+        return system, user + "\nextra template line"
+
+    triage_mod.triage_prompt_version.cache_clear()
+    monkeypatch.setattr(triage_mod, "build_triage_prompts", _changed)
+    try:
+        assert triage_mod.triage_prompt_version("en") != en
+    finally:
+        monkeypatch.undo()
+        triage_mod.triage_prompt_version.cache_clear()
+    assert triage_mod.triage_prompt_version("en") == en

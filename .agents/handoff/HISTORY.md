@@ -72,3 +72,10 @@ PR #1 (`full-review`) yalnızca Qodo'ya tüm kodu inceletmek için açılıp kap
 - (2) sonrası ölçüm yanlış yapılandırma türü gerçek açığı (c06) düşürdü → kural 8'e "yanlış yapılandırmada
   kaynak = açığa çıkan erişilebilir uç nokta" eklendi. **Sonuç: flash-lite 13/13, iki çalıştırmada aynı.**
 - Her düzeltme için eski kodda başarısız olan regresyon testi (6 test, hepsi eski kodda FAIL).
+
+### 2026-11-17 — Claude Code — PR #3 Qodo tur 2 (3 bulgu) düzeltildi
+- (8) ChromaDB kararları `prompt_version` ile saklanıyor; benzer karar sorgusu yalnızca güncel sürüm +
+  analist kararları. (9) Kaynak kanıtı bulgunun **kendi dosyasını** göstermeli. (10) `triage_prompt_version(lang)`
+  tam render edilmiş prompt'u (şablon + şema + dil) hash'liyor; dil önbellek anahtarına girdi
+  (tr kararı en taramada kullanılmaz). Politika etiketi `policy-3`.
+- Doğrulama: 134 test; 4 yeni regresyon testi eski kodda FAIL. flash-lite ölçümü 13/13, iki çalıştırmada aynı.
