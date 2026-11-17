@@ -59,4 +59,16 @@ PR #1 (`full-review`) yalnızca Qodo'ya tüm kodu inceletmek için açılıp kap
   (Google fiyat sayfasından); `docs/TESTING.md` §4; CHANGELOG.
 - Ölçüm: flash-lite eski prompt 9/13 → yeni 12/13 (iki çalıştırmada aynı). Büyük Gemini modelleri ücretsiz
   katman kotası yüzünden ölçülemedi (429 RESOURCE_EXHAUSTED). Ayrıntı FIELD_TESTS.md.
-- Doğrulama: lint temiz, 124 test, %91 coverage. Dal commit edildi, **push edilmedi** (onay bekleniyor).
+- Doğrulama: lint temiz, 124 test, %91 coverage. Sahibinin onayıyla push edildi → **PR #3**.
+
+### 2026-11-17 — Claude Code — PR #3 Qodo tur 1 (7 bulgu) düzeltildi
+- (1) Audit önbelleği eski prompt'un kararlarını yeniden kullanıyordu → `AuditRecord.prompt_version`
+  (`TRIAGE_PROMPT_VERSION` = politika etiketi + system prompt hash'i); önbellek yalnızca güncel sürümün
+  **en son** şema-geçerli kaydını kullanır. (2) Kural 8 kodda zorunlu: bağlamdaki bir satırı gösteren
+  `source` kanıtı yoksa `true_positive` → `uncertain`. (3) Vaka satır numaraları (c02, c06 bir satır
+  kaymıştı) + `sink` işareti ve yükleyicide doğrulama. (4) `--budget-usd/--jobs/--delay` doğrulaması.
+  (5) Ölçüm `triage.lang` kullanıyor. (6) Gemini maliyeti girdi/çıktı ayrımıyla, yoksa çıktı fiyatıyla
+  üst sınır. (7) STATE.md eskimeyen ifade.
+- (2) sonrası ölçüm yanlış yapılandırma türü gerçek açığı (c06) düşürdü → kural 8'e "yanlış yapılandırmada
+  kaynak = açığa çıkan erişilebilir uç nokta" eklendi. **Sonuç: flash-lite 13/13, iki çalıştırmada aynı.**
+- Her düzeltme için eski kodda başarısız olan regresyon testi (6 test, hepsi eski kodda FAIL).

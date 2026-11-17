@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from dataclasses import dataclass
 
 from pydantic import ValidationError
@@ -14,7 +15,7 @@ from aegis.domain.models import Evidence, Finding, TriageVerdict
 from aegis.enrich.budget import BudgetGuard
 from aegis.enrich.llm import LLMClient
 from aegis.enrich.redact import redact
-from aegis.enrich.schemas import TriageResponseSchema
+from aegis.enrich.schemas import TriageEvidenceSchema, TriageResponseSchema
 
 _SYSTEM_PROMPT = (
     "You are a security triage assistant. Your ONLY job is to classify and explain "
@@ -36,7 +37,10 @@ _SYSTEM_PROMPT = (
     "8. Use true_positive ONLY when the visible context shows a concrete attacker-controlled "
     "source (e.g. HTTP request data, uploaded file, network message) that reaches the flagged "
     'sink in an exploitable way. Cite that source in evidence with kind "source". The mere use '
-    "of a risky API (pickle, torch.load, subprocess, wildcard CORS) is not enough.\n"
+    "of a risky API (pickle, torch.load, subprocess, wildcard CORS) is not enough. For a "
+    "misconfiguration finding (no data flow), the source is the externally reachable entry point "
+    "whose sensitive or authenticated data the misconfiguration actually exposes; cite that "
+    'line as kind "source", or use uncertain if no such entry point is visible.\n'
     '9. If your rationale depends on an unverified condition ("if the file is untrusted", '
     '"if an attacker can write to this path", "if user input reaches this"), the verdict '
     "MUST be uncertain, not true_positive.\n"
@@ -47,10 +51,40 @@ _SYSTEM_PROMPT = (
     "only when both the source and the sink are visible and the flow between them is clear."
 )
 
+# Identifies the triage policy that produced a verdict. Stored on audit records so cached
+# verdicts from an older prompt/policy are never reused. Bump the policy tag when post-parse
+# enforcement changes; prompt text changes are picked up automatically by the hash.
+_TRIAGE_POLICY_TAG = "policy-2"
+TRIAGE_PROMPT_VERSION = (
+    "sha256:" + hashlib.sha256(f"{_TRIAGE_POLICY_TAG}\n{_SYSTEM_PROMPT}".encode()).hexdigest()[:16]
+)
+
 _SEVERE_FP_NOTE = (
     "[LLM false_positive önerdi; high/critical bulgular yalnızca analist onayıyla "
     "(`aegis triage --fingerprint ... --verdict false_positive`) bastırılabilir.]"
 )
+
+
+_NO_SOURCE_NOTE = (
+    "[LLM true_positive önerdi ancak bağlamda görünen bir saldırgan kaynağı (evidence kind=source) "
+    "göstermedi; karar uncertain olarak işaretlendi.]"
+)
+_CONTEXT_LINE_RE = re.compile(r"^(\d+): ", re.MULTILINE)
+_LINE_NUMBER_RE = re.compile(r"\d+")
+
+
+def _has_visible_source_evidence(evidence: list[TriageEvidenceSchema], code_context: str) -> bool:
+    """True if at least one `source` evidence item references a line shown in the context."""
+    visible = {int(n) for n in _CONTEXT_LINE_RE.findall(code_context)}
+    if not visible:
+        return False
+    for item in evidence:
+        if item.kind != "source":
+            continue
+        referenced = [int(n) for n in _LINE_NUMBER_RE.findall(item.lines)]
+        if any(n in visible for n in referenced):
+            return True
+    return False
 
 
 @dataclass(frozen=True)
@@ -200,6 +234,13 @@ async def triage_finding(
     rationale = parsed.rationale
     if parsed.confidence < min_confidence:
         verdict = Verdict.UNCERTAIN
+
+    if verdict is Verdict.TRUE_POSITIVE and not _has_visible_source_evidence(
+        parsed.evidence, code_context
+    ):
+        # Rule 8 is enforced here, not only requested in the prompt.
+        verdict = Verdict.UNCERTAIN
+        rationale = f"{_NO_SOURCE_NOTE} {rationale}"
 
     is_severe = finding.severity in (Severity.HIGH, Severity.CRITICAL)
     if is_severe and verdict is Verdict.FALSE_POSITIVE:

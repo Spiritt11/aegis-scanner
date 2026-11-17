@@ -30,9 +30,16 @@ class _ScriptedLLM:
 
     model_id = "fake-model"
 
-    def __init__(self, by_file: dict[str, tuple[str, float]], default: tuple[str, float]) -> None:
+    def __init__(
+        self,
+        by_file: dict[str, tuple[str, float]],
+        default: tuple[str, float],
+        *,
+        cite_source: bool = True,
+    ) -> None:
         self._by_file = by_file
         self._default = default
+        self._cite_source = cite_source
         self.prompts: list[str] = []
 
     async def complete_json(
@@ -49,6 +56,9 @@ class _ScriptedLLM:
                 "confidence": conf,
                 "severity_adjustment": "keep",
                 "rationale": "scripted",
+                "evidence": (
+                    [{"file": "x.py", "lines": "1", "kind": "source"}] if self._cite_source else []
+                ),
                 "remediation": "",
             }
         )
@@ -64,6 +74,35 @@ def test_bundled_cases_are_valid_and_balanced() -> None:
     for case in cases:
         lines = case.code.splitlines()
         assert 1 <= case.line <= len(lines), case.case_id
+        # The finding line must be the flagged sink itself, not a neighbouring line.
+        assert case.sink, case.case_id
+        assert case.sink in lines[case.line - 1], case.case_id
+
+
+def test_load_cases_rejects_line_not_on_sink(tmp_path: Path) -> None:
+    data = json.loads(CASES_PATH.read_text(encoding="utf-8"))
+    case = data["cases"][0]
+    case["line"] = case["line"] - 1
+    data["cases"] = [case]
+    path = tmp_path / "bad_line.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(ConfigError, match="sink"):
+        load_cases(path)
+
+
+def test_true_positive_without_source_evidence_is_downgraded() -> None:
+    cases = load_cases(CASES_PATH)
+    client = _ScriptedLLM({}, default=("true_positive", 0.95), cite_source=False)
+    report = asyncio.run(evaluate_cases(cases, client, budget=BudgetGuard()))
+    assert all(r.verdict is Verdict.UNCERTAIN for r in report.results)
+    assert all("saldırgan kaynağı" in r.rationale for r in report.results)
+
+
+def test_turkish_lang_reaches_prompt() -> None:
+    cases = load_cases(CASES_PATH)[:1]
+    client = _ScriptedLLM({}, default=("uncertain", 0.5))
+    asyncio.run(evaluate_cases(cases, client, budget=BudgetGuard(), lang="tr"))
+    assert "Turkish" in client.prompts[0]
 
 
 def test_always_true_positive_model_fails_non_exploitable_cases() -> None:

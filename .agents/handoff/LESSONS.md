@@ -1,6 +1,6 @@
 # Dersler — harici incelemelerin bulduğu hatalar
 
-Qodo (`qodo-code-review[bot]`) şimdiye kadar **35 hata** buldu (PR #1: 28, PR #2: 7). Hiçbirini
+Qodo (`qodo-code-review[bot]`) şimdiye kadar **42 hata** buldu (PR #1: 28, PR #2: 7, PR #3: 7). Hiçbirini
 ruff/mypy/testler yakalamadı. Bu hatalardan çıkan *türler* kontrol listesi olarak
 [`.agents/skills/code-review/SKILL.md`](../skills/code-review/SKILL.md)'de; kod yazmadan ve push'tan
 önce o listeyle diff'i incele.
@@ -20,6 +20,20 @@ ruff/mypy/testler yakalamadı. Bu hatalardan çıkan *türler* kontrol listesi o
    (önceden slot ayırma) düzeltildi ve her seferinde Qodo yeni bulgu çıkardı. Eşzamanlı kod
    (kilit, event loop, iptal, sıralama) en çok hata çıkan alan; tasarımı baştan düşün.
 4. **Her yeni seçenek için dokümanları güncelle:** `aegis.toml.example`, `docs/API.md`, `CHANGELOG.md`.
+
+## PR #3 (2026-11-17) — tur 1: 7 bulgu, hepsi düzeltildi
+
+| # | Bulgu | Kök neden | Ders |
+|---|---|---|---|
+| 1 | Prompt düzeltmesinden sonra eski şişkin kararlar önbellekten geliyor | Önbellek anahtarında prompt/politika sürümü yok; eski onay yeni `uncertain`'ı eziyordu | Davranışı değiştiren her önbellek, üreticinin **sürümünü** anahtara katmalı |
+| 2 | Kaynak kanıtı olmadan `true_positive` geçiyor | Kural yalnızca prompt'ta istenmişti | LLM'e verilen talimat ≠ zorunluluk; kritik kuralı **kodda** uygula ve ölç |
+| 3 | Vaka satırları sink'in bir altını gösteriyor | Doğrulama işaretçisi sink değil yakın bir satırdı | Test verisi de doğrulanmalı (yükleyicide `sink` kontrolü) |
+| 4 | `--budget-usd -1` bütçeyi kapatıyor | CLI değeri doğrulanmadan `BudgetGuard`'a | Güvenlik/bütçe sınırı veren her girdi sınır kontrolü ister |
+| 5 | Ölçüm Türkçe ayarında İngilizce prompt ölçüyor | `lang` geçirilmemiş | Ölçüm, üretimle **aynı** ayarlarla yapılmalı |
+| 6 | Gemini maliyeti bütçeyi aşabilir | Sabit 70/30 karışım; çıktı ağırlıklı yanıtta düşük tahmin | Bütçe tahmini muhafazakâr (üst sınır) olmalı |
+| 7 | STATE.md push sonrası yanlış | Anlık dal/PR durumu düz metin | Durum dosyası canlı kaynağa (`gh pr list`) yönlendirmeli |
+
+Ek ders: (2)'nin ilk hâli yanlış yapılandırma türü gerçek bir açığı düşürdü; **ölçüm olmasa fark edilmezdi.**
 
 ## PR #2 (2026-11-17) — 7 bulgu, hepsi düzeltildi
 

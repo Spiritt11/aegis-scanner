@@ -110,3 +110,43 @@ def test_config_env_overrides(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -
     monkeypatch.setenv("AEGIS_ALLOW_NETWORK", "maybe")
     with pytest.raises(ConfigError, match="boolean"):
         load_config()
+
+
+def test_audit_cache_ignores_other_prompt_versions_and_older_confirmations(
+    tmp_path: Path,
+) -> None:
+    from aegis.persistence.audit import AuditLog, AuditRecord
+
+    audit = AuditLog(tmp_path / "audit")
+
+    def _rec(fp: str, verdict: str, version: str, *, schema_ok: bool = True) -> AuditRecord:
+        return AuditRecord(
+            ts="t",
+            event="triage",
+            fingerprint=fp,
+            rule_id="r",
+            verdict=verdict,
+            confidence=0.9,
+            model_id="m",
+            prompt_hash="h",
+            tokens=1,
+            cost_usd=0.0,
+            evidence=[],
+            schema_ok=schema_ok,
+            prompt_version=version,
+        )
+
+    audit.append(_rec("fp-legacy", "true_positive", ""))  # pre-versioning record
+    audit.append(_rec("fp-old", "true_positive", "v1"))  # older prompt
+    audit.append(_rec("fp-flip", "true_positive", "v2"))
+    audit.append(_rec("fp-flip", "uncertain", "v2"))  # newer --no-cache rerun
+    audit.append(_rec("fp-keep", "false_positive", "v2"))
+    audit.append(_rec("fp-keep", "true_positive", "v2", schema_ok=False))  # failed call
+    audit.append(_rec("fp-ok", "true_positive", "v2"))
+
+    cached = audit.latest_verified_by_fingerprint(model_id="m", prompt_version="v2")
+    assert set(cached) == {"fp-keep", "fp-ok"}
+    assert cached["fp-keep"]["verdict"] == "false_positive"
+    # Without a version filter, legacy behaviour (latest schema-valid record) applies.
+    unfiltered = audit.latest_verified_by_fingerprint(model_id="m")
+    assert "fp-legacy" in unfiltered and "fp-flip" not in unfiltered

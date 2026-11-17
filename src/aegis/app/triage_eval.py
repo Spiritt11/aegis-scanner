@@ -33,6 +33,7 @@ class EvalCase:
     line: int
     code: str
     accepted: frozenset[Verdict]
+    sink: str = ""
     note: str = ""
 
     @property
@@ -104,10 +105,20 @@ def _parse_case(raw: object, index: int) -> EvalCase:
             line=int(raw["line"]),
             code=str(raw["code"]),
             accepted=accepted,
+            sink=str(raw.get("sink", "")),
             note=str(raw.get("note", "")),
         )
     except (KeyError, TypeError, ValueError) as exc:
         raise ConfigError(f"Geçersiz değerlendirme vakası #{index}: {exc}") from exc
+
+
+def _check_location(case: EvalCase) -> None:
+    """The finding line must exist and, when a `sink` marker is given, contain it."""
+    lines = case.code.splitlines()
+    if not 1 <= case.line <= len(lines):
+        raise ConfigError(f"{case.case_id}: line={case.line} kod aralığı dışında.")
+    if case.sink and case.sink not in lines[case.line - 1]:
+        raise ConfigError(f"{case.case_id}: line={case.line} satırı sink `{case.sink}` içermiyor.")
 
 
 def load_cases(path: Path) -> list[EvalCase]:
@@ -120,6 +131,8 @@ def load_cases(path: Path) -> list[EvalCase]:
     if not isinstance(raw_cases, list) or not raw_cases:
         raise ConfigError(f"Değerlendirme dosyasında `cases` listesi yok: {path}")
     cases = [_parse_case(raw, i) for i, raw in enumerate(raw_cases, start=1)]
+    for case in cases:
+        _check_location(case)
     ids = [c.case_id for c in cases]
     if len(set(ids)) != len(ids):
         raise ConfigError("Değerlendirme vakalarında tekrarlanan `id` var.")

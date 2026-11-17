@@ -37,6 +37,7 @@ from aegis.domain.models import (
     TriageVerdict,
 )
 from aegis.enrich import (
+    TRIAGE_PROMPT_VERSION,
     BudgetGuard,
     LLMClient,
     build_llm_client,
@@ -218,6 +219,7 @@ async def _enrich_findings(
                         else None
                     ),
                     remediation=outcome.verdict.remediation,
+                    prompt_version=TRIAGE_PROMPT_VERSION,
                 )
             )
 
@@ -343,7 +345,9 @@ def run_scan(
 
             pending = findings
             if not request.no_cache:
-                cached_map = active_audit.latest_verified_by_fingerprint(model_id=used_model)
+                cached_map = active_audit.latest_verified_by_fingerprint(
+                    model_id=used_model, prompt_version=TRIAGE_PROMPT_VERSION
+                )
                 uncached: list[Finding] = []
                 cache_hits = 0
                 for f in findings:

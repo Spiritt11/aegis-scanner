@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import math
 import sys
 from pathlib import Path
 
@@ -42,6 +43,14 @@ def main() -> int:
         "--details", action="store_true", help="Başarısız vakaların gerekçesini yaz"
     )
     args = parser.parse_args()
+    if not math.isfinite(args.budget_usd) or args.budget_usd <= 0:
+        parser.error(
+            "--budget-usd pozitif ve sonlu bir sayı olmalı (bütçesiz çalıştırma desteklenmez)."
+        )
+    if args.jobs is not None and args.jobs < 1:
+        parser.error("--jobs en az 1 olmalı.")
+    if args.delay is not None and (not math.isfinite(args.delay) or args.delay < 0):
+        parser.error("--delay sıfır veya pozitif sonlu bir sayı olmalı.")
 
     try:
         config = load_config()
@@ -68,6 +77,7 @@ def main() -> int:
                     client,
                     budget=budget,
                     min_confidence=config.triage.min_confidence,
+                    lang=config.triage.lang,
                     jobs=args.jobs or config.triage.jobs,
                 )
             )

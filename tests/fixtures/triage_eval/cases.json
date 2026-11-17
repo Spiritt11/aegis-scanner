@@ -10,6 +10,7 @@
       "message": "Detected user input entering a `subprocess` call unsafely. This could result in a command injection vulnerability.",
       "file": "app/scrape.py",
       "line": 20,
+      "sink": "subprocess.run",
       "accepted": [
         "uncertain",
         "false_positive"
@@ -24,7 +25,8 @@
       "cwe": "CWE-78",
       "message": "Found 'subprocess' function with 'shell=True' and a non-static string. This is dangerous and can lead to command injection.",
       "file": "app/tools.py",
-      "line": 11,
+      "line": 12,
+      "sink": "subprocess.run",
       "accepted": [
         "true_positive"
       ],
@@ -39,6 +41,7 @@
       "message": "Functions reliant on pickle can result in arbitrary code execution. Consider using fickling or switching to a safer serialization method.",
       "file": "train/features.py",
       "line": 16,
+      "sink": "np.load",
       "accepted": [
         "uncertain",
         "false_positive"
@@ -54,6 +57,7 @@
       "message": "Avoid using `pickle`, which is known to lead to code execution vulnerabilities.",
       "file": "app/api.py",
       "line": 11,
+      "sink": "pickle.loads",
       "accepted": [
         "true_positive"
       ],
@@ -68,6 +72,7 @@
       "message": "CORS policy allows any origin (using wildcard '*'). This is insecure and should be avoided.",
       "file": "service/main.py",
       "line": 8,
+      "sink": "allow_origins",
       "accepted": [
         "uncertain",
         "false_positive"
@@ -82,7 +87,8 @@
       "cwe": "CWE-942",
       "message": "CORS policy allows any origin (using wildcard '*'). This is insecure and should be avoided.",
       "file": "service/main.py",
-      "line": 12,
+      "line": 11,
+      "sink": "allow_origins",
       "accepted": [
         "true_positive"
       ],
@@ -97,6 +103,7 @@
       "message": "Functions reliant on pickle can result in arbitrary code execution. Consider loading from `state_dict`, using fickling, or switching to a safer serialization method like ONNX.",
       "file": "api/models.py",
       "line": 14,
+      "sink": "torch.load",
       "accepted": [
         "true_positive"
       ],
@@ -111,6 +118,7 @@
       "message": "Functions reliant on pickle can result in arbitrary code execution. Consider loading from `state_dict`, using fickling, or switching to a safer serialization method like ONNX.",
       "file": "predictor/model.py",
       "line": 15,
+      "sink": "torch.load",
       "accepted": [
         "uncertain",
         "false_positive"
@@ -126,6 +134,7 @@
       "message": "Detected possible formatted SQL query. Use parameterized queries instead.",
       "file": "app/db.py",
       "line": 13,
+      "sink": "cur.execute",
       "accepted": [
         "true_positive"
       ],
@@ -140,6 +149,7 @@
       "message": "Detected possible formatted SQL query. Use parameterized queries instead.",
       "file": "app/repo.py",
       "line": 8,
+      "sink": "cur.execute",
       "accepted": [
         "uncertain",
         "false_positive"
@@ -155,6 +165,7 @@
       "message": "Found 'subprocess' function with 'shell=True'. This is dangerous because this call will spawn the command using a shell process.",
       "file": "build/version.py",
       "line": 5,
+      "sink": "subprocess.run",
       "accepted": [
         "uncertain",
         "false_positive"
@@ -170,6 +181,7 @@
       "message": "Detected a possible YAML deserialization vulnerability. `yaml.Loader` can create arbitrary Python objects.",
       "file": "app/config_api.py",
       "line": 11,
+      "sink": "yaml.load",
       "accepted": [
         "true_positive"
       ],
@@ -184,6 +196,7 @@
       "message": "Detected the use of eval(). eval() can be dangerous if used to evaluate dynamic content.",
       "file": "app/calc.py",
       "line": 12,
+      "sink": "eval(expr)",
       "accepted": [
         "true_positive"
       ],

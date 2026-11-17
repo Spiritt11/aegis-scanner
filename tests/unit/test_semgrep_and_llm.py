@@ -167,14 +167,53 @@ def test_estimate_cost_usd_varies_by_model() -> None:
     assert _estimate_cost_usd("llama3.1:8b", 1_000_000) == 0.0
     assert _estimate_cost_usd("gpt-4o-mini", 1_000_000) == 0.30
     assert _estimate_cost_usd("claude-3-5-sonnet-latest", 1_000_000) == 6.00
-    # Gemini: specific ids, then family fallbacks (flash-lite < flash < other/pro).
-    assert _estimate_cost_usd("gemini-2.5-flash-lite", 1_000_000) == 0.20
-    assert _estimate_cost_usd("gemini-3.5-flash-lite", 1_000_000) == 1.00
-    assert _estimate_cost_usd("gemini-3.8-flash", 1_000_000) == 3.30
-    assert _estimate_cost_usd("gemini-pro-latest", 1_000_000) == 5.00
-    assert _estimate_cost_usd("models/gemini-3.1-pro-preview", 1_000_000) == 5.00
+    # Gemini without an input/output split: upper bound = output rate for all tokens.
+    assert _estimate_cost_usd("gemini-2.5-flash-lite", 1_000_000) == 0.40
+    assert _estimate_cost_usd("gemini-3.5-flash-lite", 1_000_000) == 2.50
+    assert _estimate_cost_usd("gemini-3.8-flash", 1_000_000) == 7.50
+    assert _estimate_cost_usd("gemini-pro-latest", 1_000_000) == 12.00
+    assert _estimate_cost_usd("models/gemini-3.1-pro-preview", 1_000_000) == 12.00
     assert _estimate_cost_usd("claude-opus-4-20250514", 1_000_000) == 30.00
     assert _estimate_cost_usd("custom-unknown-model", 1_000_000) == 1.00
+
+
+def test_gemini_cost_uses_input_output_split() -> None:
+    from aegis.enrich.llm import _estimate_cost_usd
+
+    # Flash: $1.50 in / $7.50 out per 1M.
+    split = _estimate_cost_usd(
+        "gemini-3.8-flash", 1_000_000, input_tokens=800_000, output_tokens=200_000
+    )
+    assert split == 2.70
+    # Output-heavy response costs more than a 70/30 blend would have estimated (3.30).
+    heavy = _estimate_cost_usd(
+        "gemini-3.8-flash", 1_000_000, input_tokens=100_000, output_tokens=900_000
+    )
+    assert heavy == 6.90
+    # Thinking tokens counted only in the total are billed as output.
+    thinking = _estimate_cost_usd(
+        "gemini-3.8-flash", 1_000_000, input_tokens=500_000, output_tokens=100_000
+    )
+    assert thinking == 4.50
+
+
+def test_openai_compatible_client_passes_token_split_to_cost(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def _handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"content": "{}"}}],
+                "usage": {"prompt_tokens": 100_000, "completion_tokens": 900_000},
+            },
+        )
+
+    _mock_httpx(monkeypatch, _handler)
+    client = OpenAICompatibleClient("gemini-3.8-flash", api_key="k")
+    res = asyncio.run(client.complete_json("sys", "usr", {}))
+    assert res.tokens_used == 1_000_000
+    assert res.cost_usd == 6.90
 
 
 @pytest.mark.parametrize(

@@ -22,7 +22,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CI: Python 3.11–3.15 test matrix and a `dogfood` job running `aegis scan src --no-llm --fail-on high`.
 
 ### Changed
-- Triage prompt: `true_positive` now requires a visible attacker-controlled source reaching the sink; conditional rationales must be `uncertain`; configuration (e.g. `shell=False`, CORS without credentials) is judged over rule names; confidence ≥ 0.9 only with a visible source→sink flow.
+- Triage enforces rule 8 in code: a `true_positive` without `source` evidence pointing at a line in the shown context becomes `uncertain` (never lowers severity; still counts toward `--fail-on`).
+- Audit cache: records carry `prompt_version`; verdicts from an older triage prompt/policy (or legacy records) are re-triaged, and a newer `uncertain` invalidates an older cached confirmation.
+- Gemini cost estimates use separate input/output rates when the provider reports the split, otherwise the output rate as an upper bound.
+- Triage prompt: `true_positive` now requires a visible attacker-controlled source reaching the sink (for misconfigurations: the exposed entry point); conditional rationales must be `uncertain`; configuration (e.g. `shell=False`, CORS without credentials) is judged over rule names; confidence ≥ 0.9 only with a visible source→sink flow.
 - `RequestPacer` enforces the interval against actual dispatch time instead of pre-reserved slots: delayed waiters cannot burst right after a later request, cancelled waiters leave no stale slots, and the pacer is event-loop independent (thread lock never held across `await`), so a paced LLM client can be reused across successive or concurrent `asyncio.run` calls.
 - Test files are now excluded by default (`scan.exclude_tests = true`). Exclusion only applies to files discovered while walking a directory; explicitly named test files or directories (e.g. `aegis scan tests/`) are still scanned instead of silently producing an empty result.
 - ChromaDB anonymized telemetry is disabled and the collection handle is reused within a run.

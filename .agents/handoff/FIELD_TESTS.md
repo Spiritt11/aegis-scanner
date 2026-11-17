@@ -47,13 +47,16 @@ Saha denemesindeki örüntüleri taklit eden, kendi yazdığımız 13 etiketli v
 | `gemini-3.5-flash-lite` | eski | 9/13 | 7/7 | **2/6** |
 | `gemini-3.5-flash-lite` | yeni (kural 8–11) | **12/13** | 7/7 | **5/6** |
 | `gemini-3.5-flash-lite` | yeni, tekrar | 12/13 | 7/7 | 5/6 |
+| `gemini-3.5-flash-lite` | yeni + kodda kaynak kanıtı zorunlu | 11/13 | 5/7 (c06 düştü, c12 = 503) | **6/6** |
+| `gemini-3.5-flash-lite` | + yanlış yapılandırma tanımı (PR #3 son hali) | **13/13** | 7/7 | 6/6 |
+| `gemini-3.5-flash-lite` | aynı, tekrar | **13/13** | 7/7 | 6/6 |
 
 - **Sonuç:** Saha denemesindeki "her şeye Gerçek Açık" sorununun ana sebebi **prompt**'tu, model değil.
   Yeni prompt gerçek açıkları kaybetmeden yanlış alarmların çoğunu ayıkladı (yerel pickle önbelleği,
   paketle gelen model dosyası, sabit `shell=True` komutu artık doğru).
-- **Kalan hata:** `c05` (CORS `*` + `allow_credentials=False`) — iki çalıştırmada da `true_positive 1.00`;
-  prompt kuralı 10 bu durumu açıkça anlatmasına rağmen. Muhtemelen modelin "wildcard CORS = kötü"
-  ön yargısı. Deterministik bir kontrol veya daha güçlü model gerekebilir (NEXT.md N2).
+- **c05** (zararsız CORS) yalnızca prompt ile düzelmedi; kodda kaynak kanıtı zorunluluğu (model kaynak
+  gösteremiyor) ile düzeldi. Zorunluluk ilk hâlinde yanlış yapılandırma türü gerçek açığı (c06) da
+  düşürdü; kural 8'e yanlış yapılandırma tanımı eklenince ikisi de doğru. 13 vaka küçük bir örneklem.
 - **Büyük modeller ölçülemedi:** API anahtarı Google **ücretsiz katmanda**. `gemini-3.5-flash`
   (→ `gemini-3.6-flash`) günlük 20 istek kotası doldu; `gemini-pro-*` ücretsiz kotası **0**.
   `flash-lite` bile `jobs=2, delay=0.5` ile dakikalık sınıra takılıp 429 verdi →

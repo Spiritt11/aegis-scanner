@@ -57,7 +57,7 @@ class _FakeLLM:
                 "cwe": "CWE-89",
                 "severity_adjustment": "keep",
                 "rationale": "Confirmed via triage pipeline.",
-                "evidence": [],
+                "evidence": [{"file": "app/db.py", "lines": "1", "kind": "source"}],
                 "remediation": "Use parameterized query.",
             }
         )

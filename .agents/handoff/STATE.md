@@ -8,13 +8,15 @@ v0.2 özelliklerine başlanmadı.**
 
 ## Repo ve dal
 - GitHub: `Spiritt11/aegis-scanner` (remote `origin`), varsayılan dal `main`.
-- `main` = `53e56a2` (PR #2 merge edildi, 2026-11-17 09:21 UTC). Açık PR yok.
+- **Güncel PR/dal durumu için her zaman kontrol et:** `git fetch && git log --oneline -5 origin/main`
+  ve `gh pr list --state all --limit 5`. Bu dosyadaki dal/PR bilgisi yazıldığı anın görüntüsüdür.
+- 2026-11-17 itibarıyla: PR #2 merge edildi (`53e56a2`); PR #3 (`feat/triage-eval`) açıldı.
 - Tag yok. `pyproject.toml` sürümü `0.1.0`. `CHANGELOG.md`'de her şey hâlâ `[Unreleased]` altında.
 - Eski dal `v0.2-mvp-improvements` merge edildi; silinebilir (sahibine sor).
 
 ## Kalite durumu (2026-11-17, `53e56a2`)
 - `scripts/lint.sh`: ruff format + ruff check + `mypy --strict` + import-linter (2/2 sözleşme) → temiz.
-- `scripts/test.sh`: **112 test geçiyor**, toplam coverage **%90** (en düşük: `detection/semgrep.py` %74).
+- `scripts/test.sh`: 112 test, %90 coverage (`main`, `53e56a2`). PR #3 dalında: 131 test, %91.
 - CI (GitHub Actions): `quality` (Python 3.11–3.15) + `dogfood` (`aegis scan src --no-llm --fail-on high`) → hepsi yeşil.
 - Qodo: PR #2'deki 7 inline thread'in **hepsi resolved**. (PR #1'de 28 bulgu vardı, hepsi `b063e7a`'da düzeltildi.)
 
@@ -37,7 +39,8 @@ v0.2 özelliklerine başlanmadı.**
   Sahibi saha denemelerinde `gemini-3.5-flash-lite` kullandı.
 
 ## Açık / yarım işler
-- **`feat/triage-eval` dalı** (yerel, push edilmedi, 2026-11-17): handoff klasörü + triage ölçüm seti +
-  yeni triage prompt'u + Gemini maliyetleri. Lint temiz, 124 test, %91 coverage. PR açmak sahibinin onayıyla.
+- **PR #3 / `feat/triage-eval`** (2026-11-17'de açıldı): handoff klasörü, triage ölçüm seti, yeni
+  triage prompt'u + kodda kaynak kanıtı zorunluluğu, prompt sürümlü audit önbelleği, Gemini maliyetleri.
+  Qodo 1. tur 7 bulgu → düzeltildi. Merge edilip edilmediğini `gh pr view 3` ile kontrol et.
 - `v0.1.0` sürümünü çıkarmak (tag + CHANGELOG'da `[Unreleased]` → `[0.1.0]`). **Sahibinin onayı gerekir.**
 - `aegis review` (Qodo benzeri mod) — **karar bekliyor** (DECISIONS.md D-P1).

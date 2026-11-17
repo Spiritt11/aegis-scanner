@@ -26,6 +26,7 @@ from aegis.domain.models import (
     TriageVerdict,
 )
 from aegis.enrich import (
+    TRIAGE_PROMPT_VERSION,
     BudgetGuard,
     LLMClient,
     build_llm_client,
@@ -300,6 +301,7 @@ def run_triage(
                         language=finding.language,
                         semgrep_version=finding.metadata.semgrep_version,
                         rationale=outcome.verdict.rationale,
+                        prompt_version=TRIAGE_PROMPT_VERSION,
                     )
                 )
 

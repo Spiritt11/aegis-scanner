@@ -95,7 +95,10 @@ def test_online_scan_triages_and_writes_audit_log(tmp_path: Path) -> None:
             "cwe": "CWE-89",
             "severity_adjustment": "keep",
             "rationale": "Direct string interpolation in SQL.",
-            "evidence": [{"file": "app/db.py", "lines": "51", "kind": "sink"}],
+            "evidence": [
+                {"file": "app/db.py", "lines": "1", "kind": "source"},
+                {"file": "app/db.py", "lines": "51", "kind": "sink"},
+            ],
             "remediation": "Use parameterized queries.",
         }
     )
@@ -135,7 +138,7 @@ def test_audit_cache_reuses_triaged_findings_and_reports_progress(tmp_path: Path
             "cwe": "CWE-89",
             "severity_adjustment": "keep",
             "rationale": "Cached rationale",
-            "evidence": [],
+            "evidence": [{"file": "app/db.py", "lines": "1", "kind": "source"}],
             "remediation": "Use parameterized query.",
         }
     )
@@ -166,3 +169,54 @@ def test_audit_cache_reuses_triaged_findings_and_reports_progress(tmp_path: Path
     assert res2.run.budget.tokens_used == 0
     assert all(f.triage.status is TriageStatus.TRIAGED for f in res2.findings)
     assert any("Önbellekten 2 bulgu geri getirildi" in m for m in progress_msgs)
+
+
+def test_audit_cache_skips_verdicts_from_older_prompt_version(tmp_path: Path) -> None:
+    """A verdict recorded under an older triage prompt must be re-triaged, not reused."""
+    root = _setup_sample_workspace(tmp_path)
+    raw = json.loads(
+        Path("tests/fixtures/semgrep/sample_findings.json").read_text(encoding="utf-8")
+    )
+    cfg = AegisConfig()
+    valid_json = json.dumps(
+        {
+            "verdict": "true_positive",
+            "confidence": 0.9,
+            "severity_adjustment": "keep",
+            "rationale": "Fresh triage",
+            "evidence": [{"file": "app/db.py", "lines": "1", "kind": "source"}],
+        }
+    )
+    audit = AuditLog(root / ".aegis" / "audit")
+    store = DecisionStore(root / ".aegis" / "chroma", enabled=False)
+    run_scan(
+        cfg,
+        ScanRequest(targets=["app"], workspace_root=root),
+        backend=_FakeSemgrep(raw),
+        llm_client=_FakeLLM([valid_json, valid_json]),
+        store=store,
+        audit_log=audit,
+    )
+
+    # Simulate records written before the prompt changed (legacy: no prompt_version).
+    audit_files = sorted((root / ".aegis" / "audit").glob("*.jsonl"))
+    legacy_lines = []
+    for line in audit_files[0].read_text(encoding="utf-8").splitlines():
+        rec = json.loads(line)
+        rec.pop("prompt_version", None)
+        legacy_lines.append(json.dumps(rec))
+    audit_files[0].write_text("\n".join(legacy_lines) + "\n", encoding="utf-8")
+
+    progress: list[str] = []
+    res = run_scan(
+        cfg,
+        ScanRequest(targets=["app"], workspace_root=root),
+        backend=_FakeSemgrep(raw),
+        llm_client=_FakeLLM([valid_json, valid_json]),
+        store=store,
+        audit_log=audit,
+        on_progress=progress.append,
+    )
+    assert res.run.budget.tokens_used > 0  # LLM was called again
+    assert not any("Önbellekten" in m for m in progress)
+    assert all(f.triage.rationale.endswith("Fresh triage") for f in res.findings)

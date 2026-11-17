@@ -10,9 +10,9 @@
 
 ## N2 — Triage kalitesi  *(kısmen yapıldı: `feat/triage-eval` dalı, 2026-11-17)*
 **Yapıldı:** 13 sentetik vaka, ölçüm modülü + betik, prompt kuralları 8–11, Gemini maliyet tablosu.
-flash-lite: 9/13 → 12/13 (bkz. FIELD_TESTS.md). **Kalan:**
-- `c05` CORS `*` + credentials=False hâlâ `true_positive`. Seçenekler: (a) deterministik kontrol
-  (bağlamda `allow_credentials=False` görülürse en fazla `uncertain`), (b) daha güçlü model.
+flash-lite: 9/13 → 13/13 (PR #3; kodda kaynak kanıtı zorunluluğu dahil, bkz. FIELD_TESTS.md). **Kalan:**
+- Diğer sağlayıcıların (Anthropic/OpenAI) maliyetleri hâlâ tek "blended" oran; Gemini gibi girdi/çıktı
+  ayrımına geçirilebilir (fiyatlar resmi sayfadan doğrulanmalı).
 - Büyük modelleri ölçmek için Google faturalandırması gerekir (**sahibinin kararı**).
 - Ücretsiz katmanda 429'lar: varsayılan `jobs`/`request_delay_sec` ücretsiz katmana göre mi ayarlansın? (sahibine sor)
 - Vaka setini büyüt (JS/TS, SSRF, path traversal, XXE); 13 vaka küçük bir örneklem.

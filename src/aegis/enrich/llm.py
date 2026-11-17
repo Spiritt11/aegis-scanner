@@ -50,30 +50,70 @@ _MODEL_COST_PER_1M_USD: tuple[tuple[str, float], ...] = (
     ("claude-3-7-sonnet", 6.00),
     ("claude-sonnet-4", 6.00),
     ("claude-opus-4", 30.00),
-    # Gemini (ai.google.dev pricing, checked 2026-11-17), blended as 70% input / 30% output.
-    # Flash uses the 2027 rate ($1.50 / $7.50) to stay conservative. Order matters: specific
-    # ids first, then family fallbacks; any other Gemini model gets the Pro rate.
-    ("gemini-2.5-flash-lite", 0.20),
-    ("gemini-2.5-flash", 1.00),
-    ("gemini-2.5-pro", 3.90),
-    ("flash-lite", 1.00),
-    ("flash", 3.30),
-    ("gemini", 5.00),
 )
 _DEFAULT_COST_PER_1M_USD = 1.00
 
+# Gemini (input, output) USD per 1M text tokens, from ai.google.dev pricing, checked 2026-11-17.
+# Flash uses the 2027 rate ($1.50 / $7.50) to stay conservative. Order matters: specific ids
+# first, then family fallbacks; any other Gemini model gets the Pro rate.
+_GEMINI_COST_PER_1M_USD: tuple[tuple[str, float, float], ...] = (
+    ("gemini-2.5-flash-lite", 0.10, 0.40),
+    ("gemini-2.5-flash", 0.30, 2.50),
+    ("gemini-2.5-pro", 1.25, 10.00),
+    ("flash-lite", 0.30, 2.50),
+    ("flash", 1.50, 7.50),
+    ("", 2.00, 12.00),
+)
 
-def _estimate_cost_usd(model_id: str, total_tokens: int) -> float:
-    """Estimate blended USD cost for `total_tokens` using conservative per-model rates."""
+
+def _gemini_cost(
+    lowered: str, total_tokens: int, input_tokens: int | None, output_tokens: int | None
+) -> float | None:
+    if "gemini" not in lowered:
+        return None
+    in_rate, out_rate = next((i, o) for p, i, o in _GEMINI_COST_PER_1M_USD if p in lowered)
+    if input_tokens is None or output_tokens is None:
+        # No input/output split: price everything at the output rate (upper bound).
+        return (total_tokens / 1_000_000) * out_rate
+    # Thinking tokens may be counted only in the total; bill any remainder as output.
+    billed_output = max(output_tokens, total_tokens - input_tokens)
+    return (input_tokens * in_rate + billed_output * out_rate) / 1_000_000
+
+
+def _estimate_cost_usd(
+    model_id: str,
+    total_tokens: int,
+    *,
+    input_tokens: int | None = None,
+    output_tokens: int | None = None,
+) -> float:
+    """Estimate USD cost conservatively for budget guardrails.
+
+    Gemini models use separate input/output rates when the split is known (otherwise the
+    output rate as an upper bound); other models use a conservative blended rate.
+    """
     lowered = model_id.lower()
     if "ollama" in lowered or lowered.startswith(("llama", "qwen", "mistral", "deepseek-r1:")):
         return 0.0
+    gemini = _gemini_cost(lowered, total_tokens, input_tokens, output_tokens)
+    if gemini is not None:
+        return round(gemini, 6)
     rate = _DEFAULT_COST_PER_1M_USD
     for prefix, model_rate in _MODEL_COST_PER_1M_USD:
         if prefix in lowered:
             rate = model_rate
             break
     return round((total_tokens / 1_000_000) * rate, 6)
+
+
+def _optional_int(usage: dict[str, Any], key: str) -> int | None:
+    value = usage.get(key)
+    if value is None:
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError) as exc:
+        raise EnrichmentError(f"LLM yanıtında geçersiz `{key}` değeri.") from exc
 
 
 _MAX_RETRY_DELAY_SEC = 30.0
@@ -228,14 +268,21 @@ class OpenAICompatibleClient:
         usage = data.get("usage")
         if usage is not None and not isinstance(usage, dict):
             raise EnrichmentError("LLM yanıtında geçersiz `usage` alanı.")
-        try:
-            tokens = int((usage or {}).get("total_tokens", 0))
-        except (TypeError, ValueError) as exc:
-            raise EnrichmentError("LLM yanıtında geçersiz `total_tokens` değeri.") from exc
+        usage_dict = usage or {}
+        prompt_tokens = _optional_int(usage_dict, "prompt_tokens")
+        completion_tokens = _optional_int(usage_dict, "completion_tokens")
+        total = _optional_int(usage_dict, "total_tokens")
+        if total is None:
+            total = (prompt_tokens or 0) + (completion_tokens or 0)
         return LLMResult(
             raw_text=content,
-            tokens_used=tokens,
-            cost_usd=_estimate_cost_usd(self.model_id, tokens),
+            tokens_used=total,
+            cost_usd=_estimate_cost_usd(
+                self.model_id,
+                total,
+                input_tokens=prompt_tokens,
+                output_tokens=completion_tokens,
+            ),
         )
 
 
