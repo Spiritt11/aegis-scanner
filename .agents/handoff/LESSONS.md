@@ -1,0 +1,72 @@
+# Dersler — harici incelemelerin bulduğu hatalar
+
+Qodo (`qodo-code-review[bot]`) şimdiye kadar **35 hata** buldu (PR #1: 28, PR #2: 7). Hiçbirini
+ruff/mypy/testler yakalamadı. Bu hatalardan çıkan *türler* kontrol listesi olarak
+[`.agents/skills/code-review/SKILL.md`](../skills/code-review/SKILL.md)'de; kod yazmadan ve push'tan
+önce o listeyle diff'i incele.
+
+## Süreç dersleri (agent'lar için)
+
+1. **Qodo durumunu doğru oku.** Qodo özet yorumunu (*issue comment*) yerinde günceller; yeni bulgular
+   birkaç dakika sonra gelebilir. "Temiz" demeden önce **inline review thread'lerinin**
+   `isResolved` durumuna bak ve son Qodo yorumunun son commit'ten *sonra* olduğunu doğrula:
+   ```bash
+   gh api graphql -f query='query{repository(owner:"Spiritt11",name:"aegis-scanner"){pullRequest(number:<N>){reviewThreads(first:50){nodes{isResolved comments(first:1){nodes{createdAt body}}}}}}}'
+   ```
+   (2026-11-17'de bu yapılmadan "0 hata" denildi; 2 açık bulgu vardı.)
+2. **Düzeltmeyi kanıtla.** Her bulgu için önce hatayı yeniden üreten test yaz, testin **eski kodda
+   başarısız** olduğunu gör, sonra düzelt. Zamanlamaya bağlı testleri birkaç kez çalıştır (flaky olmasın).
+3. **Kök nedeni düzelt, belirtiyi değil.** Pacer önce yanlış katmanda, sonra yanlış tasarımla
+   (önceden slot ayırma) düzeltildi ve her seferinde Qodo yeni bulgu çıkardı. Eşzamanlı kod
+   (kilit, event loop, iptal, sıralama) en çok hata çıkan alan; tasarımı baştan düşün.
+4. **Her yeni seçenek için dokümanları güncelle:** `aegis.toml.example`, `docs/API.md`, `CHANGELOG.md`.
+
+## PR #2 (2026-11-17) — 7 bulgu, hepsi düzeltildi
+
+| # | Önem | Bulgu | Kök neden | Düzeltme |
+|---|---|---|---|---|
+| 1 | High | Açıkça verilen test dosyası/dizini sessizce boş taranıyor | Varsayılan test desenleri açık hedeflere de uygulanıyordu | `1594ea8` — desenler yalnızca dizin gezilirken keşfedilen dosyalara |
+| 2 | Medium | Bozuk JSON sonrası retry ve HTTP retry'ları hız sınırını atlıyor | Pacer bulgu başına bir kez, `triage_finding`'den önce | `1594ea8` — pacer HTTP gönderim noktasına taşındı |
+| 3 | Medium | Bütçe bitince kalan bulgular boşuna sıra bekliyor | Pacer bütçe kontrolünden önce | `1594ea8` — (2 ile birlikte çözüldü) |
+| 4 | Medium | Aynı istemci ikinci `asyncio.run`'da `RuntimeError` | `asyncio.Lock` ilk event loop'a bağlanıyor | `e6b6c68` — `threading.Lock`, await boyunca tutulmuyor |
+| 5 | Medium | Pre-push hook semgrep venv'deyse dogfood'u atlıyor ve geçiyor | Sadece PATH'e bakılıyordu; yoksa "başarılı" sayılıyordu | `e6b6c68` — önce `.venv/bin`, yoksa push durur |
+| 6 | Medium | İstekler yine de ardışık patlama halinde gidebiliyor | Slot önceden ayrılıp kilit gönderimden önce bırakılıyordu | `53e56a2` — gerçek gönderim zamanına göre kabul |
+| 7 | Medium | İptal edilen istekler sonraki taramaları geciktiriyor | İptal edilen slot geri verilmiyordu | `53e56a2` — rezervasyon yok, iptal iz bırakmaz |
+
+## PR #1 (2026-11-15, tüm kod tabanı incelemesi) — 28 bulgu, hepsi `b063e7a`'da düzeltildi
+
+Başlıklar (Qodo'nun ifadesiyle):
+1. The self-scan fails without local rules
+2. Unquoted secrets reach the LLM
+3. Repository text can steer LLM verdicts
+4. JSON reports expose matched credentials
+5. Scanner errors disappear from scan results
+6. A committed audit file can hide critical findings
+7. Rendered reports can load remote images
+8. Excluded trees still consume scan memory
+9. Offline scans can still send metrics
+10. Shared stores lose repository decisions
+11. Interrupted triage can destroy its report
+12. Malformed reports crash triage
+13. A cached scan can drop a severity raise
+14. Changed-only scans skip every file in a subdirectory
+15. A symlink inside a scanned folder crashes the scan
+16. One analyst decision silences duplicate findings
+17. Parallel triage can overspend the LLM budget
+18. API keys placed in .env are silently ignored
+19. A malformed LLM response crashes the scan
+20. The configured report output path is never used
+21. Report writes can overwrite other files
+22. Duplicate findings can swap decisions
+23. Analyst confirmations are ignored by later scans
+24. Temporary reservations stop later triage
+25. Informational Semgrep messages abort the whole scan
+26. A bad audit line breaks every cached scan
+27. A scanned repo's .env can intercept LLM traffic
+28. Over-eager redaction blinds the LLM to data flow
+
+(21–28 Qodo özet yorumunda ayrı numaralandırılmıştı; burada tek listede birleştirildi.)
+
+## Bu bulgular ileride ne işe yarar
+Düzeltme öncesi commit'ler (`a271b98` ve öncesi → PR #1; `0398454`, `a2d1bb7`, `e6b6c68` → PR #2)
+ve bu başlıklar, olası `aegis review` modu için hazır bir **benchmark**'tır (DECISIONS.md D-P1).

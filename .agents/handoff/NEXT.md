@@ -1,0 +1,51 @@
+# Sıradaki işler
+
+> Öncelik sırasına göre. Bitince buradan çıkar ve HISTORY.md oturum günlüğüne yaz.
+> "Onay gerekir" yazanlara sahibine sormadan başlama.
+
+## N1 — v0.1.0 sürümünü çıkar  *(onay gerekir: main'e yazar ve herkese görünür)*
+- `CHANGELOG.md`: `[Unreleased]` → `[0.1.0] - <tarih>`, üstüne boş `[Unreleased]`.
+- Commit → `git tag -a v0.1.0 -m "Aegis Scanner 0.1.0"` → push (tag dahil).
+- Kabul: `git tag` içinde `v0.1.0`; CI yeşil; GitHub'da release (isteğe bağlı, sahibine sor).
+
+## N2 — Triage kalitesi  *(kısmen yapıldı: `feat/triage-eval` dalı, 2026-11-17)*
+**Yapıldı:** 13 sentetik vaka, ölçüm modülü + betik, prompt kuralları 8–11, Gemini maliyet tablosu.
+flash-lite: 9/13 → 12/13 (bkz. FIELD_TESTS.md). **Kalan:**
+- `c05` CORS `*` + credentials=False hâlâ `true_positive`. Seçenekler: (a) deterministik kontrol
+  (bağlamda `allow_credentials=False` görülürse en fazla `uncertain`), (b) daha güçlü model.
+- Büyük modelleri ölçmek için Google faturalandırması gerekir (**sahibinin kararı**).
+- Ücretsiz katmanda 429'lar: varsayılan `jobs`/`request_delay_sec` ücretsiz katmana göre mi ayarlansın? (sahibine sor)
+- Vaka setini büyüt (JS/TS, SSRF, path traversal, XXE); 13 vaka küçük bir örneklem.
+
+### (Eski plan, referans için)
+Saha denemesinde LLM 12 bulgunun 12'sine "Gerçek Açık" dedi; koda bakınca çoğu yanlış/abartılıydı
+(bkz. FIELD_TESTS.md). Önerilen iş:
+1. `tests/fixtures/triage_eval/` altında etiketli vakalar (bulgu + kısa kod bağlamı + beklenen karar).
+   Üçüncü taraf kodu **izinsiz** kullanılmaz → aynı örüntüyü gösteren kendi yazdığımız örnekler.
+2. Bir değerlendirme betiği/testi: gerçek LLM ile isteğe bağlı çalışır (ağ opt-in), doğru etiket oranını raporlar.
+   `--no-llm` determinizmini bozmamalı; CI'da varsayılan olarak LLM çağrısı yapmamalı.
+3. Triage prompt iyileştirmeleri, ölçerek:
+   - "Gerçek Açık" için saldırgan kontrolündeki bir veri kaynağını kanıt olarak göstermek zorunlu.
+   - Gerekçe koşullu ise ("güvenilirse göz ardı edilebilir") karar en fazla `uncertain`.
+   - Güven puanı ile gerekçe tutarlılığı (yüksek güven + çekinceli gerekçe = çelişki).
+- Kabul: ölçüm setinde doğru etiket oranı önce/sonra sayıyla raporlanır.
+
+## N3 — Rapor gürültüsünü azalt
+- Aynı kural için çok sayıda bulgu (saha denemesinde 8× `pickles-in-numpy`) raporda gruplanmalı
+  (Markdown'da kural başına tek başlık + konum listesi). JSON/SARIF şeması değişmemeli.
+- Kabul: golden testler güncellenir, `--no-llm` çıktısı deterministik kalır.
+
+## N4 — PRD v0.2 adayları (henüz başlanmadı)
+Kolaydan zora: Go/Java desteği (Semgrep kuralı + `_LANGUAGE_EXTENSIONS`), yerel embedding
+(`sentence-transformers` — **yeni bağımlılık, onay gerekir**), artımlı indeksleme, kurum içi
+kural paylaşımı, SBOM/dependency taraması, VS Code eklentisi. Önerilen ilk iş: Go/Java.
+
+## N5 — `aegis review` (Qodo benzeri diff incelemesi)  *(karar bekliyor: DECISIONS.md D-P1)*
+Onaylanırsa sıra: ADR-0003 → benchmark (PR #1 + PR #2'deki Qodo bulgularının düzeltme öncesi
+commit'lerinde recall/yanlış alarm ölçümü) → küçük adımlarla `aegis review --staged|--base`.
+
+## Küçük işler
+- `code-review` kontrol listesine eşzamanlılık maddesi ekle (event-loop'a bağlı nesneler, iptal,
+  sıralama) — PR #2'de pacer 3 tur Qodo bulgusu aldı. Sahibine önerildi, cevap gelmedi.
+- `pytest-asyncio` uyarısı: `asyncio_default_fixture_loop_scope` ayarlanmamış (pyproject'e eklenebilir).
+- Merge edilmiş `v0.2-mvp-improvements` dalı silinebilir (sahibine sor).

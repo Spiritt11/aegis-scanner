@@ -1,0 +1,60 @@
+# Saha denemeleri
+
+Gerçek repolarda yapılan denemeler. Üçüncü taraf repoların adı, sahibi ve kodu burada
+**tutulmaz**; yalnızca Aegis'in davranışı hakkında gözlemler.
+
+## 2026-11-17 — 3 üçüncü taraf repo (proje sahibinin arkadaşına ait)
+
+Sahibi ayrı bir VS Code penceresinde repoları klonladı, Antigravity ile birlikte `aegis scan .`
+çalıştırdı (mod `online`, model `gemini-3.5-flash-lite`, Semgrep 1.185.0). Her repoda `rapor.md`
+üretildi. Antigravity sohbetinin içeriği okunamadı (ikili veritabanı); değerlendirme raporlar ve
+koda bakılarak Claude tarafından yapıldı.
+
+| Repo | Tür | Bulgu | Süre / maliyet |
+|---|---|---|---|
+| A | FastAPI AI servisi | 1 Medium | 9 sn / $0.004 |
+| B | ML eğitim betikleri + model servisi | 10 High | ~10 sn |
+| C | FastAPI backend + scraper | 1 High | 20 sn / $0.004 |
+
+**Teknik olarak sorunsuz:** çökme, timeout, "Doğrulanamadı" yok. Bir TSX dosyasında Semgrep
+sözdizimi uyarısı raporun "Uyarılar" bölümüne düzgün düştü.
+
+### Triage kalitesi — asıl sorun
+LLM **12 bulgunun 12'sine "Gerçek Açık" dedi** (güven 0.90–1.00). Koda bakınca:
+
+| Repo | Kural | LLM kararı | Doğru değerlendirme |
+|---|---|---|---|
+| C | `subprocess-injection` (CWE-78) | Gerçek, 0.95 | **Yanlış sınıflandırma.** `subprocess.run([...], shell=False)` → komut enjeksiyonu mümkün değil; LLM bunu gerekçesinde kendisi yazdı ve prompt kuralı 6'yı görmezden geldi. Argüman `http(s)://` ile başlamak zorunda → seçenek enjeksiyonu da yok. |
+| C | — (bulunamadı) | — | **Kaçırılan gerçek açık:** host kontrolü `"site.com" in url` alt dize kontrolüyle → `https://evil/?site.com` geçer → **SSRF**. Semgrep kuralı yok, LLM bulgu üretmiyor (D1). `aegis review` motivasyonu. |
+| A | `wildcard-cors` (CWE-942) | Gerçek, **1.00** | Abartılı. `allow_origins=["*"]` + `allow_credentials=False` herkese açık API için standart; en fazla düşük güven/`uncertain`. |
+| B | `pickles-in-numpy` ×8 (CWE-502) | Gerçek, 0.90–0.95 | **Karar–gerekçe çelişkisi.** Betiğin kendi yazdığı yerel önbellek dosyası (CLI'dan verilen klasör). Gerekçe "kaynak güvenilirse göz ardı edilebilir" diyor, karar yine "Gerçek". Doğrusu `uncertain` (HIGH korunur). |
+| B | `pickles-in-pytorch` ×2 | Gerçek, 0.90–0.95 | `torch.load(weights_only=False)` — model dosyası dışarıdan geliyorsa gerçek risk; makul ama güven yüksek. |
+
+### Çıkarımlar
+1. Küçük model + karar/gerekçe tutarlılık kontrolü olmaması → LLM her şeye "evet" diyor.
+   Triage'ın değeri (yanlış pozitif ayıklama) bu haliyle düşük. → NEXT.md N2.
+2. Aynı kural için çok sayıda tekrar eden bulgu raporu şişiriyor. → NEXT.md N3.
+3. Semgrep'in göremediği mantık açıkları (SSRF) gerçek repolarda var. → DECISIONS.md D-P1.
+4. Bu 12 vaka (izin alınırsa veya eşdeğer örneklerle) triage ölçüm setinin ilk çekirdeği olabilir.
+
+## 2026-11-17 — Triage ölçümü (sentetik 13 vaka, `scripts/triage_eval.py`)
+
+Saha denemesindeki örüntüleri taklit eden, kendi yazdığımız 13 etiketli vaka
+(`tests/fixtures/triage_eval/cases.json`; 7 gerçek açık, 6 sömürülemez). Ayarlar: `--jobs 1 --delay 5`.
+
+| Model | Prompt | Doğru | Gerçek açıklar | Sömürülemeyenler |
+|---|---|---|---|---|
+| `gemini-3.5-flash-lite` | eski | 9/13 | 7/7 | **2/6** |
+| `gemini-3.5-flash-lite` | yeni (kural 8–11) | **12/13** | 7/7 | **5/6** |
+| `gemini-3.5-flash-lite` | yeni, tekrar | 12/13 | 7/7 | 5/6 |
+
+- **Sonuç:** Saha denemesindeki "her şeye Gerçek Açık" sorununun ana sebebi **prompt**'tu, model değil.
+  Yeni prompt gerçek açıkları kaybetmeden yanlış alarmların çoğunu ayıkladı (yerel pickle önbelleği,
+  paketle gelen model dosyası, sabit `shell=True` komutu artık doğru).
+- **Kalan hata:** `c05` (CORS `*` + `allow_credentials=False`) — iki çalıştırmada da `true_positive 1.00`;
+  prompt kuralı 10 bu durumu açıkça anlatmasına rağmen. Muhtemelen modelin "wildcard CORS = kötü"
+  ön yargısı. Deterministik bir kontrol veya daha güçlü model gerekebilir (NEXT.md N2).
+- **Büyük modeller ölçülemedi:** API anahtarı Google **ücretsiz katmanda**. `gemini-3.5-flash`
+  (→ `gemini-3.6-flash`) günlük 20 istek kotası doldu; `gemini-pro-*` ücretsiz kotası **0**.
+  `flash-lite` bile `jobs=2, delay=0.5` ile dakikalık sınıra takılıp 429 verdi →
+  ücretsiz katmanda gerçek taramalarda "Doğrulanamadı" bulgular beklenir.

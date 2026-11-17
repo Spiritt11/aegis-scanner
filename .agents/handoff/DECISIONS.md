@@ -1,0 +1,43 @@
+# Kararlar
+
+## Alınmış kararlar
+
+Kalıcı mimari kararlar ADR'lerde: [0001 mimari](../../docs/adr/0001-initial-architecture.md),
+[0002 veritabanı](../../docs/adr/0002-database-selection.md). Aşağıdakiler ADR seviyesine çıkmamış
+ama bilinmesi gereken kararlar.
+
+| ID | Tarih | Karar | Neden |
+|---|---|---|---|
+| D1 | 2026-11-14 | **Semgrep bulur, LLM yalnızca triage eder.** LLM yeni bulgu üretmez. | Determinizm ve güvenilirlik; AGENTS.md'nin temel ilkesi. |
+| D2 | 2026-11-15 | LLM `high`/`critical` bulguları `false_positive` yapamaz → `uncertain`'a çevrilir; yalnızca analist (`aegis triage --verdict`) bastırabilir. | Güvenlik açısından pazarlık edilemez (AGENTS.md). |
+| D3 | 2026-11-17 | Testler varsayılan olarak taranmaz (`scan.exclude_tests = true`), ama **açıkça verilen** test dosyası/dizini her zaman taranır. Kullanıcının `scan.exclude` desenleri her hedefe uygulanır. | Testlerdeki sahte secret'lar sahte HIGH alarm üretiyordu; açık hedefin sessizce boş taranması ise Qodo High bulgusuydu. |
+| D4 | 2026-11-17 | LLM hız sınırı HTTP gönderim noktasında (`_post_with_retries`) ve **gerçek gönderim zamanına** göre uygulanır; önceden slot ayrılmaz; kilit `threading.Lock` (await boyunca tutulmaz). | 3 tur Qodo bulgusu: retry'ların sınırı atlaması, bütçe sırası, event-loop'a bağlı kilit, sıra dışı gönderim, iptal edilen slotlar. |
+| D5 | 2026-11-17 | Push öncesi yerel kapı: `scripts/hooks/pre-push` (lint + test + dogfood). Semgrep yoksa push durur. Atlamak için `--no-verify`. | Kodun git'e gitmeden kontrol edilmesi (sahibinin hedefi). |
+| D6 | 2026-11-17 | Qodo'nun bulduğu hata *türleri* `.agents/skills/code-review/SKILL.md`'de kontrol listesi olarak tutulur; yerel inceleme (`/code-review`) bu listeyle yapılır. Qodo PR'da ikinci göz olarak kalır. | Lint/test bu hataları yakalamıyor; liste zamanla Qodo'nun yerini almayı hedefler. |
+| D7 | 2026-11-17 | Önerilen yol haritası sırası: önce v0.1'i resmîleştir → sonra v0.2'yi küçük, ölçülebilir deneylerle (sahibine önerildi; "tamam" demedi ama itiraz da etmedi, PR #2'yi kendisi merge etti). | Çalışan ürünü riske atmadan ilerlemek. |
+
+## Proje sahibinin onayını bekleyen kararlar
+
+### D-P1 — Aegis'e LLM'in bulgu *üretebildiği* ayrı bir `review` modu eklensin mi?
+- **Bağlam:** Sahibi "Qodo kadar başarılı bir program" istiyor. Qodo'nun bulduğu hataların hiçbiri
+  Semgrep kuralıyla yakalanamaz (mantık/davranış hataları). Bu, D1 ile çelişir.
+- **Öneri (Claude):** `scan` deterministik kalsın; ayrı `aegis review --staged|--base main` modu:
+  diff + bağlam (çağıranlar `ast` ile) → kontrol listesiyle LLM bulgu önerisi (dosya/satır kanıtı zorunlu)
+  → ayrı doğrulama turu → `--fail-on`. Yeni bağımlılık gerekmez. Başarı, elimizdeki Qodo
+  bulgularıyla ölçülür (hedef recall ≥ %70).
+- **Durum:** Sahibi kararsız kaldı ("kafam karıştı"). Önerilen: önce v0.1'i bitir, sonra küçük deney.
+- **Onaylanırsa ilk adım:** `docs/adr/0003-llm-review-mode.md`.
+
+### D-P2 — (çözüldü 2026-11-17) Saha denemesi verisi ölçüm setine girsin mi?
+- Çözüm: üçüncü taraf kod **kullanılmadı**; aynı örüntülerle sentetik vakalar yazıldı.
+
+### D-P4 — Google faturalandırması açılsın mı / hangi model?
+- Ücretsiz katmanda yalnızca `flash-lite` kullanılabiliyor. Daha güçlü modelleri ölçmek ve
+  kullanmak için faturalandırma gerekir. Ölçüm: yeni prompt ile flash-lite zaten 12/13.
+
+### (eski) D-P2 notu
+- Bulgular sahibinin arkadaşına ait üçüncü taraf repolardan geldi. Kod alıntısı **ancak repo sahibinin
+  izniyle** repoya girebilir; aksi halde aynı örüntüleri gösteren kendi yazdığımız örnekler kullanılmalı.
+
+### D-P3 — v0.1.0 tag'i ve GitHub release
+- Önerildi; sahibi PR #2'yi merge etti ama tag için açık onay vermedi.
