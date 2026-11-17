@@ -167,6 +167,12 @@ def test_estimate_cost_usd_varies_by_model() -> None:
     assert _estimate_cost_usd("llama3.1:8b", 1_000_000) == 0.0
     assert _estimate_cost_usd("gpt-4o-mini", 1_000_000) == 0.30
     assert _estimate_cost_usd("claude-3-5-sonnet-latest", 1_000_000) == 6.00
+    # Gemini: specific ids, then family fallbacks (flash-lite < flash < other/pro).
+    assert _estimate_cost_usd("gemini-2.5-flash-lite", 1_000_000) == 0.20
+    assert _estimate_cost_usd("gemini-3.5-flash-lite", 1_000_000) == 1.00
+    assert _estimate_cost_usd("gemini-3.8-flash", 1_000_000) == 3.30
+    assert _estimate_cost_usd("gemini-pro-latest", 1_000_000) == 5.00
+    assert _estimate_cost_usd("models/gemini-3.1-pro-preview", 1_000_000) == 5.00
     assert _estimate_cost_usd("claude-opus-4-20250514", 1_000_000) == 30.00
     assert _estimate_cost_usd("custom-unknown-model", 1_000_000) == 1.00
 

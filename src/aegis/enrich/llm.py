@@ -50,6 +50,15 @@ _MODEL_COST_PER_1M_USD: tuple[tuple[str, float], ...] = (
     ("claude-3-7-sonnet", 6.00),
     ("claude-sonnet-4", 6.00),
     ("claude-opus-4", 30.00),
+    # Gemini (ai.google.dev pricing, checked 2026-11-17), blended as 70% input / 30% output.
+    # Flash uses the 2027 rate ($1.50 / $7.50) to stay conservative. Order matters: specific
+    # ids first, then family fallbacks; any other Gemini model gets the Pro rate.
+    ("gemini-2.5-flash-lite", 0.20),
+    ("gemini-2.5-flash", 1.00),
+    ("gemini-2.5-pro", 3.90),
+    ("flash-lite", 1.00),
+    ("flash", 3.30),
+    ("gemini", 5.00),
 )
 _DEFAULT_COST_PER_1M_USD = 1.00
 
