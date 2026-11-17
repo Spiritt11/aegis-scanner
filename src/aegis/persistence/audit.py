@@ -34,6 +34,7 @@ class AuditRecord:
     rationale: str = ""
     severity_adjustment: str | None = None
     remediation: str = ""
+    prompt_version: str = ""
 
 
 class AuditLog:
@@ -79,30 +80,38 @@ class AuditLog:
         return records
 
     def latest_verified_by_fingerprint(
-        self, *, model_id: str | None = None
+        self, *, model_id: str | None = None, prompt_version: str | None = None
     ) -> dict[str, dict[str, Any]]:
-        """Return latest verified (`true_positive`/`false_positive`) LLM cache records.
+        """Return reusable LLM verdicts: the latest schema-valid record per fingerprint, if it
+        is `true_positive`/`false_positive`.
 
-        Analyst overrides (`model_id == "analyst"`) are intentionally excluded from
-        automatic cache reuse so a repository-committed `.aegis/audit` file cannot
-        silently suppress high/critical findings.
+        - Only the *latest* schema-valid LLM record counts, so a newer `uncertain` verdict
+          (e.g. from a `--no-cache` rerun) invalidates an older confirmed one.
+        - When `prompt_version` is given, records produced under another triage prompt/policy
+          (including legacy records without the field) are ignored.
+        - Analyst overrides (`model_id == "analyst"`) are intentionally excluded from
+          automatic cache reuse so a repository-committed `.aegis/audit` file cannot
+          silently suppress high/critical findings.
         """
-        cached: dict[str, dict[str, Any]] = {}
+        latest: dict[str, dict[str, Any]] = {}
         for rec in self.iter_records():
             if not rec.get("schema_ok"):
-                continue
-            verdict = rec.get("verdict")
-            if verdict not in ("true_positive", "false_positive"):
                 continue
             rec_model = rec.get("model_id")
             if rec_model == "analyst":
                 continue
             if model_id is not None and rec_model != model_id:
                 continue
+            if prompt_version is not None and rec.get("prompt_version", "") != prompt_version:
+                continue
             fp = rec.get("fingerprint")
             if isinstance(fp, str) and fp:
-                cached[fp] = rec
-        return cached
+                latest[fp] = rec
+        return {
+            fp: rec
+            for fp, rec in latest.items()
+            if rec.get("verdict") in ("true_positive", "false_positive")
+        }
 
     def prune(self, before_date: date) -> int:
         """Delete audit files strictly older than `before_date`. Returns deleted file count."""

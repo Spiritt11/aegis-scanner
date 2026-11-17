@@ -21,3 +21,17 @@
 1. `--no-llm` modunda aynı girdi iki kez tarandığında JSON çıktısı (yalnızca `duration_ms` ve zaman damgası hariç) **bayt düzeyinde eşit** olmalıdır.
 2. Tüm dış sınırlar (`SemgrepRunner`, `LLMClient`, `DecisionStore`) testlerde sahte/mock adaptörlerle izole edilir.
 3. Başarısız bir test CI'ı geçirmek için asla silinmez veya gevşetilmez.
+
+## 4. Triage Kalite Ölçümü (LLM, isteğe bağlı)
+- Etiketli sentetik vakalar: `tests/fixtures/triage_eval/cases.json` (üçüncü taraf kod içermez).
+  Her vaka için `accepted` = kabul edilen **nihai** karar(lar) (Aegis politikaları uygulandıktan sonra).
+  Set dengelidir: "her şeye gerçek açık" diyen de, "her şeye şüpheli" diyen de kaybeder.
+- Ölçüm mantığı `aegis.app.triage_eval` içindedir ve sahte LLM ile birim testlidir
+  (`tests/unit/test_triage_eval.py`); CI'da gerçek LLM çağrısı yapılmaz.
+- Gerçek modellerle karşılaştırma (ağ opt-in, yalnızca sentetik vakalar gönderilir):
+  ```bash
+  AEGIS_ALLOW_NETWORK=true .venv/bin/python scripts/triage_eval.py \
+      --model <model-a> --model <model-b> --details --output reports/triage-eval.md
+  ```
+- Triage prompt'u veya varsayılan model değiştirilmeden önce ve sonra bu ölçüm çalıştırılmalı;
+  sonuç PR açıklamasına eklenmelidir.

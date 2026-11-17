@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -40,8 +41,25 @@ class _FakeSemgrep:
         return json.loads(_FIXTURE_PATH.read_text(encoding="utf-8"))
 
 
+def _cite_prompt_file(raw: str, user_prompt: str) -> str:
+    """Make `source` evidence cite the file of the finding in the prompt (compliant fake LLM)."""
+    match = re.search(r"^- file: (.+?):\d+-\d+$", user_prompt, re.MULTILINE)
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return raw
+    if match and isinstance(data, dict):
+        for item in data.get("evidence", []):
+            if item.get("kind") == "source":
+                item["file"] = match.group(1)
+    return json.dumps(data)
+
+
 class _FakeLLM:
     model_id = "fake-gpt-4o-mini"
+
+    def __init__(self) -> None:
+        self.prompts: list[str] = []
 
     async def complete_json(
         self,
@@ -50,6 +68,7 @@ class _FakeLLM:
         schema: dict[str, Any],
         max_tokens: int = 1500,
     ) -> LLMResult:
+        self.prompts.append(user)
         payload = json.dumps(
             {
                 "verdict": "true_positive",
@@ -57,10 +76,11 @@ class _FakeLLM:
                 "cwe": "CWE-89",
                 "severity_adjustment": "keep",
                 "rationale": "Confirmed via triage pipeline.",
-                "evidence": [],
+                "evidence": [{"file": "app/db.py", "lines": "1", "kind": "source"}],
                 "remediation": "Use parameterized query.",
             }
         )
+        payload = _cite_prompt_file(payload, user)
         return LLMResult(raw_text=payload, tokens_used=100, cost_usd=0.0001)
 
 
@@ -202,3 +222,24 @@ def test_extract_project_runtime_info_and_prompt_inclusion(tmp_path: Path) -> No
     )
     assert "compatibility warning" in sys_prompt
     assert "project_runtime: requires-python=>=3.10" in user_prompt
+
+
+def test_triage_uses_configured_language_for_prompt_and_version(tmp_path: Path) -> None:
+    from aegis.config import TriageConfig
+    from aegis.enrich import triage_prompt_version
+
+    report_path = _write_initial_report(tmp_path)
+    audit = AuditLog(tmp_path / ".aegis" / "audit")
+    store = DecisionStore(tmp_path / ".aegis" / "chroma", enabled=False)
+    llm = _FakeLLM()
+    cfg = AegisConfig(triage=TriageConfig(lang="tr"))
+    run_triage(
+        cfg,
+        TriageRequest(report_path=report_path, workspace_root=tmp_path),
+        llm_client=llm,
+        store=store,
+        audit_log=audit,
+    )
+    assert llm.prompts and all("Turkish" in p for p in llm.prompts)
+    versions = {r["prompt_version"] for r in audit.iter_records()}
+    assert versions == {triage_prompt_version("tr")}

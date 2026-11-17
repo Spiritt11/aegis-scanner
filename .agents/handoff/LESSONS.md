@@ -1,0 +1,105 @@
+# Dersler — harici incelemelerin bulduğu hatalar
+
+Qodo (`qodo-code-review[bot]`) şimdiye kadar **52 hata** buldu (PR #1: 28, PR #2: 7, PR #3: 17). Hiçbirini
+ruff/mypy/testler yakalamadı. Bu hatalardan çıkan *türler* kontrol listesi olarak
+[`.agents/skills/code-review/SKILL.md`](../skills/code-review/SKILL.md)'de; kod yazmadan ve push'tan
+önce o listeyle diff'i incele.
+
+## Süreç dersleri (agent'lar için)
+
+1. **Qodo durumunu doğru oku.** Qodo özet yorumunu (*issue comment*) yerinde günceller; yeni bulgular
+   birkaç dakika sonra gelebilir. "Temiz" demeden önce **inline review thread'lerinin**
+   `isResolved` durumuna bak ve son Qodo yorumunun son commit'ten *sonra* olduğunu doğrula:
+   ```bash
+   gh api graphql -f query='query{repository(owner:"Spiritt11",name:"aegis-scanner"){pullRequest(number:<N>){reviewThreads(first:50){nodes{isResolved comments(first:1){nodes{createdAt body}}}}}}}'
+   ```
+   (2026-11-17'de bu yapılmadan "0 hata" denildi; 2 açık bulgu vardı.)
+2. **Düzeltmeyi kanıtla.** Her bulgu için önce hatayı yeniden üreten test yaz, testin **eski kodda
+   başarısız** olduğunu gör, sonra düzelt. Zamanlamaya bağlı testleri birkaç kez çalıştır (flaky olmasın).
+3. **Kök nedeni düzelt, belirtiyi değil.** Pacer önce yanlış katmanda, sonra yanlış tasarımla
+   (önceden slot ayırma) düzeltildi ve her seferinde Qodo yeni bulgu çıkardı. Eşzamanlı kod
+   (kilit, event loop, iptal, sıralama) en çok hata çıkan alan; tasarımı baştan düşün.
+4. **Her yeni seçenek için dokümanları güncelle:** `aegis.toml.example`, `docs/API.md`, `CHANGELOG.md`.
+
+## PR #3 (2026-11-17) — tur 1: 7 bulgu, hepsi düzeltildi
+
+| # | Bulgu | Kök neden | Ders |
+|---|---|---|---|
+| 1 | Prompt düzeltmesinden sonra eski şişkin kararlar önbellekten geliyor | Önbellek anahtarında prompt/politika sürümü yok; eski onay yeni `uncertain`'ı eziyordu | Davranışı değiştiren her önbellek, üreticinin **sürümünü** anahtara katmalı |
+| 2 | Kaynak kanıtı olmadan `true_positive` geçiyor | Kural yalnızca prompt'ta istenmişti | LLM'e verilen talimat ≠ zorunluluk; kritik kuralı **kodda** uygula ve ölç |
+| 3 | Vaka satırları sink'in bir altını gösteriyor | Doğrulama işaretçisi sink değil yakın bir satırdı | Test verisi de doğrulanmalı (yükleyicide `sink` kontrolü) |
+| 4 | `--budget-usd -1` bütçeyi kapatıyor | CLI değeri doğrulanmadan `BudgetGuard`'a | Güvenlik/bütçe sınırı veren her girdi sınır kontrolü ister |
+| 5 | Ölçüm Türkçe ayarında İngilizce prompt ölçüyor | `lang` geçirilmemiş | Ölçüm, üretimle **aynı** ayarlarla yapılmalı |
+| 6 | Gemini maliyeti bütçeyi aşabilir | Sabit 70/30 karışım; çıktı ağırlıklı yanıtta düşük tahmin | Bütçe tahmini muhafazakâr (üst sınır) olmalı |
+| 7 | STATE.md push sonrası yanlış | Anlık dal/PR durumu düz metin | Durum dosyası canlı kaynağa (`gh pr list`) yönlendirmeli |
+
+### PR #3 — tur 2: 3 bulgu, hepsi düzeltildi
+
+| # | Bulgu | Kök neden | Ders |
+|---|---|---|---|
+| 8 | Eski kararlar "benzer geçmiş kararlar" olarak yeni prompt'a sızıyor | Sürümleme yalnızca audit önbelleğine eklendi, ChromaDB'ye değil | Bir sürüm kuralı getirince **aynı veriyi tüketen her yolu** bul (audit + vektör deposu) |
+| 9 | Başka dosyadan alıntılanan kaynak onaylıyor | Kontrol yalnızca satır numarasına bakıyordu | Kanıt doğrulaması tüm alanları (dosya + satır) kapsamalı |
+| 10 | Şablon/şema/dil değişince sürüm değişmiyor | Yalnızca system prompt hash'lendi; dil anahtarda yoktu | Sürümü elle seçilen parçalardan değil, **tam render edilmiş çıktıdan** üret |
+
+### PR #3 — tur 3: 3 bulgu, hepsi düzeltildi
+
+| # | Bulgu | Kök neden | Ders |
+|---|---|---|---|
+| 11 | `other/app/views.py` alıntısı `app/views.py` bulgusunu onaylıyor | Dosya eşleşmesinde sonek kabul edildi | Kimlik karşılaştırmasında "yakın eşleşme" kabul etme; tam eşleşme + prompt'ta tam yolu göster |
+| 12 | `aegis index rebuild` sonrası güncel kararlar kayboluyor | Yeni alan (`prompt_version`) yeniden inşa yoluna eklenmedi | Yeni bir alan eklerken o veriyi **yazan her yolu** da bul (upsert + rebuild) |
+| 13 | `triage` komutu dili iki yerde "en" sabitliyor | Sürüm etiketi ile gerçek prompt dili ayrı yerlerden geliyordu | Aynı değeri iki yerde üretme; bir kez hesapla, her yere aynısını geçir |
+
+### PR #3 — tur 4: 4 küçük bulgu (ölçüm aracı, güven değeri, CHANGELOG), hepsi düzeltildi
+Ders: bir kararı değiştiren kod, o kararla birlikte gösterilen **diğer alanları** da (güven değeri) tutarlı tutmalı.
+
+Ek ders: (2)'nin ilk hâli yanlış yapılandırma türü gerçek bir açığı düşürdü; **ölçüm olmasa fark edilmezdi.**
+
+## PR #2 (2026-11-17) — 7 bulgu, hepsi düzeltildi
+
+| # | Önem | Bulgu | Kök neden | Düzeltme |
+|---|---|---|---|---|
+| 1 | High | Açıkça verilen test dosyası/dizini sessizce boş taranıyor | Varsayılan test desenleri açık hedeflere de uygulanıyordu | `1594ea8` — desenler yalnızca dizin gezilirken keşfedilen dosyalara |
+| 2 | Medium | Bozuk JSON sonrası retry ve HTTP retry'ları hız sınırını atlıyor | Pacer bulgu başına bir kez, `triage_finding`'den önce | `1594ea8` — pacer HTTP gönderim noktasına taşındı |
+| 3 | Medium | Bütçe bitince kalan bulgular boşuna sıra bekliyor | Pacer bütçe kontrolünden önce | `1594ea8` — (2 ile birlikte çözüldü) |
+| 4 | Medium | Aynı istemci ikinci `asyncio.run`'da `RuntimeError` | `asyncio.Lock` ilk event loop'a bağlanıyor | `e6b6c68` — `threading.Lock`, await boyunca tutulmuyor |
+| 5 | Medium | Pre-push hook semgrep venv'deyse dogfood'u atlıyor ve geçiyor | Sadece PATH'e bakılıyordu; yoksa "başarılı" sayılıyordu | `e6b6c68` — önce `.venv/bin`, yoksa push durur |
+| 6 | Medium | İstekler yine de ardışık patlama halinde gidebiliyor | Slot önceden ayrılıp kilit gönderimden önce bırakılıyordu | `53e56a2` — gerçek gönderim zamanına göre kabul |
+| 7 | Medium | İptal edilen istekler sonraki taramaları geciktiriyor | İptal edilen slot geri verilmiyordu | `53e56a2` — rezervasyon yok, iptal iz bırakmaz |
+
+## PR #1 (2026-11-15, tüm kod tabanı incelemesi) — 28 bulgu, hepsi `b063e7a`'da düzeltildi
+
+Başlıklar (Qodo'nun ifadesiyle):
+1. The self-scan fails without local rules
+2. Unquoted secrets reach the LLM
+3. Repository text can steer LLM verdicts
+4. JSON reports expose matched credentials
+5. Scanner errors disappear from scan results
+6. A committed audit file can hide critical findings
+7. Rendered reports can load remote images
+8. Excluded trees still consume scan memory
+9. Offline scans can still send metrics
+10. Shared stores lose repository decisions
+11. Interrupted triage can destroy its report
+12. Malformed reports crash triage
+13. A cached scan can drop a severity raise
+14. Changed-only scans skip every file in a subdirectory
+15. A symlink inside a scanned folder crashes the scan
+16. One analyst decision silences duplicate findings
+17. Parallel triage can overspend the LLM budget
+18. API keys placed in .env are silently ignored
+19. A malformed LLM response crashes the scan
+20. The configured report output path is never used
+21. Report writes can overwrite other files
+22. Duplicate findings can swap decisions
+23. Analyst confirmations are ignored by later scans
+24. Temporary reservations stop later triage
+25. Informational Semgrep messages abort the whole scan
+26. A bad audit line breaks every cached scan
+27. A scanned repo's .env can intercept LLM traffic
+28. Over-eager redaction blinds the LLM to data flow
+
+(21–28 Qodo özet yorumunda ayrı numaralandırılmıştı; burada tek listede birleştirildi.)
+
+## Bu bulgular ileride ne işe yarar
+Düzeltme öncesi commit'ler (`a271b98` ve öncesi → PR #1; `0398454`, `a2d1bb7`, `e6b6c68` → PR #2)
+ve bu başlıklar, olası `aegis review` modu için hazır bir **benchmark**'tır (DECISIONS.md D-P1).

@@ -17,6 +17,13 @@ Core principle: **Semgrep detects; the LLM only triages, explains, and prioritiz
 - Never duplicate business logic; reuse domain models and helpers.
 - Do not add new dependencies without explicit human approval (`docs/TECH_STACK.md` §2).
 
+## Handoff (read first, update last)
+- **Start of every session:** read `.agents/handoff/README.md`, then `STATE.md` and `NEXT.md`.
+  They record current state, pending owner decisions, past review lessons, and what to do next.
+- **End of every session:** append to the session log in `.agents/handoff/HISTORY.md` and update
+  `STATE.md` / `NEXT.md` / `DECISIONS.md` / `LESSONS.md` as described in the handoff README.
+- Do not make decisions listed as pending in `DECISIONS.md`; ask the project owner.
+
 ## Development Workflow
 1. Understand existing code and relevant docs (`docs/API.md`, `docs/DATABASE.md`, `docs/ARCHITECTURE.md`).
 2. Implement incrementally in the appropriate layer.

@@ -32,6 +32,7 @@ from aegis.enrich import (
     extract_context,
     redact,
     triage_finding,
+    triage_prompt_version,
 )
 from aegis.persistence import AuditLog, AuditRecord, DecisionStore
 
@@ -259,6 +260,8 @@ def run_triage(
     )
     pending = [f for f in result.findings if f.triage.status is not TriageStatus.TRIAGED]
     jobs = request.jobs if request.jobs is not None else config.triage.jobs
+    lang = config.triage.lang
+    prompt_version = triage_prompt_version(lang)
 
     async def _run() -> None:
         sem = asyncio.Semaphore(max(1, jobs))
@@ -274,6 +277,7 @@ def run_triage(
                     client=client,
                     budget=budget,
                     min_confidence=config.triage.min_confidence,
+                    lang=lang,
                 )
                 finding.triage = outcome.verdict
                 active_audit.append(
@@ -300,6 +304,7 @@ def run_triage(
                         language=finding.language,
                         semgrep_version=finding.metadata.semgrep_version,
                         rationale=outcome.verdict.rationale,
+                        prompt_version=prompt_version,
                     )
                 )
 
@@ -308,7 +313,7 @@ def run_triage(
     if pending:
         asyncio.run(_run())
         try:
-            active_store.upsert_findings(pending)
+            active_store.upsert_findings(pending, prompt_version=prompt_version)
         except EnrichmentError as exc:
             result.warnings.append(f"ChromaDB yazımı atlandı: {exc.message}")
 

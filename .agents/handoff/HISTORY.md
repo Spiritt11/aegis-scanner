@@ -1,0 +1,97 @@
+# Geçmiş
+
+## Kısa özet
+Aegis Scanner, 2026-11-14 ile 2026-11-17 arasında sıfırdan v0.1 MVP'ye getirildi. Fazlar:
+**Faz 0–1** dokümanlar (PRD, mimari, teknoloji, veritabanı, API, ADR'ler) → **Faz 2** uygulama →
+iki büyük Qodo incelemesi ve düzeltmeleri → sahadan gelen iyileştirmeler (PR #2, merge edildi).
+
+## Commit zaman çizelgesi (`main`)
+
+| Tarih | Commit | Ne oldu |
+|---|---|---|
+| 2026-11-14 | `743d0e5` | İskelet: tüm `docs/`, domain modelleri, Semgrep runner + normalizer, redaction, bütçe, LLM adapter, raporlayıcılar, audit log, ChromaDB, CLI, CI, `.agents/skills/` |
+| 2026-11-14 | `e38a2b4` | `triage` pipeline (analist kararları), `rules validate`, CrewAI wrapper, golden + performans testleri |
+| 2026-11-14 | `bfdcd9f` | `.env` otomatik yükleme, 60 sn LLM timeout, uyarı tekilleştirme |
+| 2026-11-15 | `c404a9f` | Canlı ilerleme çıktısı, audit önbelleği yeniden kullanımı, `--lang tr\|en`, `jobs=2` varsayılan |
+| 2026-11-15 | `c0a783b` | `Retry-After` backoff, `--exclude-tests/--exclude-vendor`, global `.env`, runtime bağlamı, okunur MD rapor |
+| 2026-11-15 | `a0de607` | DecisionStore: telemetri kapalı, fingerprint tekilleştirme, hata yönetimi |
+| 2026-11-15 | `104e951` | **LLM `high`/`critical`'ı bastıramaz** kuralı; CI 3.11–3.15 + `dogfood` job'ı |
+| 2026-11-15 | `bde3df9` | CI'a `setuptools` |
+| 2026-11-15 | `a271b98` | Semgrep ağ izni, güvenli `.env`, redaction `domain/`'e taşındı, maliyet tahmini, SARIF düzeltmeleri |
+| 2026-11-15 | `b063e7a` | **PR #1 Qodo incelemesinin 28 bulgusu düzeltildi** (bkz. LESSONS.md) |
+| 2026-11-17 | `0398454` | v0.2 saha iyileştirmeleri: testler varsayılan hariç, LLM istek hız sınırı (PR #2) |
+| 2026-11-17 | `1594ea8` | PR #2 Qodo tur 1 (3 bulgu): açık test hedefleri, pacer HTTP sınırına |
+| 2026-11-17 | `a2d1bb7` | Pre-push hook + code-review kontrol listesi (Qodo hata türleri) |
+| 2026-11-17 | `e6b6c68` | PR #2 Qodo tur 2 (2 bulgu): event-loop'tan bağımsız pacer, hook semgrep tespiti |
+| 2026-11-17 | `53e56a2` | PR #2 Qodo tur 3 (2 bulgu): gerçek gönderim zamanına göre pacing — **PR #2 merge (09:21 UTC)** |
+
+PR #1 (`full-review`) yalnızca Qodo'ya tüm kodu inceletmek için açılıp kapatıldı (merge edilmedi).
+
+---
+
+## Oturum günlüğü
+
+> **Yeni kayıtları en alta ekle.** Format: `### YYYY-MM-DD — <agent> — <başlık>` + maddeler
+> (ne yapıldı, commit/PR, doğrulama, açık kalanlar). Eski kayıtları değiştirme.
+
+### 2026-11-14 / 15 — (önceki agent oturumları, Antigravity + Claude) — v0.1 inşası
+- Yukarıdaki tablodaki `743d0e5` … `b063e7a` commit'leri. Bu oturumların ayrıntılı kaydı yok;
+  commit mesajları ve `CHANGELOG.md` tek kaynak.
+
+### 2026-11-17 — Claude Code — PR #2, Qodo düzeltmeleri, saha denemesi analizi, handoff
+- Projeyi baştan inceledi; commit edilmemiş v0.2 değişikliklerini (testleri varsayılan hariç tutma,
+  LLM hız sınırı) özetledi. Sahibi bunları `v0.2-mvp-improvements` dalına alıp PR #2'yi açtı.
+- Qodo tur 1 → `1594ea8`; pre-push hook + kontrol listesi → `a2d1bb7`; tur 2 → `e6b6c68`;
+  tur 3 → `53e56a2`. Her düzeltme için eski kodda başarısız olan regresyon testi yazıldı.
+  Son durum: lint temiz, 112 test, %90 coverage, CI yeşil, Qodo thread'leri resolved.
+- **Hata:** Bir noktada Qodo özetini erken okuyup "0 hata" dendi; 2 açık bulgu vardı. Ders LESSONS.md'de.
+- Sahibinin hedefi netleşti: "kod git'e gitmeden Qodo kalitesinde kontrol" → hem süreç (hook +
+  kontrol listesi + `/code-review`) hem ürün (`aegis review` önerisi, karar bekliyor).
+- Sahibi PR #2'yi merge etti (09:21 UTC).
+- Sahibinin 3 üçüncü taraf repoda yaptığı saha denemesinin raporları incelendi → FIELD_TESTS.md.
+- Bu `.agents/handoff/` klasörü oluşturuldu; AGENTS.md'ye okuma/güncelleme kuralı eklendi.
+- Açık kalanlar: v0.1.0 tag'i (onay), triage ölçüm seti (onay), `aegis review` kararı.
+
+### 2026-11-17 — Claude Code — triage ölçüm seti ve prompt iyileştirmesi (`feat/triage-eval`)
+- PR #2'nin sahibi tarafından merge edildiği tespit edildi (09:21 UTC). Yeni dal: `feat/triage-eval`.
+- Eklendi: `src/aegis/app/triage_eval.py`, `scripts/triage_eval.py`, `tests/fixtures/triage_eval/cases.json`
+  (13 sentetik vaka), `tests/unit/test_triage_eval.py`; triage prompt kuralları 8–11; Gemini maliyetleri
+  (Google fiyat sayfasından); `docs/TESTING.md` §4; CHANGELOG.
+- Ölçüm: flash-lite eski prompt 9/13 → yeni 12/13 (iki çalıştırmada aynı). Büyük Gemini modelleri ücretsiz
+  katman kotası yüzünden ölçülemedi (429 RESOURCE_EXHAUSTED). Ayrıntı FIELD_TESTS.md.
+- Doğrulama: lint temiz, 124 test, %91 coverage. Sahibinin onayıyla push edildi → **PR #3**.
+
+### 2026-11-17 — Claude Code — PR #3 Qodo tur 1 (7 bulgu) düzeltildi
+- (1) Audit önbelleği eski prompt'un kararlarını yeniden kullanıyordu → `AuditRecord.prompt_version`
+  (`TRIAGE_PROMPT_VERSION` = politika etiketi + system prompt hash'i); önbellek yalnızca güncel sürümün
+  **en son** şema-geçerli kaydını kullanır. (2) Kural 8 kodda zorunlu: bağlamdaki bir satırı gösteren
+  `source` kanıtı yoksa `true_positive` → `uncertain`. (3) Vaka satır numaraları (c02, c06 bir satır
+  kaymıştı) + `sink` işareti ve yükleyicide doğrulama. (4) `--budget-usd/--jobs/--delay` doğrulaması.
+  (5) Ölçüm `triage.lang` kullanıyor. (6) Gemini maliyeti girdi/çıktı ayrımıyla, yoksa çıktı fiyatıyla
+  üst sınır. (7) STATE.md eskimeyen ifade.
+- (2) sonrası ölçüm yanlış yapılandırma türü gerçek açığı (c06) düşürdü → kural 8'e "yanlış yapılandırmada
+  kaynak = açığa çıkan erişilebilir uç nokta" eklendi. **Sonuç: flash-lite 13/13, iki çalıştırmada aynı.**
+- Her düzeltme için eski kodda başarısız olan regresyon testi (6 test, hepsi eski kodda FAIL).
+
+### 2026-11-17 — Claude Code — PR #3 Qodo tur 2 (3 bulgu) düzeltildi
+- (8) ChromaDB kararları `prompt_version` ile saklanıyor; benzer karar sorgusu yalnızca güncel sürüm +
+  analist kararları. (9) Kaynak kanıtı bulgunun **kendi dosyasını** göstermeli. (10) `triage_prompt_version(lang)`
+  tam render edilmiş prompt'u (şablon + şema + dil) hash'liyor; dil önbellek anahtarına girdi
+  (tr kararı en taramada kullanılmaz). Politika etiketi `policy-3`.
+- Doğrulama: 134 test; 4 yeni regresyon testi eski kodda FAIL. flash-lite ölçümü 13/13, iki çalıştırmada aynı.
+
+### 2026-11-17 — Claude Code — PR #3 Qodo tur 3 (3 bulgu) düzeltildi; sahibinin kararları
+- (11) Kaynak kanıtında yalnızca **tam** yol eşleşmesi; prompt'a "evidence'ta `- file:` yolunu aynen kullan"
+  eklendi; politika `policy-4`. (12) `rebuild_from_audit` `prompt_version`'ı taşıyor. (13) `run_triage`
+  `config.triage.lang`'ı tek yerden prompt'a, audit'e ve ChromaDB'ye veriyor.
+- Doğrulama: 136 test; 3 yeni regresyon testi eski kodda FAIL. flash-lite: 13/13 ve 12/13 (ikincide 1 vaka
+  "şemaya uymayan JSON" → doğrulanamadı; verilen tüm kararlar doğru).
+- **Sahibinin kararları (2026-11-17):** (1) PR #3 Qodo temiz çıkarsa merge; (2) **v0.1.0 çıkarılsın**;
+  (3) okul projesi — **v0.1.0'dan öteye geçilmeyecek** (`aegis review` ve v0.2 özellikleri yok).
+
+### 2026-11-17 — Claude Code — PR #3 Qodo tur 4 (4 küçük bulgu) düzeltildi
+- Belirsiz etiket seti (`true_positive` + diğerleri) yükleyicide reddediliyor; rapor yazma hatası traceback
+  yerine kısa hata + rapor stdout'a; kural 8 ile `uncertain`'a düşen kararın güveni `min_confidence` ile
+  sınırlanıyor (politika `policy-5`); CHANGELOG ve PR açıklamasındaki "blended" ifadesi düzeltildi.
+- Doğrulama: 139 test; 3 yeni regresyon testi eski kodda FAIL. Kararlar değişmediği için (yalnızca güven
+  değeri) gerçek model ölçümü tekrarlanmadı.

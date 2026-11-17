@@ -91,7 +91,10 @@ class _TPClient:
                 "cwe": "CWE-89",
                 "severity_adjustment": "keep",
                 "rationale": "SQL interpolation",
-                "evidence": [{"file": "app/db.py", "lines": "1", "kind": "sink"}],
+                "evidence": [
+                    {"file": "app/db.py", "lines": "1", "kind": "source"},
+                    {"file": "app/db.py", "lines": "1", "kind": "sink"},
+                ],
                 "remediation": "Use parameters.",
             }
         )
@@ -122,6 +125,6 @@ def test_crew_delegates_to_triage_finding(monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.setitem(sys.modules, "crewai", types.ModuleType("crewai"))
     assert TriageCrew.is_available() is True
     crew = TriageCrew(client=_TPClient(), budget=BudgetGuard(max_usd=0, max_tokens=0))
-    outcomes = asyncio.run(crew.triage_batch([(_finding(), "q = f'{x}'", None)]))
+    outcomes = asyncio.run(crew.triage_batch([(_finding(), "1: q = f'{x}'", None)]))
     assert len(outcomes) == 1
     assert outcomes[0].verdict.verdict is Verdict.TRUE_POSITIVE

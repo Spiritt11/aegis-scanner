@@ -10,7 +10,7 @@ from typing import Any
 
 from aegis.domain.enums import TriageStatus, Verdict
 from aegis.domain.errors import EnrichmentError
-from aegis.domain.models import Finding
+from aegis.domain.models import ANALYST_MODEL_ID, Finding
 
 _COLLECTION_NAME = "findings"
 _SCHEMA_VERSION = "1"
@@ -58,8 +58,13 @@ class DecisionStore:
         *,
         repo_id: str,
         n_results: int = 5,
+        prompt_version: str | None = None,
     ) -> list[str]:
-        """Return similar past decisions strictly scoped to `repo_id`."""
+        """Return similar past decisions strictly scoped to `repo_id`.
+
+        With `prompt_version`, LLM decisions made under another triage prompt/policy (including
+        legacy ones without a version) are excluded; analyst decisions always remain eligible.
+        """
         if not repo_id:
             raise ValueError("repo_id filtresi zorunludur.")
         if not self._enabled:
@@ -76,6 +81,15 @@ class DecisionStore:
                 {"verdict": {"$ne": Verdict.UNCERTAIN.value}},
             ]
         }
+        if prompt_version is not None:
+            where_filter["$and"].append(
+                {
+                    "$or": [
+                        {"prompt_version": prompt_version},
+                        {"model_id": ANALYST_MODEL_ID},
+                    ]
+                }
+            )
         try:
             res = collection.query(
                 query_texts=[summary_text],
@@ -89,8 +103,12 @@ class DecisionStore:
             return []
         return [str(d) for d in docs[0] if d]
 
-    def upsert_findings(self, findings: list[Finding]) -> int:
-        """Persist triaged findings in a single batch upsert."""
+    def upsert_findings(self, findings: list[Finding], *, prompt_version: str = "") -> int:
+        """Persist triaged findings in a single batch upsert.
+
+        `prompt_version` is recorded for LLM decisions so similarity queries can ignore
+        decisions made under an older triage prompt/policy.
+        """
         if not self._enabled:
             return 0
         triaged = [
@@ -125,6 +143,7 @@ class DecisionStore:
                 "created_at": f.metadata.scanned_at,
                 "model_id": f.triage.model_id or "",
                 "semgrep_version": f.metadata.semgrep_version,
+                "prompt_version": prompt_version,
             }
             doc_id = (
                 f"{f.metadata.repo_id}:{f.fingerprint}" if f.metadata.repo_id else f.fingerprint
@@ -207,6 +226,7 @@ class DecisionStore:
                     "created_at": str(rec.get("ts", "")),
                     "model_id": str(rec.get("model_id") or ""),
                     "semgrep_version": str(rec.get("semgrep_version", "")),
+                    "prompt_version": str(rec.get("prompt_version") or ""),
                 }
             )
 
