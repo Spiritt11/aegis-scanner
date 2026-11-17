@@ -13,11 +13,18 @@ bash scripts/lint.sh >/dev/null
 echo "[pre-push] tests..."
 bash scripts/test.sh -q >/dev/null
 
-if command -v semgrep >/dev/null 2>&1; then
-    echo "[pre-push] dogfood: aegis scan src --no-llm --fail-on high..."
-    "${PYTHON_BIN}/aegis" scan src --no-llm --fail-on high --quiet >/dev/null
-else
-    echo "[pre-push] semgrep not found; dogfood self-scan skipped (CI will still run it)."
+# Prefer the project venv's Semgrep, then PATH. Put the venv first on PATH so the scanner
+# (which resolves `semgrep` via PATH) uses the same executable the hook found.
+if [[ -x "${PYTHON_BIN}/semgrep" ]]; then
+    export PATH="$(cd "${PYTHON_BIN}" && pwd):${PATH}"
+elif ! command -v semgrep >/dev/null 2>&1; then
+    echo "[pre-push] HATA: semgrep bulunamadı (${PYTHON_BIN}/semgrep veya PATH)." >&2
+    echo "[pre-push] Kurmak için: pipx install semgrep  (veya ${PYTHON_BIN}/pip install semgrep)" >&2
+    echo "[pre-push] Acil durumda kontrolü atlamak için: git push --no-verify" >&2
+    exit 1
 fi
+
+echo "[pre-push] dogfood: aegis scan src --no-llm --fail-on high ($(command -v semgrep))..."
+"${PYTHON_BIN}/aegis" scan src --no-llm --fail-on high --quiet >/dev/null
 
 echo "[pre-push] OK"

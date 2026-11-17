@@ -214,6 +214,42 @@ def test_request_pacer_enforces_minimum_interval() -> None:
     assert elapsed >= 0.08
 
 
+def test_paced_client_reusable_across_event_loops(monkeypatch: pytest.MonkeyPatch) -> None:
+    import threading
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": "{}"}}], "usage": {"total_tokens": 1}},
+        )
+
+    _mock_httpx(monkeypatch, _handler)
+    client = OpenAICompatibleClient("gpt-4o-mini", api_key="sk-test", pacer=RequestPacer(0.01))
+
+    async def _contend() -> None:
+        await asyncio.gather(*(client.complete_json("sys", "usr", {}) for _ in range(3)))
+
+    # Successive asyncio.run calls (as run_scan / run_triage do) with contention each time.
+    asyncio.run(_contend())
+    asyncio.run(_contend())
+
+    # Concurrent asyncio.run calls from two threads sharing the same paced client.
+    errors: list[BaseException] = []
+
+    def _worker() -> None:
+        try:
+            asyncio.run(_contend())
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    threads = [threading.Thread(target=_worker) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert errors == []
+
+
 class _CountingPacer(RequestPacer):
     def __init__(self) -> None:
         super().__init__(0.0)

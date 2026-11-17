@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 import time
 from dataclasses import dataclass
 from typing import Any, Protocol
@@ -96,21 +97,29 @@ class RequestPacer:
     """Enforce a minimum interval between consecutive provider HTTP requests (HTTP 429 guard).
 
     Shared by every request a client dispatches, including schema and HTTP retries.
+    Event-loop independent: slots are reserved under a `threading.Lock` (never held across an
+    `await`), so one client can be reused across successive or concurrent `asyncio.run` calls.
     """
 
     def __init__(self, min_interval_sec: float) -> None:
         self._interval = max(0.0, min_interval_sec)
-        self._lock = asyncio.Lock()
+        self._lock = threading.Lock()
         self._next_allowed = 0.0
+
+    def _reserve_slot(self) -> float:
+        """Reserve the next request slot and return how long the caller must wait for it."""
+        with self._lock:
+            now = time.monotonic()
+            slot = max(now, self._next_allowed)
+            self._next_allowed = slot + self._interval
+            return slot - now
 
     async def wait_turn(self) -> None:
         if self._interval <= 0.0:
             return
-        async with self._lock:
-            now = time.monotonic()
-            if now < self._next_allowed:
-                await asyncio.sleep(self._next_allowed - now)
-            self._next_allowed = time.monotonic() + self._interval
+        delay = self._reserve_slot()
+        if delay > 0.0:
+            await asyncio.sleep(delay)
 
 
 async def _post_with_retries(
