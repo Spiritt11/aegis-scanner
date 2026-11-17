@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-11-17
+
+First release (school project scope).
+
 ### Added
 - Triage quality evaluation: labeled synthetic cases (`tests/fixtures/triage_eval/`), scoring harness (`aegis.app.triage_eval`), and `scripts/triage_eval.py` to compare models on final verdicts.
 - Gemini models in the LLM cost estimate (separate input/output per-1M rates; output rate as an upper bound when the provider does not report the split), so budget limits apply correctly to Gemini.
@@ -34,3 +38,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 - LLM triage can no longer suppress `high`/`critical` findings as `false_positive`: such verdicts become `uncertain`, still count toward `--fail-on`, and stay in the prioritized Markdown section. Only analyst overrides (`aegis triage --fingerprint … --verdict false_positive`) can suppress them (`Finding.is_suppressed()`), including verdicts reused from the audit cache.
+
+[Unreleased]: https://github.com/Spiritt11/aegis-scanner/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/Spiritt11/aegis-scanner/releases/tag/v0.1.0

@@ -1,9 +1,12 @@
 # Sıradaki işler
 
+> **2026-11-17: v0.1.0 yayımlandı; sahibinin kararıyla proje bu sürümde duruyor (okul projesi).**
+> Aşağıdakiler yalnızca sahibi açıkça isterse ele alınır.
+
 > Öncelik sırasına göre. Bitince buradan çıkar ve HISTORY.md oturum günlüğüne yaz.
 > "Onay gerekir" yazanlara sahibine sormadan başlama.
 
-## N1 — v0.1.0 sürümünü çıkar  *(ONAYLANDI 2026-11-17; PR #3 merge edildikten sonra)*
+## N1 — v0.1.0 sürümünü çıkar — **YAPILDI 2026-11-17**
 - `CHANGELOG.md`: `[Unreleased]` → `[0.1.0] - <tarih>`, üstüne boş `[Unreleased]`.
 - Commit → `git tag -a v0.1.0 -m "Aegis Scanner 0.1.0"` → push (tag dahil).
 - Kabul: `git tag` içinde `v0.1.0`; CI yeşil; GitHub'da release (isteğe bağlı, sahibine sor).

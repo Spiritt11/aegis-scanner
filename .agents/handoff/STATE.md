@@ -7,22 +7,19 @@
 dokümantasyon ve sürüm işleri. (DECISIONS.md D-P1, D-P3)
 
 ## Tek cümlede
-**v0.1 MVP'nin kodu tamam ve `main`'de; resmî sürüm (`v0.1.0` tag'i) henüz çıkmadı. PRD'deki
-v0.2 özelliklerine başlanmadı.**
+**v0.1.0 yayımlandı (2026-11-17). Proje okul projesi kapsamında tamamlandı.**
 
 ## Repo ve dal
 - GitHub: `Spiritt11/aegis-scanner` (remote `origin`), varsayılan dal `main`.
-- **Güncel PR/dal durumu için her zaman kontrol et:** `git fetch && git log --oneline -5 origin/main`
-  ve `gh pr list --state all --limit 5`. Bu dosyadaki dal/PR bilgisi yazıldığı anın görüntüsüdür.
-- 2026-11-17 itibarıyla: PR #2 merge edildi (`53e56a2`); PR #3 (`feat/triage-eval`) açıldı.
-- Tag yok. `pyproject.toml` sürümü `0.1.0`. `CHANGELOG.md`'de her şey hâlâ `[Unreleased]` altında.
-- Eski dal `v0.2-mvp-improvements` merge edildi; silinebilir (sahibine sor).
+- **Güncel durum için her zaman kontrol et:** `git fetch && git log --oneline -5 origin/main`,
+  `gh pr list --state all --limit 5`, `git tag`. Bu dosyadaki bilgi yazıldığı anın görüntüsüdür.
+- 2026-11-17: PR #2 ve PR #3 merge edildi; `v0.1.0` tag'i ve GitHub release'i release PR'ı ile çıkarıldı.
 
-## Kalite durumu (2026-11-17, `53e56a2`)
-- `scripts/lint.sh`: ruff format + ruff check + `mypy --strict` + import-linter (2/2 sözleşme) → temiz.
-- `scripts/test.sh`: 112 test, %90 coverage (`main`, `53e56a2`). PR #3 dalında: 139 test, %91.
-- CI (GitHub Actions): `quality` (Python 3.11–3.15) + `dogfood` (`aegis scan src --no-llm --fail-on high`) → hepsi yeşil.
-- Qodo: PR #2'deki 7 inline thread'in **hepsi resolved**. (PR #1'de 28 bulgu vardı, hepsi `b063e7a`'da düzeltildi.)
+## Kalite durumu (v0.1.0)
+- `scripts/lint.sh`: ruff + `mypy --strict` + import-linter → temiz.
+- `scripts/test.sh`: 139 test, %91 coverage. CI (3.11–3.15 + dogfood) yeşil.
+- Qodo: PR #3'teki 17 bulgunun hepsi resolved; son commit incelemesi 0 bulgu.
+- Triage ölçümü (`scripts/triage_eval.py`, `gemini-3.5-flash-lite`): 13/13.
 
 ## Neler çalışıyor (v0.1 kapsamı)
 - CLI: `scan`, `triage`, `rules`, `index`, `audit`, `config`, `version`.
@@ -43,8 +40,7 @@ v0.2 özelliklerine başlanmadı.**
   Sahibi saha denemelerinde `gemini-3.5-flash-lite` kullandı.
 
 ## Açık / yarım işler
-- **PR #3 / `feat/triage-eval`** (2026-11-17'de açıldı): handoff klasörü, triage ölçüm seti, yeni
-  triage prompt'u + kodda kaynak kanıtı zorunluluğu, prompt sürümlü audit önbelleği, Gemini maliyetleri.
-  Qodo tur 1 (7) + tur 2 (3) + tur 3 (3) + tur 4 (4) bulgu → düzeltildi; flash-lite ölçümü 13/13. Merge durumunu `gh pr view 3` ile kontrol et.
-- `v0.1.0` sürümünü çıkarmak (tag + CHANGELOG'da `[Unreleased]` → `[0.1.0]`). **Sahibinin onayı gerekir.**
-- `aegis review` (Qodo benzeri mod) — **karar bekliyor** (DECISIONS.md D-P1).
+- Yok. Sahibi yeni özellik istemiyor (okul projesi). Yalnızca sahibi isterse hata düzeltme/doküman.
+- Bilinen sınırlamalar: ücretsiz Gemini katmanında 429 → bazı bulgular "Doğrulanamadı" olabilir
+  (`triage.jobs=1`, `triage.request_delay_sec` artırılarak azaltılır); Semgrep'in kuralı olmayan mantık
+  açıkları (ör. SSRF) bulunamaz — tasarım gereği (D1).
