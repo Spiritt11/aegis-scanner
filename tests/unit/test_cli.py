@@ -164,6 +164,41 @@ def test_resolve_targets_exclude_tests(tmp_path: Path) -> None:
     assert [f.name for f in without_tests.files] == ["app.py"]
 
 
+def test_resolve_targets_keeps_explicit_test_targets(tmp_path: Path) -> None:
+    from aegis.detection.runner import resolve_targets
+
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "app.py").write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / "src" / "test_helper.py").write_text("y = 2\n", encoding="utf-8")
+    (tmp_path / "tests" / "unit").mkdir(parents=True)
+    (tmp_path / "tests" / "test_app.py").write_text("def test_x(): pass\n", encoding="utf-8")
+    (tmp_path / "tests" / "unit" / "test_b.py").write_text("def test_y(): pass\n", encoding="utf-8")
+
+    explicit_file = resolve_targets(
+        ["tests/test_app.py"], workspace_root=tmp_path, exclude_tests=True
+    )
+    assert [f.name for f in explicit_file.files] == ["test_app.py"]
+
+    explicit_dir = resolve_targets(["tests"], workspace_root=tmp_path, exclude_tests=True)
+    assert sorted(f.name for f in explicit_dir.files) == ["test_app.py", "test_b.py"]
+
+    nested_dir = resolve_targets(["tests/unit"], workspace_root=tmp_path, exclude_tests=True)
+    assert [f.name for f in nested_dir.files] == ["test_b.py"]
+
+    # Discovered test files under a non-test target are still excluded,
+    # but an explicitly named one is kept even when its parent is also a target.
+    mixed = resolve_targets(
+        [".", "src/test_helper.py"], workspace_root=tmp_path, exclude_tests=True
+    )
+    assert sorted(f.name for f in mixed.files) == ["app.py", "test_helper.py"]
+
+    # User-configured excludes still apply to explicit targets.
+    user_excluded = resolve_targets(
+        ["tests"], workspace_root=tmp_path, exclude=["unit"], exclude_tests=True
+    )
+    assert [f.name for f in user_excluded.files] == ["test_app.py"]
+
+
 def test_cli_scan_forwards_exclude_tests(monkeypatch: pytest.MonkeyPatch) -> None:
     captured: dict[str, object] = {}
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -91,6 +92,27 @@ def _retry_delay_seconds(attempt: int, exc: Exception) -> float:
     return float(min(15.0, 1.0 * (2**attempt)))
 
 
+class RequestPacer:
+    """Enforce a minimum interval between consecutive provider HTTP requests (HTTP 429 guard).
+
+    Shared by every request a client dispatches, including schema and HTTP retries.
+    """
+
+    def __init__(self, min_interval_sec: float) -> None:
+        self._interval = max(0.0, min_interval_sec)
+        self._lock = asyncio.Lock()
+        self._next_allowed = 0.0
+
+    async def wait_turn(self) -> None:
+        if self._interval <= 0.0:
+            return
+        async with self._lock:
+            now = time.monotonic()
+            if now < self._next_allowed:
+                await asyncio.sleep(self._next_allowed - now)
+            self._next_allowed = time.monotonic() + self._interval
+
+
 async def _post_with_retries(
     url: str,
     *,
@@ -98,11 +120,14 @@ async def _post_with_retries(
     payload: dict[str, Any],
     timeout_sec: float = 60.0,
     max_retries: int = 3,
+    pacer: RequestPacer | None = None,
 ) -> dict[str, Any]:
     last_exc: Exception | None = None
     async with httpx.AsyncClient(timeout=timeout_sec) as client:
         for attempt in range(max_retries + 1):
             try:
+                if pacer is not None:
+                    await pacer.wait_turn()
                 resp = await client.post(url, headers=headers, json=payload)
                 if resp.status_code in (429, 500, 502, 503, 504):
                     raise httpx.HTTPStatusError(
@@ -134,10 +159,12 @@ class OpenAICompatibleClient:
         *,
         api_key: str | None = None,
         base_url: str | None = None,
+        pacer: RequestPacer | None = None,
     ) -> None:
         self.model_id = model_id
         self._api_key = api_key or ""
         self._base_url = (base_url or "https://api.openai.com/v1").rstrip("/")
+        self._pacer = pacer
 
     async def complete_json(
         self,
@@ -164,6 +191,7 @@ class OpenAICompatibleClient:
             f"{self._base_url}/chat/completions",
             headers=headers,
             payload=payload,
+            pacer=self._pacer,
         )
         choices = data.get("choices")
         if not choices or not isinstance(choices, list) or not isinstance(choices[0], dict):
@@ -195,10 +223,12 @@ class AnthropicClient:
         *,
         api_key: str,
         base_url: str | None = None,
+        pacer: RequestPacer | None = None,
     ) -> None:
         self.model_id = model_id
         self._api_key = api_key
         self._base_url = (base_url or "https://api.anthropic.com/v1").rstrip("/")
+        self._pacer = pacer
 
     async def complete_json(
         self,
@@ -223,6 +253,7 @@ class AnthropicClient:
             f"{self._base_url}/messages",
             headers=headers,
             payload=payload,
+            pacer=self._pacer,
         )
         blocks = data.get("content") or []
         if not isinstance(blocks, list):
@@ -255,24 +286,32 @@ def build_llm_client(
     *,
     api_key: str | None = None,
     base_url: str | None = None,
+    request_delay_sec: float = 0.0,
 ) -> LLMClient:
-    """Instantiate the configured `LLMClient` adapter."""
+    """Instantiate the configured `LLMClient` adapter.
+
+    `request_delay_sec` sets the minimum spacing between every HTTP request the client sends.
+    """
     prov = provider.lower()
+    pacer = RequestPacer(request_delay_sec) if request_delay_sec > 0.0 else None
     if prov == "anthropic":
         if not api_key:
             raise EnrichmentError("AEGIS_LLM_API_KEY tanımlı değil (Anthropic).")
-        return AnthropicClient(model_id=model_id, api_key=api_key, base_url=base_url)
+        return AnthropicClient(model_id=model_id, api_key=api_key, base_url=base_url, pacer=pacer)
 
     if prov == "ollama":
         return OpenAICompatibleClient(
             model_id=model_id,
             api_key=api_key,
             base_url=base_url or "http://localhost:11434/v1",
+            pacer=pacer,
         )
 
     if prov == "openai":
         if not api_key and not base_url:
             raise EnrichmentError("AEGIS_LLM_API_KEY tanımlı değil (OpenAI).")
-        return OpenAICompatibleClient(model_id=model_id, api_key=api_key, base_url=base_url)
+        return OpenAICompatibleClient(
+            model_id=model_id, api_key=api_key, base_url=base_url, pacer=pacer
+        )
 
     raise EnrichmentError(f"Desteklenmeyen LLM sağlayıcısı: {provider}")

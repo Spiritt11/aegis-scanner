@@ -41,6 +41,7 @@ aegis version                            # sürüm + araç sürümleri
 | `--baseline` | git ref | — | Yalnızca bu ref'e göre yeni/değişen bulgular |
 | `--changed-only` | bayrak | kapalı | Yalnızca git'te değişmiş dosyalar |
 | `--rules` | yol | `rules/` | Ek Semgrep kural dizini |
+| `--exclude-tests` / `--include-tests` | bayrak | `scan.exclude_tests` (`true`) | Dizin taramasında bulunan test dosyalarını hariç tut / dahil et. Açıkça verilen test dosyası/dizini her zaman taranır |
 | `--jobs` | int | `4` | LLM eşzamanlılık üst sınırı |
 | `--budget-usd` | float | `0.25` | LLM maliyet bütçesi |
 | `--budget-tokens` | int | `100000` | LLM token bütçesi |
@@ -210,7 +211,7 @@ class LLMClient(Protocol):
 | Çıktı | Yalnızca JSON; prompt bunu dayatır |
 | Doğrulama | `schema` ile pydantic doğrulaması; başarısızsa 1 retry |
 | Timeout | 30 sn; 2 retry (üstel geri çekilme) |
-| Rate limit | `--jobs` semaforu |
+| Rate limit | `--jobs` semaforu + `triage.request_delay_sec` ile her HTTP isteği (retry'lar dahil) arasında asgari aralık |
 | Maliyet | `BudgetGuard` her çağrı öncesi kontrol eder |
 | Secret | API key yalnızca `AEGIS_LLM_API_KEY` |
 
@@ -231,6 +232,7 @@ exclude = ["tests/fixtures", "**/node_modules/**"]
 max_file_size_kb = 512
 languages = ["python", "javascript", "typescript"]
 rules_dir = "rules"
+exclude_tests = true          # testler varsayılan olarak hariç; açıkça verilen test hedefleri yine taranır
 
 [report]
 format = "md"
@@ -244,6 +246,7 @@ model = "gpt-4o-mini"          # raporda kaydedilir
 max_context_lines = 200
 jobs = 4
 min_confidence = 0.6           # altında "uncertain"
+request_delay_sec = 0.5        # her LLM HTTP isteği (retry'lar dahil) arası asgari bekleme
 
 [budget]
 usd = 0.25

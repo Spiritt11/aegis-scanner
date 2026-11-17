@@ -249,6 +249,7 @@ def run_triage(
         config.triage.model,
         api_key=config.llm_api_key,
         base_url=config.llm_base_url,
+        request_delay_sec=config.triage.request_delay_sec,
     )
     budget = BudgetGuard(
         max_usd=request.budget_usd if request.budget_usd is not None else config.budget.usd,

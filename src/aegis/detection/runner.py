@@ -166,18 +166,23 @@ def resolve_targets(
     root = (workspace_root or Path.cwd()).resolve()
     allowed_exts = _allowed_extensions(languages or ["python", "javascript", "typescript"])
     exclude_patterns = list(exclude or [])
-    if exclude_tests:
-        exclude_patterns.extend(DEFAULT_TEST_EXCLUDES)
     if exclude_vendor:
         exclude_patterns.extend(DEFAULT_VENDOR_EXCLUDES)
+    test_patterns = list(DEFAULT_TEST_EXCLUDES) if exclude_tests else []
     max_bytes = max_file_size_kb * 1024
 
     git_filter: set[Path] | None = None
     if changed_only or baseline is not None:
         git_filter = _git_changed_files(root, baseline)
 
-    candidates: list[Path] = []
+    # Maps each candidate to whether default test excludes apply to it. Test excludes only
+    # filter files *discovered* under a non-test target; explicitly named test files or
+    # directories (e.g. `aegis scan tests/`) are always scanned.
+    candidates: dict[Path, bool] = {}
     warnings: list[str] = []
+
+    def _add_candidate(path: Path, apply_tests: bool) -> None:
+        candidates[path] = candidates.get(path, True) and apply_tests
 
     for raw_target in targets:
         target_path = (
@@ -194,8 +199,11 @@ def resolve_targets(
             raise TargetError(f"Hedef yol bulunamadı: {raw_target}")
 
         if target_path.is_file():
-            candidates.append(target_path)
+            _add_candidate(target_path, apply_tests=False)
         elif target_path.is_dir():
+            target_rel = target_path.relative_to(root).as_posix()
+            apply_tests = bool(test_patterns) and not _is_excluded(target_rel, test_patterns)
+            walk_patterns = exclude_patterns + (test_patterns if apply_tests else [])
             for dirpath, dirnames, filenames in os.walk(target_path, followlinks=False):
                 dir_p = Path(dirpath)
                 kept_dirs: list[str] = []
@@ -208,7 +216,7 @@ def resolve_targets(
                             f"{dname}: çalışma alanı dışına işaret eden symlink atlandı"
                         )
                         continue
-                    if not _is_excluded(sub_rel, exclude_patterns):
+                    if not _is_excluded(sub_rel, walk_patterns):
                         kept_dirs.append(dname)
                 dirnames[:] = kept_dirs
 
@@ -223,21 +231,18 @@ def resolve_targets(
                         )
                         continue
                     if resolved_child.is_file():
-                        candidates.append(resolved_child)
+                        _add_candidate(resolved_child, apply_tests)
 
     resolved_files: list[Path] = []
-    seen: set[Path] = set()
 
-    for path in candidates:
-        if path in seen:
-            continue
-        seen.add(path)
-
+    for path, apply_tests in candidates.items():
         if path.suffix.lower() not in allowed_exts:
             continue
 
         rel_posix = path.relative_to(root).as_posix()
         if _is_excluded(rel_posix, exclude_patterns):
+            continue
+        if apply_tests and _is_excluded(rel_posix, test_patterns):
             continue
 
         if git_filter is not None and path not in git_filter:

@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `triage.request_delay_sec` (default `0.5`): minimum spacing between every LLM HTTP request, including schema and HTTP retries, for both `aegis scan` and `aegis triage` to reduce HTTP 429s. Findings rejected by the budget no longer wait for a turn.
+- `aegis scan --exclude-tests/--include-tests` and `scan.exclude_tests` config option.
 - Phase 0 & 1 documentation (`PRD.md`, `ARCHITECTURE.md`, `TECH_STACK.md`, `DATABASE.md`, `API.md`, ADRs).
 - Project skeleton (`pyproject.toml`, `.gitignore`, `aegis.toml.example`).
 - Core domain models, enums, error hierarchy, config loader, Semgrep runner & normalizer, secret redactor, budget guard, LLM triage adapter, optional CrewAI wrapper, JSON/SARIF/Markdown reporters, JSONL audit log, optional ChromaDB store, and `aegis` CLI (`scan`, `triage`, `rules`, `index`, `audit`, `config`, `version`).
@@ -17,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CI: Python 3.11–3.15 test matrix and a `dogfood` job running `aegis scan src --no-llm --fail-on high`.
 
 ### Changed
+- Test files are now excluded by default (`scan.exclude_tests = true`). Exclusion only applies to files discovered while walking a directory; explicitly named test files or directories (e.g. `aegis scan tests/`) are still scanned instead of silently producing an empty result.
 - ChromaDB anonymized telemetry is disabled and the collection handle is reused within a run.
 - Decision store de-duplicates findings by fingerprint before `upsert` and reports write failures as `EnrichmentError`.
 

@@ -12,14 +12,19 @@ import httpx
 import pytest
 
 from aegis.detection.semgrep import SemgrepRunner
+from aegis.domain.enums import Severity, TriageStatus
 from aegis.domain.errors import EnrichmentError, ScannerError
+from aegis.domain.models import Finding, FindingMetadata, Location
+from aegis.enrich.budget import BudgetGuard
 from aegis.enrich.llm import (
     AnthropicClient,
     OpenAICompatibleClient,
+    RequestPacer,
     _parse_retry_after,
     _retry_delay_seconds,
     build_llm_client,
 )
+from aegis.enrich.triage import TriageOutcome, triage_finding
 
 pytestmark = pytest.mark.unit
 
@@ -198,9 +203,7 @@ def test_openai_client_raises_enrichment_error_on_malformed_response(
 def test_request_pacer_enforces_minimum_interval() -> None:
     import time
 
-    from aegis.app.scan_pipeline import _RequestPacer
-
-    pacer = _RequestPacer(0.05)
+    pacer = RequestPacer(0.05)
 
     async def _run() -> float:
         t0 = time.monotonic()
@@ -209,3 +212,124 @@ def test_request_pacer_enforces_minimum_interval() -> None:
 
     elapsed = asyncio.run(_run())
     assert elapsed >= 0.08
+
+
+class _CountingPacer(RequestPacer):
+    def __init__(self) -> None:
+        super().__init__(0.0)
+        self.calls = 0
+
+    async def wait_turn(self) -> None:
+        self.calls += 1
+
+
+def _mock_httpx(monkeypatch: pytest.MonkeyPatch, handler: Any) -> None:
+    orig_async_client = httpx.AsyncClient
+
+    def _make(*args: Any, **kwargs: Any) -> httpx.AsyncClient:
+        return orig_async_client(transport=httpx.MockTransport(handler))
+
+    monkeypatch.setattr("aegis.enrich.llm.httpx.AsyncClient", _make)
+
+
+def _no_sleep(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def _instant(_seconds: float) -> None:
+        return None
+
+    monkeypatch.setattr("aegis.enrich.llm.asyncio.sleep", _instant)
+
+
+def test_pacer_gates_every_http_retry(monkeypatch: pytest.MonkeyPatch) -> None:
+    attempts = {"count": 0}
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        attempts["count"] += 1
+        if attempts["count"] < 3:
+            return httpx.Response(429, json={"error": "rate"})
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": "{}"}}], "usage": {"total_tokens": 1}},
+        )
+
+    _mock_httpx(monkeypatch, _handler)
+    _no_sleep(monkeypatch)
+    pacer = _CountingPacer()
+    client = OpenAICompatibleClient("gpt-4o-mini", api_key="sk-test", pacer=pacer)
+    asyncio.run(client.complete_json("sys", "usr", {}))
+    assert attempts["count"] == 3
+    assert pacer.calls == 3
+
+
+def _triage_finding_fixture() -> Finding:
+    return Finding(
+        fingerprint="sha256:p",
+        rule_id="py.sqli",
+        title="SQLi",
+        severity=Severity.MEDIUM,
+        language="python",
+        location=Location(file="app/db.py", start_line=1, end_line=1),
+        message="msg",
+        metadata=FindingMetadata(semgrep_version="1.60.0", scanned_at="t", repo_id="r"),
+    )
+
+
+def test_pacer_gates_schema_retry_after_malformed_reply(monkeypatch: pytest.MonkeyPatch) -> None:
+    valid = json.dumps(
+        {
+            "verdict": "true_positive",
+            "confidence": 0.9,
+            "severity_adjustment": "keep",
+            "rationale": "r",
+            "remediation": "m",
+        }
+    )
+    replies = iter(["not json", valid])
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"content": next(replies)}}],
+                "usage": {"total_tokens": 10},
+            },
+        )
+
+    _mock_httpx(monkeypatch, _handler)
+    pacer = _CountingPacer()
+    client = OpenAICompatibleClient("gpt-4o-mini", api_key="sk-test", pacer=pacer)
+    outcome = asyncio.run(
+        triage_finding(_triage_finding_fixture(), "q = x", client=client, budget=BudgetGuard())
+    )
+    assert outcome.schema_ok is True
+    assert pacer.calls == 2
+
+
+def test_budget_exhausted_findings_skip_pacer() -> None:
+    import time
+
+    pacer = _CountingPacer()
+    client = OpenAICompatibleClient("gpt-4o-mini", api_key="sk-test", pacer=pacer)
+    budget = BudgetGuard(max_usd=1.0, max_tokens=1)
+
+    async def _run() -> list[TriageOutcome]:
+        return await asyncio.gather(
+            *(
+                triage_finding(_triage_finding_fixture(), "q", client=client, budget=budget)
+                for _ in range(20)
+            )
+        )
+
+    t0 = time.monotonic()
+    outcomes = asyncio.run(_run())
+    assert time.monotonic() - t0 < 1.0
+    assert pacer.calls == 0
+    assert all(o.verdict.status is TriageStatus.UNVERIFIED for o in outcomes)
+
+
+def test_build_llm_client_wires_request_delay() -> None:
+    paced = build_llm_client("ollama", "llama3.1", request_delay_sec=0.5)
+    assert isinstance(paced, OpenAICompatibleClient)
+    assert isinstance(paced._pacer, RequestPacer)
+    unpaced = build_llm_client("ollama", "llama3.1")
+    assert isinstance(unpaced, OpenAICompatibleClient)
+    assert unpaced._pacer is None
