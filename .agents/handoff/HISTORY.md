@@ -88,3 +88,10 @@ PR #1 (`full-review`) yalnızca Qodo'ya tüm kodu inceletmek için açılıp kap
   "şemaya uymayan JSON" → doğrulanamadı; verilen tüm kararlar doğru).
 - **Sahibinin kararları (2026-11-17):** (1) PR #3 Qodo temiz çıkarsa merge; (2) **v0.1.0 çıkarılsın**;
   (3) okul projesi — **v0.1.0'dan öteye geçilmeyecek** (`aegis review` ve v0.2 özellikleri yok).
+
+### 2026-11-17 — Claude Code — PR #3 Qodo tur 4 (4 küçük bulgu) düzeltildi
+- Belirsiz etiket seti (`true_positive` + diğerleri) yükleyicide reddediliyor; rapor yazma hatası traceback
+  yerine kısa hata + rapor stdout'a; kural 8 ile `uncertain`'a düşen kararın güveni `min_confidence` ile
+  sınırlanıyor (politika `policy-5`); CHANGELOG ve PR açıklamasındaki "blended" ifadesi düzeltildi.
+- Doğrulama: 139 test; 3 yeni regresyon testi eski kodda FAIL. Kararlar değişmediği için (yalnızca güven
+  değeri) gerçek model ölçümü tekrarlanmadı.

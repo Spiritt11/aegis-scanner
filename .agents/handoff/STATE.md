@@ -20,7 +20,7 @@ v0.2 özelliklerine başlanmadı.**
 
 ## Kalite durumu (2026-11-17, `53e56a2`)
 - `scripts/lint.sh`: ruff format + ruff check + `mypy --strict` + import-linter (2/2 sözleşme) → temiz.
-- `scripts/test.sh`: 112 test, %90 coverage (`main`, `53e56a2`). PR #3 dalında: 136 test, %91.
+- `scripts/test.sh`: 112 test, %90 coverage (`main`, `53e56a2`). PR #3 dalında: 139 test, %91.
 - CI (GitHub Actions): `quality` (Python 3.11–3.15) + `dogfood` (`aegis scan src --no-llm --fail-on high`) → hepsi yeşil.
 - Qodo: PR #2'deki 7 inline thread'in **hepsi resolved**. (PR #1'de 28 bulgu vardı, hepsi `b063e7a`'da düzeltildi.)
 
@@ -45,6 +45,6 @@ v0.2 özelliklerine başlanmadı.**
 ## Açık / yarım işler
 - **PR #3 / `feat/triage-eval`** (2026-11-17'de açıldı): handoff klasörü, triage ölçüm seti, yeni
   triage prompt'u + kodda kaynak kanıtı zorunluluğu, prompt sürümlü audit önbelleği, Gemini maliyetleri.
-  Qodo tur 1 (7) + tur 2 (3) + tur 3 (3) bulgu → düzeltildi; flash-lite ölçümü 13/13. Merge durumunu `gh pr view 3` ile kontrol et.
+  Qodo tur 1 (7) + tur 2 (3) + tur 3 (3) + tur 4 (4) bulgu → düzeltildi; flash-lite ölçümü 13/13. Merge durumunu `gh pr view 3` ile kontrol et.
 - `v0.1.0` sürümünü çıkarmak (tag + CHANGELOG'da `[Unreleased]` → `[0.1.0]`). **Sahibinin onayı gerekir.**
 - `aegis review` (Qodo benzeri mod) — **karar bekliyor** (DECISIONS.md D-P1).

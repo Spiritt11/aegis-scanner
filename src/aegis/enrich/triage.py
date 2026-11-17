@@ -56,7 +56,7 @@ _SYSTEM_PROMPT = (
 # Bump when post-parse enforcement in `triage_finding` changes (code, not prompt text).
 # Prompt text, the user-prompt template, the response schema and the language are covered
 # automatically by `triage_prompt_version`, which hashes a full rendered prompt.
-_TRIAGE_POLICY_TAG = "policy-4"
+_TRIAGE_POLICY_TAG = "policy-5"
 
 _SEVERE_FP_NOTE = (
     "[LLM false_positive önerdi; high/critical bulgular yalnızca analist onayıyla "
@@ -278,6 +278,7 @@ async def triage_finding(
 
     assert parsed is not None
     verdict = parsed.verdict
+    confidence = parsed.confidence
     rationale = parsed.rationale
     if parsed.confidence < min_confidence:
         verdict = Verdict.UNCERTAIN
@@ -285,8 +286,10 @@ async def triage_finding(
     if verdict is Verdict.TRUE_POSITIVE and not _has_visible_source_evidence(
         parsed.evidence, code_context, finding.location.file
     ):
-        # Rule 8 is enforced here, not only requested in the prompt.
+        # Rule 8 is enforced here, not only requested in the prompt. The model's confidence was
+        # in its (rejected) true_positive claim, so cap it below the confirmation threshold.
         verdict = Verdict.UNCERTAIN
+        confidence = min(confidence, min_confidence)
         rationale = f"{_NO_SOURCE_NOTE} {rationale}"
 
     is_severe = finding.severity in (Severity.HIGH, Severity.CRITICAL)
@@ -303,7 +306,7 @@ async def triage_finding(
     triage_verdict = TriageVerdict(
         status=TriageStatus.TRIAGED,
         verdict=verdict,
-        confidence=round(parsed.confidence, 4),
+        confidence=round(confidence, 4),
         severity_adjustment=adj,
         rationale=redact(rationale),
         remediation=redact(parsed.remediation),

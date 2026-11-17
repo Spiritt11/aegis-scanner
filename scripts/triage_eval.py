@@ -99,11 +99,22 @@ def main() -> int:
                 text += f"- **{r.case.case_id}** (beklenen: {expected}, gelen: {got}) — "
                 text += f"{r.rationale[:300]}\n"
     if args.output:
-        args.output.parent.mkdir(parents=True, exist_ok=True)
-        args.output.write_text(text, encoding="utf-8")
-        print(f"Yazıldı: {args.output}", file=sys.stderr)
-    else:
+        return write_report(args.output, text)
+    print(text)
+    return 0
+
+
+def write_report(path: Path, text: str) -> int:
+    """Write the report; on failure print a short error (and the report to stdout) instead of a
+    traceback, so results of the already-paid model calls are not lost."""
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    except OSError as exc:
+        print(f"Rapor yazılamadı ({path}): {exc.strerror or exc}", file=sys.stderr)
         print(text)
+        return 2
+    print(f"Yazıldı: {path}", file=sys.stderr)
     return 0
 
 

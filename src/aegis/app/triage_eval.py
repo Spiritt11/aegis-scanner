@@ -95,6 +95,9 @@ def _parse_case(raw: object, index: int) -> EvalCase:
         accepted = frozenset(Verdict(v) for v in raw["accepted"])
         if not accepted:
             raise ValueError("accepted boş olamaz")
+        if Verdict.TRUE_POSITIVE in accepted and len(accepted) > 1:
+            # A case must be either a real vulnerability or not; accepting both is unscorable.
+            raise ValueError("true_positive başka kararlarla birlikte kabul edilemez")
         return EvalCase(
             case_id=str(raw["id"]),
             rule_id=str(raw["rule_id"]),

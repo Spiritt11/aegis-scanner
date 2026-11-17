@@ -242,3 +242,39 @@ def test_prompt_version_tracks_language_template_and_schema(
         monkeypatch.undo()
         triage_mod.triage_prompt_version.cache_clear()
     assert triage_mod.triage_prompt_version("en") == en
+
+
+def test_load_cases_rejects_ambiguous_accepted_set(tmp_path: Path) -> None:
+    data = json.loads(CASES_PATH.read_text(encoding="utf-8"))
+    case = data["cases"][0]
+    case["accepted"] = ["true_positive", "uncertain", "false_positive"]
+    data["cases"] = [case]
+    path = tmp_path / "ambiguous.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(ConfigError, match="true_positive"):
+        load_cases(path)
+
+
+def test_downgraded_true_positive_has_capped_confidence() -> None:
+    cases = load_cases(CASES_PATH)
+    client = _ScriptedLLM({}, default=("true_positive", 0.95), cite_source=False)
+    report = asyncio.run(evaluate_cases(cases, client, budget=BudgetGuard(), min_confidence=0.6))
+    assert all(r.verdict is Verdict.UNCERTAIN for r in report.results)
+    assert all(r.confidence is not None and r.confidence <= 0.6 for r in report.results)
+
+
+def test_eval_script_reports_write_failure_without_traceback(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import runpy
+
+    script = Path(__file__).resolve().parents[2] / "scripts" / "triage_eval.py"
+    module = runpy.run_path(str(script), run_name="triage_eval_script")
+    blocker = tmp_path / "not_a_dir"
+    blocker.write_text("x", encoding="utf-8")
+    code = module["write_report"](blocker / "report.md", "| tablo |")
+    out = capsys.readouterr()
+    assert code == 2
+    assert "Rapor yazılamadı" in out.err
+    assert "| tablo |" in out.out  # results are not lost
+    assert module["write_report"](tmp_path / "ok" / "r.md", "ok") == 0
