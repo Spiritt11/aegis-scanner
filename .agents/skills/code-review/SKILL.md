@@ -17,3 +17,30 @@ description: >-
    - Are `high`/`critical` severities protected from LLM downgrades?
 4. **Quality:** Functions small and single-purpose, no duplicated business logic, `mypy --strict` and `ruff` clean.
 5. **Verification:** Run `./scripts/lint.sh` and `./scripts/test.sh` after the final edit.
+
+## Recurring bug classes (from past Qodo reviews — check every diff for these)
+Lint and tests did not catch any of these; each one shipped and was found in external review.
+
+1. **Silent empty success:** Can a filter, default, or exclusion turn explicit user input into a
+   successful empty result (e.g. default test excludes dropping `aegis scan tests/x.py`)?
+   Explicit targets must be honored, or fail/warn loudly.
+2. **Wrong layer for cross-cutting limits:** Is throttling, retry, or rate limiting applied at
+   the real dispatch boundary? Check every path that reaches it: schema retries, HTTP retry
+   loops, other callers (`scan` *and* `triage` pipelines).
+3. **Check ordering:** Does an expensive or blocking step (sleep, lock, network) run before a
+   cheap check that would skip it (budget, cache hit, disabled flag)?
+4. **Resource accounting leaks:** Are reservations/locks released on every exit path,
+   including errors and early returns? Can a temporary reservation block later work?
+5. **Cache/state trust:** Can a corrupt line, stale cache entry, or duplicate fingerprint
+   poison later runs, swap decisions, or override analyst confirmations?
+6. **Over-broad failure:** Does a non-fatal condition (informational Semgrep message, one bad
+   record) abort the whole run instead of producing a warning?
+7. **Untrusted repo influence:** Can files inside the *scanned* repo (`.env`, config, symlinks,
+   output paths) redirect network traffic, overwrite files, or change behavior?
+8. **Over/under redaction:** Does redaction hide secrets without erasing the data flow the
+   LLM needs to judge the finding?
+9. **Config ↔ CLI precedence:** For each new option, is the precedence explicit
+   (CLI flag > `aegis.toml` > default) and does an omitted flag defer to config (`None`, not `False`)?
+10. **Docs drift:** New options appear in `aegis.toml.example`, `docs/API.md`, and `CHANGELOG.md`.
+
+For each new behavior, write at least one test for the edge case, not only the happy path.

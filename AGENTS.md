@@ -22,6 +22,9 @@ Core principle: **Semgrep detects; the LLM only triages, explains, and prioritiz
 2. Implement incrementally in the appropriate layer.
 3. Add or update unit, integration, and security tests in `tests/`.
 4. Run `scripts/lint.sh` and `scripts/test.sh` before reporting completion.
+   Before pushing, review the diff against the checklist in `.agents/skills/code-review/SKILL.md`
+   (it lists the bug classes past external reviews found). The `scripts/hooks/pre-push` gate runs
+   lint, tests, and the dogfood scan (`git config core.hooksPath scripts/hooks`).
 5. Never claim checks passed without running them after the final edit.
 
 ## Testing
