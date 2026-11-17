@@ -63,7 +63,7 @@ class ScanRequest:
     budget_tokens: int | None = None
     no_cache: bool = False
     lang: str | None = None
-    exclude_tests: bool = False
+    exclude_tests: bool | None = None
     exclude_vendor: bool = False
 
 
@@ -130,6 +130,24 @@ def _verdict_from_cache(rec: dict[str, Any]) -> TriageVerdict:
     )
 
 
+class _RequestPacer:
+    """Enforce a minimum interval between consecutive LLM requests to avoid HTTP 429."""
+
+    def __init__(self, min_interval_sec: float) -> None:
+        self._interval = max(0.0, min_interval_sec)
+        self._lock = asyncio.Lock()
+        self._next_allowed = 0.0
+
+    async def wait_turn(self) -> None:
+        if self._interval <= 0.0:
+            return
+        async with self._lock:
+            now = time.monotonic()
+            if now < self._next_allowed:
+                await asyncio.sleep(self._next_allowed - now)
+            self._next_allowed = time.monotonic() + self._interval
+
+
 async def _enrich_findings(
     findings: list[Finding],
     *,
@@ -145,6 +163,7 @@ async def _enrich_findings(
     on_progress: Callable[[str], None] | None = None,
 ) -> None:
     sem = asyncio.Semaphore(max(1, jobs))
+    pacer = _RequestPacer(config.triage.request_delay_sec)
     runtime_info = extract_project_runtime_info(root)
     total = len(findings)
     completed = 0
@@ -169,6 +188,7 @@ async def _enrich_findings(
                 finding.location,
                 max_lines=config.triage.max_context_lines,
             )
+            await pacer.wait_turn()
             outcome = await triage_finding(
                 finding,
                 ctx,
@@ -239,12 +259,15 @@ def run_scan(
     t0 = time.monotonic()
     started_at = scanned_at or datetime.now(UTC).isoformat().replace("+00:00", "Z")
 
+    exclude_tests = (
+        request.exclude_tests if request.exclude_tests is not None else config.scan.exclude_tests
+    )
     resolution = resolve_targets(
         request.targets,
         workspace_root=request.workspace_root,
         languages=config.scan.languages,
         exclude=config.scan.exclude,
-        exclude_tests=request.exclude_tests,
+        exclude_tests=exclude_tests,
         exclude_vendor=request.exclude_vendor,
         max_file_size_kb=config.scan.max_file_size_kb,
         changed_only=request.changed_only,

@@ -69,8 +69,12 @@ def scan(
     ] = None,
     no_cache: Annotated[bool, typer.Option("--no-cache", help="Audit önbelleğini atla.")] = False,
     exclude_tests: Annotated[
-        bool, typer.Option("--exclude-tests", help="Test dosyalarını ve dizinlerini hariç tut.")
-    ] = False,
+        bool | None,
+        typer.Option(
+            "--exclude-tests/--include-tests",
+            help="Test dosyalarını ve dizinlerini hariç tut (varsayılan: hariç).",
+        ),
+    ] = None,
     exclude_vendor: Annotated[
         bool,
         typer.Option(

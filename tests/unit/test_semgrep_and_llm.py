@@ -193,3 +193,19 @@ def test_openai_client_raises_enrichment_error_on_malformed_response(
     client = OpenAICompatibleClient("gpt-4o-mini", api_key="sk-test")
     with pytest.raises(EnrichmentError):
         asyncio.run(client.complete_json("sys", "usr", {}))
+
+
+def test_request_pacer_enforces_minimum_interval() -> None:
+    import time
+
+    from aegis.app.scan_pipeline import _RequestPacer
+
+    pacer = _RequestPacer(0.05)
+
+    async def _run() -> float:
+        t0 = time.monotonic()
+        await asyncio.gather(pacer.wait_turn(), pacer.wait_turn(), pacer.wait_turn())
+        return time.monotonic() - t0
+
+    elapsed = asyncio.run(_run())
+    assert elapsed >= 0.08

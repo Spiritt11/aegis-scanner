@@ -180,6 +180,14 @@ def test_cli_scan_forwards_exclude_tests(monkeypatch: pytest.MonkeyPatch) -> Non
     assert captured["exclude_tests"] is True
     assert captured["exclude_vendor"] is True
 
+    res_inc = runner.invoke(app, ["scan", "src", "--no-llm", "--include-tests", "--quiet"])
+    assert res_inc.exit_code == 0
+    assert captured["exclude_tests"] is False
+
+    res_def = runner.invoke(app, ["scan", "src", "--no-llm", "--quiet"])
+    assert res_def.exit_code == 0
+    assert captured["exclude_tests"] is None
+
 
 def test_resolve_targets_exclude_vendor(tmp_path: Path) -> None:
     from aegis.detection.runner import resolve_targets

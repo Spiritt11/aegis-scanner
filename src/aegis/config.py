@@ -35,6 +35,7 @@ class ScanConfig(_StrictModel):
     languages: list[str] = Field(default_factory=lambda: ["python", "javascript", "typescript"])
     rules_dir: str = "rules"
     semgrep_timeout_sec: int = Field(default=120, ge=5)
+    exclude_tests: bool = True
 
 
 class ReportConfig(_StrictModel):
@@ -51,6 +52,7 @@ class TriageConfig(_StrictModel):
     jobs: int = Field(default=2, ge=1, le=32)
     min_confidence: float = Field(default=0.6, ge=0.0, le=1.0)
     lang: Literal["en", "tr"] = "en"
+    request_delay_sec: float = Field(default=0.5, ge=0.0, le=30.0)
 
 
 class BudgetConfig(_StrictModel):
