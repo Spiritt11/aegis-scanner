@@ -293,3 +293,162 @@ def check_output_shell(cmd):
 def report_status(cmd):
     # ruleid: aegis.python.security.os-system-non-literal
     print("exit code:", os.system(cmd))
+
+
+# --- aegis.python.xml.external-entities-enabled -----------------------------------------------
+import xml.sax  # noqa: E402
+from xml.dom.pulldom import parseString  # noqa: E402
+from xml.sax.handler import feature_external_ges, feature_external_pes  # noqa: E402
+
+from lxml import etree  # noqa: E402
+
+
+@app.post("/xml")
+def parse_xml():
+    parser = xml.sax.make_parser()
+    # ruleid: aegis.python.xml.external-entities-enabled
+    parser.setFeature(feature_external_ges, True)
+    # ruleid: aegis.python.xml.external-entities-enabled
+    parser.setFeature(xml.sax.handler.feature_external_pes, True)
+    # ruleid: aegis.python.xml.external-entities-enabled
+    parser.setFeature(feature_external_pes, 1)
+    # ok: aegis.python.xml.external-entities-enabled
+    parser.setFeature(feature_external_ges, False)
+    return parseString(request.data.decode(), parser=parser)
+
+
+def lxml_parsers(data):
+    # ruleid: aegis.python.xml.external-entities-enabled
+    unsafe = etree.XMLParser(resolve_entities=True)
+    # ruleid: aegis.python.xml.external-entities-enabled
+    networked = etree.XMLParser(no_network=False)
+    # ok: aegis.python.xml.external-entities-enabled
+    safe = etree.XMLParser(resolve_entities=False, no_network=True)
+    return etree.fromstring(data, unsafe), networked, safe
+
+
+# --- aegis.python.pil.imagemath-eval-non-literal ----------------------------------------------
+from PIL import Image, ImageMath  # noqa: E402
+
+
+@app.post("/image")
+def image_math():
+    expression = request.form.get("expression", "")
+    img = Image.open(request.files["image"])
+    # ruleid: aegis.python.pil.imagemath-eval-non-literal
+    out = ImageMath.eval(expression, a=img)
+    # ruleid: aegis.python.pil.imagemath-eval-non-literal
+    out2 = ImageMath.unsafe_eval(expression, a=img)
+    # ok: aegis.python.pil.imagemath-eval-non-literal
+    out3 = ImageMath.eval("convert(a, 'L')", a=img)
+    # ruleid: aegis.python.pil.imagemath-eval-non-literal
+    out4 = ImageMath.eval(expression=expression, a=img)
+    # ok: aegis.python.pil.imagemath-eval-non-literal
+    out5 = ImageMath.eval(expression="convert(a, 'L')", a=img)
+    # ok: aegis.python.pil.imagemath-eval-non-literal
+    out6 = ImageMath.unsafe_eval(expression="a + 1", a=img)
+    return out, out2, out3, out4, out5, out6
+
+
+# --- aegis.python.flask.request-template-injection ---------------------------------------------
+import jinja2  # noqa: E402
+from flask import render_template_string  # noqa: E402
+
+
+@app.get("/greet")
+def greet():
+    name = request.args.get("name", "")
+    # ruleid: aegis.python.flask.request-template-injection
+    return render_template_string("Hello " + name)
+
+
+@app.get("/page/<template>")
+def page(template):
+    # ruleid: aegis.python.flask.request-template-injection
+    return jinja2.Template(template).render()
+
+
+@app.post("/env")
+def env_template():
+    env = jinja2.Environment(autoescape=True)
+    source = request.get_json()["tpl"]
+    # ruleid: aegis.python.flask.request-template-injection
+    return env.from_string(source).render()
+
+
+@app.get("/greet-safe")
+def greet_safe():
+    name = request.args.get("name", "")
+    # ok: aegis.python.flask.request-template-injection
+    return render_template_string("Hello {{ name }}", name=name)
+
+
+# --- aegis.python.security.weak-hash-token ----------------------------------------------------
+import hashlib  # noqa: E402
+import secrets  # noqa: E402
+import time  # noqa: E402
+
+
+def make_tokens(email):
+    # ruleid: aegis.python.security.weak-hash-token
+    reset_token = hashlib.md5(f"{email}:{time.time()}".encode()).hexdigest()
+    # ruleid: aegis.python.security.weak-hash-token
+    session_id = hashlib.sha1(email.encode()).hexdigest()
+    # ok: aegis.python.security.weak-hash-token
+    etag = hashlib.md5(email.encode()).hexdigest()
+    # ok: aegis.python.security.weak-hash-token
+    api_token = secrets.token_hex(32)
+    # ruleid: aegis.python.security.weak-hash-token
+    sessionId = hashlib.md5(email.encode()).hexdigest()
+    # ruleid: aegis.python.security.weak-hash-token
+    passwordResetToken = hashlib.sha1(email.encode()).hexdigest()
+    # ruleid: aegis.python.security.weak-hash-token
+    CSRF_SECRET = hashlib.md5(email.encode()).hexdigest()
+    # ruleid: aegis.python.security.weak-hash-token
+    session_token = hashlib.new("md5", email.encode()).digest()
+    # ruleid: aegis.python.security.weak-hash-token
+    userAPIKey = hashlib.md5(email.encode()).hexdigest()
+    # ruleid: aegis.python.security.weak-hash-token
+    userOTP = hashlib.sha1(email.encode()).hexdigest()
+    # ruleid: aegis.python.security.weak-hash-token
+    CSRFToken = hashlib.md5(email.encode()).hexdigest()
+    # ruleid: aegis.python.security.weak-hash-token
+    token2 = hashlib.md5(email.encode()).hexdigest()
+    # ruleid: aegis.python.security.weak-hash-token
+    userAPIKey2 = hashlib.md5(email.encode()).hexdigest()
+    # ruleid: aegis.python.security.weak-hash-token
+    session2_id = hashlib.sha1(email.encode()).hexdigest()
+    # ruleid: aegis.python.security.weak-hash-token
+    resetToken2 = hashlib.md5(email.encode()).hexdigest()
+    return (
+        reset_token,
+        session_id,
+        etag,
+        api_token,
+        sessionId,
+        passwordResetToken,
+        CSRF_SECRET,
+        session_token,
+        userAPIKey,
+        userOTP,
+        CSRFToken,
+        token2,
+        userAPIKey2,
+        session2_id,
+        resetToken2,
+    )
+
+
+def cache_keys(data):
+    # Look-alikes: the keywords appear only inside other words (Qodo-style review of PR #9).
+    # ok: aegis.python.security.weak-hash-token
+    inside_digest = hashlib.md5(data).hexdigest()
+    # ok: aegis.python.security.weak-hash-token
+    footprint = hashlib.md5(data).hexdigest()
+    # ok: aegis.python.security.weak-hash-token
+    considered = hashlib.sha1(data).hexdigest()
+    # ok: aegis.python.security.weak-hash-token
+    presets_hash = hashlib.md5(data).hexdigest()
+    # ok: aegis.python.security.weak-hash-token
+    tokenizer_cache = hashlib.md5(data).hexdigest()
+    return inside_digest, footprint, considered, presets_hash, tokenizer_cache

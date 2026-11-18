@@ -1,7 +1,13 @@
 # Sıradaki işler
 
-> **2026-11-17: v0.1.0 yayımlandı; sahibinin kararıyla proje bu sürümde duruyor (okul projesi).**
-> Aşağıdakiler yalnızca sahibi açıkça isterse ele alınır.
+> **2026-11-18 (D9): proje devam ediyor, benchmark skoruyla ölçerek.** Oturum başına bir PR.
+
+## B1 — Benchmark'tan çıkan sıradaki adaylar (PyGoat 17/18)
+- SSTI (dosyaya yazılıp render edilen şablon) — fonksiyonlar arası akış; Semgrep ile zor.
+- HTML şablonlarında `|safe` / `autoescape false` (XSS) — Aegis `.html` taramıyor; dil desteği gerekir (onay).
+- LLM triage kalitesini PyGoat bulgularında ölç (102 bulgu ≈ 102 istek; ücretsiz katman sınırı → sahibine sor).
+- İkinci benchmark: başka bir kasıtlı açıklı Python uygulaması (ör. DVPWA) ile genelleme kontrolü.
+- `websockets.serve` için `origins=` eksikliği kuralı (saha denemesi 4).
 
 > Öncelik sırasına göre. Bitince buradan çıkar ve HISTORY.md oturum günlüğüne yaz.
 > "Onay gerekir" yazanlara sahibine sormadan başlama.

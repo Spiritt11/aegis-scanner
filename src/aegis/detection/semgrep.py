@@ -65,6 +65,16 @@ def _strip_rule_id_prefixes(output: dict[str, Any], known_ids: frozenset[str]) -
             item["check_id"] = max(matches, key=len)
 
 
+def _target_arg(path: Path, root: Path | None) -> str:
+    """`path` relative to `root` when it lies inside it, else unchanged."""
+    if root is None:
+        return str(path)
+    try:
+        return path.resolve().relative_to(root.resolve()).as_posix()
+    except ValueError:
+        return str(path)
+
+
 class SemgrepRunner:
     """Executes Semgrep as an isolated subprocess without shell expansion."""
 
@@ -135,13 +145,18 @@ class SemgrepRunner:
         batch: list[Path],
         configs: list[str],
         timeout_sec: int,
+        root: Path | None,
     ) -> dict[str, Any]:
         args: list[str] = [exe, "scan", "--json", "--quiet"]
         for config in configs:
             args.extend(["--config", config])
         if not self._allow_network:
             args.extend(["--metrics", "off"])
-        args.extend(str(f) for f in batch)
+        # `--` ends option parsing: a repository file named like a flag (`--config=x.py`) must
+        # stay a target. Targets are relative to `root` so that `paths:` filters with directory
+        # patterns (`settings/*.py`, `tests/`) apply as they do in a normal Semgrep run.
+        args.append("--")
+        args.extend(_target_arg(f, root) for f in batch)
 
         env: dict[str, str] | None = None
         if not self._allow_network:
@@ -155,6 +170,7 @@ class SemgrepRunner:
                 text=True,
                 timeout=timeout_sec,
                 env=env,
+                cwd=str(root) if root is not None else None,
                 check=False,
             )
         except subprocess.TimeoutExpired as exc:
@@ -186,15 +202,21 @@ class SemgrepRunner:
         *,
         rules_dir: Path | None = None,
         timeout_sec: int = 120,
+        root: Path | None = None,
     ) -> dict[str, Any]:
-        """Run Semgrep on `files` and return parsed JSON output."""
+        """Run Semgrep on `files` and return parsed JSON output.
+
+        With `root`, Semgrep runs in that directory and gets targets relative to it (paths in the
+        output are then relative to `root` too).
+        """
         if not files:
             return {"results": [], "errors": []}
 
         local: list[Path] = []
         if rules_dir is not None and rules_dir.exists():
-            local = [rules_dir]
-            configs = [str(rules_dir)]
+            # Absolute: Semgrep may run in another directory (`root`).
+            local = [rules_dir.resolve()]
+            configs = [str(local[0])]
         elif self._allow_network:
             # Registry rules plus Aegis's own rules, which cover patterns the registry misses.
             bundled = bundled_rules_dir()
@@ -206,21 +228,23 @@ class SemgrepRunner:
                 "dizini zorunludur; `--config auto` ağ erişimi gerektirir."
             )
 
-        output = self._scan_all(files, configs, timeout_sec)
+        output = self._scan_all(files, configs, timeout_sec, root)
         known_ids: frozenset[str] = frozenset().union(*(_local_rule_ids(p) for p in local))
         _strip_rule_id_prefixes(output, known_ids)
         return output
 
-    def _scan_all(self, files: list[Path], configs: list[str], timeout_sec: int) -> dict[str, Any]:
+    def _scan_all(
+        self, files: list[Path], configs: list[str], timeout_sec: int, root: Path | None
+    ) -> dict[str, Any]:
         exe = self._resolve_binary()
         if len(files) <= _MAX_FILES_PER_BATCH:
-            return self._scan_batch(exe, files, configs, timeout_sec)
+            return self._scan_batch(exe, files, configs, timeout_sec, root)
 
         merged_results: list[Any] = []
         merged_errors: list[Any] = []
         for idx in range(0, len(files), _MAX_FILES_PER_BATCH):
             batch = files[idx : idx + _MAX_FILES_PER_BATCH]
-            data = self._scan_batch(exe, batch, configs, timeout_sec)
+            data = self._scan_batch(exe, batch, configs, timeout_sec, root)
             results = data.get("results")
             if isinstance(results, list):
                 merged_results.extend(results)

@@ -35,3 +35,19 @@
   ```
 - Triage prompt'u veya varsayılan model değiştirilmeden önce ve sonra bu ölçüm çalıştırılmalı;
   sonuç PR açıklamasına eklenmelidir.
+
+## 5. Tespit Benchmark'ı (PyGoat, LLM'siz)
+- Cevap anahtarı: `benchmarks/pygoat.json` — PyGoat'taki (OWASP, kasıtlı açıklı uygulama) kod seviyesi
+  açıkların dosya/satır listesi; PyGoat kodu içermez, commit sabitlenmiştir. Kapsam dışılar (`out_of_scope`) ayrıca
+  listelenir (HTML şablon XSS'i, mantık açıkları, bağımlılık sürümleri).
+- Ölçüm (benchmark kodu çalıştırılmaz/import edilmez, yalnızca taranır):
+  ```bash
+  mkdir -p ~/aegis-bench && cd ~/aegis-bench
+  git clone https://github.com/adeyosemanputra/pygoat.git && git -C pygoat checkout 2aa4cc1
+  aegis scan pygoat --no-llm --format json --output pygoat.json
+  python <aegis>/scripts/bench_score.py <aegis>/benchmarks/pygoat.json pygoat.json --prefix pygoat/
+  ```
+- Skor yalnızca **tespit** (recall) ölçer; triage kararlarını ölçmez. Kural ekleyen/değiştiren her PR'da önce ve
+  sonra çalıştırılmalı, sonuç PR açıklamasına eklenmeli. Geçmiş: 12/18 (%67) → 17/18 (%94), 2026-11-18.
+- Kural testleri: `semgrep --test` `paths:` filtrelerini uygulamaz; dosya adına bağlı kurallar (ör. Django
+  `settings.py`) ayrıca gerçek bir taramayla test edilir (`tests/integration/test_semgrep_rules.py`).

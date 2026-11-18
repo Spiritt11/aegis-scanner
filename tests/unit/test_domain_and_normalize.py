@@ -232,3 +232,15 @@ def test_two_registry_rules_are_not_merged(tmp_path: Path) -> None:
         _hit("python.lang.y.rule-b", 7, 7, cwe="CWE-78"),
     ]
     assert len(_rules(hits, tmp_path)) == 2
+
+
+def test_relative_paths_keep_leading_dot_directories(tmp_path: Path) -> None:
+    # `lstrip("./")` stripped every leading "." and "/" (".github/x.py" -> "github/x.py").
+    hits = [
+        _hit("python.lang.x.a", 1, 1, path=".github/scripts/x.py"),
+        _hit("python.lang.x.b", 1, 1, path="./app/y.py"),
+    ]
+    findings = normalize_semgrep_results(
+        {"results": hits}, semgrep_version="1", scanned_at="t", repo_id="r", root=tmp_path
+    )
+    assert sorted(f.location.file for f in findings) == [".github/scripts/x.py", "app/y.py"]

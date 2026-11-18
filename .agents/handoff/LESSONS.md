@@ -1,6 +1,6 @@
 # Dersler — harici incelemelerin bulduğu hatalar
 
-Qodo (`qodo-code-review[bot]`) şimdiye kadar **65 bulgu** verdi (PR #1: 28, PR #2: 7, PR #3: 17, PR #5: 5, PR #6: 7 — biri yanlış alarm, PR #7: 0, PR #8: 1). Hiçbirini
+Qodo (`qodo-code-review[bot]`) şimdiye kadar **72 bulgu** verdi (PR #1: 28, PR #2: 7, PR #3: 17, PR #5: 5, PR #6: 7 — biri yanlış alarm, PR #7: 0, PR #8: 1, PR #9: 7 — biri push öncesi iç incelemede de bulunmuştu). Hiçbirini
 ruff/mypy/testler yakalamadı. Bu hatalardan çıkan *türler* kontrol listesi olarak
 [`.agents/skills/code-review/SKILL.md`](../skills/code-review/SKILL.md)'de; kod yazmadan ve push'tan
 önce o listeyle diff'i incele.
@@ -20,6 +20,18 @@ ruff/mypy/testler yakalamadı. Bu hatalardan çıkan *türler* kontrol listesi o
    (önceden slot ayırma) düzeltildi ve her seferinde Qodo yeni bulgu çıkardı. Eşzamanlı kod
    (kilit, event loop, iptal, sıralama) en çok hata çıkan alan; tasarımı baştan düşün.
 4. **Her yeni seçenek için dokümanları güncelle:** `aegis.toml.example`, `docs/API.md`, `CHANGELOG.md`.
+
+## PR #9 (2026-11-18) — tur 1 (`74e7c31`): 6 bulgu, hepsi düzeltildi
+
+| # | Bulgu | Kök neden | Ders |
+|---|---|---|---|
+| 66 | Ad regex'i alt dize eşliyor (`side_digest`, `footprint`) | Segment sınırı yok | İç inceleme bunu `74e7c31`'den önce yakalamıştı; Qodo aynı bulguyu eski sürüm için de verdi |
+| 67 | `hashlib.new("md5").digest()` kaçıyor | `.hexdigest()` için eklenen biçimin `.digest()` eşi unutuldu | Bir desen ailesine yeni biçim eklerken **tüm kardeş biçimleri** (`hexdigest`/`digest`) birlikte ekle |
+| 68 | `ImageMath.eval(expression="sabit")` yanlış alarm | Anahtar kelimeli sink eklendi, anahtar kelimeli **istisna** eklenmedi | Madde 13'ün tersi: her `pattern-not` istisnasının da anahtar kelimeli biçimi olmalı |
+| 69 | `os.getenv("X", default="sabit")` kaçıyor | Yalnızca konumsal yedek değer | Madde 13: `default=` |
+| 70 | `userAPIKey`, `userOTP` kaçıyor | camelCase alternatifi yalnızca `ApiKey` biçiminde | Ad segmentlerinde büyük harfli kısaltmaları da test et |
+| 72 | `token2`, `userAPIKey2` kaçıyor (tur 2, `2ea6655`) | Segmentten sonra yalnızca `_`/büyük harf kabul edildi | Ad segmenti regex'inde rakam sonekini de düşün; elle yazılan regex'i her turda yeni varyantla genişletmek yerine varyant listesini baştan test et |
+| 71 | STATE.md hem "devam" hem "tamamlandı" diyor | Kapsam bölümü güncellendi, özet satırı unutuldu | Kapsam kararı değişince STATE'in **tüm** özet satırlarını ara (`grep tamamlandı`) |
 
 ## PR #8 (2026-11-18) — tur 1: 1 bulgu, düzeltildi
 
@@ -49,6 +61,16 @@ Ek: Semgrep `metavariable-regex` baştan sabitlenmiş eşleşme yapar (`re.match
 Ek (2026-11-18, `fix/os-system-rule`): "sabit argümanlı çağrıyı hariç tut" için `pattern-not-inside: $F("...", ...)`
 gibi **genel** bir istisna, sabit string alan *başka* bir çağrının içindeki bulguyu da siler
 (`print("x", os.system(cmd))`). İstisnayı yalnızca hedef çağrının kendisine (`pattern-not: os.system("...")`) yaz.
+
+Ek (2026-11-18, PyGoat benchmark): Aegis Semgrep'e **mutlak** hedef yolları veriyordu → kurallardaki klasör içeren
+`paths:` filtreleri (`settings/*.py`, `tests/`) hiç uygulanmıyordu (bundled, repo ve registry kuralları). Ayrıca
+`semgrep --test` `paths:` filtrelerini hiç uygulamaz — dosya adına bağlı kuralı gerçek bir taramayla test et.
+Göreli hedeflere geçerken `--` ekle (`--config=x.py` adlı repo dosyası seçenek sayılmasın) ve config yollarını mutlak yap.
+
+Ek (2026-11-18, PR #9 iç inceleme — ikinci Claude oturumu, push öncesi Qodo yerine): `weak-hash-token`'da ad regex'i
+`.*(token|sid|otp|reset).*` alt dizeleri eşliyordu (`inside_digest`, `footprint`, `presets_hash`, `tokenizer_cache` →
+yanlış alarm). Ad eşleştirmesini **segment** (snake_case/UPPER/camelCase sınırı) üzerinden yap; benzer görünen adlar
+için `# ok:` hedefleri yaz (madde 17). Aynı incelemede: `SECRET_KEY = os.environ.get("X", "literal")` yedeği de gömülü anahtardır.
 
 Ek: Sahibi saha reposunu sildikten sonra kural boş döndü ("Invalid scanning root") — boş sonucu regresyon sanmadan önce Semgrep `errors` alanına bak.
 
