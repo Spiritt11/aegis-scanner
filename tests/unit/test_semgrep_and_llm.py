@@ -682,3 +682,21 @@ def test_malformed_retry_after_cannot_abort_the_scan(monkeypatch: pytest.MonkeyP
     with pytest.raises(EnrichmentError):  # -> finding becomes unverified, other findings go on
         asyncio.run(_post_with_retries("https://example.com", headers={}, payload={}))
     assert slept == [2.0, 4.0, 8.0]  # fell back to the 5xx backoff
+
+
+def test_retry_after_date_overflow_falls_back(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Qodo PR #10: an enormous numeric zone offset makes parsedate_to_datetime raise OverflowError
+    # on Python 3.12 (ValueError on 3.13+), which escaped and stopped the request.
+    huge_offset = "Wed, 18 Nov 2026 16:20:00 +99999999999999999999"
+    assert _parse_retry_after(huge_offset) is None  # real input, every supported Python
+
+    def _overflow(value: str) -> Any:
+        raise OverflowError("date value out of range")
+
+    # Deterministic on every Python version: the parser itself raises OverflowError.
+    monkeypatch.setattr("aegis.enrich.llm.parsedate_to_datetime", _overflow)
+    assert _parse_retry_after("Wed, 18 Nov 2026 16:20:00 GMT") is None
+    req = httpx.Request("POST", "https://example.com")
+    resp = httpx.Response(503, headers={"Retry-After": huge_offset}, request=req)
+    exc = httpx.HTTPStatusError("503", request=req, response=resp)
+    assert _retry_delay_seconds(0, exc) == 2.0

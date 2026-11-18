@@ -216,3 +216,5 @@ PR #1 (`full-review`) yalnızca Qodo'ya tüm kodu inceletmek için açılıp kap
 - Şef `07e2f49`'u doğrularken `Retry-After: nan` ile tüm taramanın çöktüğünü buldu (LESSONS 75) → `math.isfinite`
   ayrıştırıcıda + `_retry_delay_seconds` her zaman sonlu. `confidence` NaN'ı şema zaten reddediyor (kontrol edildi);
   audit önbelleğinden okunan `confidence` (`scan_pipeline.py:140`) NaN olabilir ama yalnızca gösterimi bozar (not).
+- Qodo tur 2 (`796df2d`): 1 bulgu (LESSONS 76) — Python 3.12'de devasa zaman dilimi farkı `OverflowError`; yakalandı,
+  çıkarma işlemi de `try` içinde. 3.12'de ayrıca doğrulandı (uv Python 3.12.16).

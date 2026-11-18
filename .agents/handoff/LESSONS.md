@@ -1,6 +1,6 @@
 # Dersler — harici incelemelerin bulduğu hatalar
 
-Qodo (`qodo-code-review[bot]`) şimdiye kadar **74 bulgu** verdi (PR #1: 28, PR #2: 7, PR #3: 17, PR #5: 5, PR #6: 7 — biri yanlış alarm, PR #7: 0, PR #8: 1, PR #9: 7 — biri push öncesi iç incelemede de bulunmuştu, PR #10: 2). Hiçbirini
+Qodo (`qodo-code-review[bot]`) şimdiye kadar **75 bulgu** verdi (PR #1: 28, PR #2: 7, PR #3: 17, PR #5: 5, PR #6: 7 — biri yanlış alarm, PR #7: 0, PR #8: 1, PR #9: 7 — biri push öncesi iç incelemede de bulunmuştu, PR #10: 3). Hiçbirini
 ruff/mypy/testler yakalamadı. Bu hatalardan çıkan *türler* kontrol listesi olarak
 [`.agents/skills/code-review/SKILL.md`](../skills/code-review/SKILL.md)'de; kod yazmadan ve push'tan
 önce o listeyle diff'i incele.
@@ -26,6 +26,7 @@ ruff/mypy/testler yakalamadı. Bu hatalardan çıkan *türler* kontrol listesi o
 | # | Bulgu | Kök neden | Ders |
 |---|---|---|---|
 | 73 | 503 `Retry-After: <HTTP-date>` yok sayılıyor | Ayrıştırıcı yalnızca saniye biçimini biliyordu; 429→503 genişletilirken standardın tüm biçimlerine bakılmadı | Bir başlık/alanı yeni bir duruma açarken **spesifikasyondaki tüm biçimleri** (RFC 9110: saniye *ve* tarih) destekle |
+| 76 (Qodo tur 2, `796df2d`) | Devasa saat dilimi farklı HTTP-date `Retry-After` isteği durduruyor | `parsedate_to_datetime` Python 3.12'de `OverflowError`, 3.13+'da `ValueError` atıyor; yalnızca `ValueError` yakalandı. Yerel Python 3.15 olduğu için yeniden üretilemedi | Standart kütüphane hata türleri **sürüme göre değişir**: CI matrisindeki en eski sürümde dene (`~/.local/share/uv/python`); testte hatayı sahte ayrıştırıcıyla her sürümde zorla |
 | 75 (şef iç incelemesi, `07e2f49`) | `Retry-After: nan` bütün taramayı çökertiyor | `float("nan")` geçerli; `nan <= 0` False, `min(nan, 30)` nan → `asyncio.sleep(nan)` `ValueError`, `except` bloğunun içinden kaçıyor | Dışarıdan gelen sayıyı `float()` ile okurken **`math.isfinite`** kontrol et; `sleep`/zaman aşımına giden her değeri sınırla; hata bloğu içindeki çağrıların da hata atabileceğini unutma (madde 6, 7) |
 | 74 | NEXT.md tamamlanan ölçümü hâlâ yapılacak gösteriyor; FIELD_TESTS tahmini yazıyor | Handoff, ölçüm bitmeden yazıldı ve sonuç gelince güncellenmedi | Bir sonuç beklenirken yazılan handoff satırını sonuç gelince **aynı PR'da** gerçek sayılarla değiştir |
 

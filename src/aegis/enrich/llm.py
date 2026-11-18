@@ -144,13 +144,15 @@ def _parse_retry_after(raw_value: str | None) -> float | None:
 
 
 def _seconds_until_http_date(value: str) -> float | None:
+    # A malformed date from the provider must never escape the retry handler: depending on the
+    # Python version an out-of-range field raises ValueError or OverflowError (3.12, huge offset).
     try:
         when = parsedate_to_datetime(value)
-    except (TypeError, ValueError, IndexError):
+        if when.tzinfo is None:  # RFC 9110 dates are GMT
+            when = when.replace(tzinfo=UTC)
+        return (when - datetime.now(UTC)).total_seconds()
+    except (TypeError, ValueError, IndexError, OverflowError):
         return None
-    if when.tzinfo is None:  # RFC 9110 dates are GMT
-        when = when.replace(tzinfo=UTC)
-    return (when - datetime.now(UTC)).total_seconds()
 
 
 # Rate limiting (429) and overloaded/failing servers (5xx) need the same, longer backoff; a
