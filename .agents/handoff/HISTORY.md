@@ -146,3 +146,6 @@ PR #1 (`full-review`) yalnızca Qodo'ya tüm kodu inceletmek için açılıp kap
   ikisi de düzeltildi (`rule=` decorator; varsayılanlı parametre adı URL'de geçmeli, sınır kural yorumunda).
   Kural hedefleri eski kuralda 2 kaçırma + 2 yanlış alarm gösterdi; yeni kural tümü geçiyor. Saha reposu sahibi
   tarafından silinmişti (yeniden tarama yapılamadı).
+- Qodo `7795b41`'i 0 bulguyla inceledi (7/7 thread resolved), CI 6/6 yeşil → sahibinin talimatıyla ("tüm
+  yaptıklarımızı maine pushla") PR #6 merge edildi (`89271f2`). Yeni tag çıkarılmadı. Dallar
+  `fix/misconfig-and-upload-rule` ve `fix/field-test-triage-and-rules` silinmedi (sahibine sorulacak).
