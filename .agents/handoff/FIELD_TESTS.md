@@ -138,3 +138,11 @@ Düzeltmeler sonrası **17/18 (%94)**, 102 bulgu; kaybolan bulgu yok. Kalan: SST
 render ediliyor — fonksiyonlar arası akış). Kapsam dışı: HTML şablonundaki XSS (`|safe`), mantık açıkları.
 Yan bulgu: mutlak hedef yolları yüzünden klasörlü `paths:` filtreleri hiç çalışmıyordu (düzeltildi).
 LLM triage kalitesi bu turda ölçülmedi.
+
+**Online ölçüm (şef oturumu, ayrı klon, `5c5f851`, `gemini-3.5-flash-lite`, `--jobs 1`):** 102 bulgu, 287k token,
+$0.148, 26 dk. Tespit edilen 17 anahtar maddenin en iyi kararı: 12 `true_positive`, 3 `uncertain`, 2 `unverified`;
+**hiçbiri `false_positive` değil.** `uncertain` 3'ü (Flask/Django `SECRET_KEY`, bulut anahtarları): 13 gömülü kimlik
+bilgisi bulgusunun hepsinde LLM `true_positive` dedi ama kural 8 `source` istediği için düştü (gömülü sırrın kaynağı
+yoktur — debug-mode ile aynı sınıf). `unverified` 2'si (JWT secret, XXE) ve toplam 10 bulgu: Gemini HTTP 503; 5xx yalnızca
+1/2/4 sn bekleyip `Retry-After`'ı yok sayıyordu. Düzeltme: `fix/os-system-rule` (kimlik bilgisi istisnası `policy-9`,
+5xx backoff). Beklenen: 15/17 `true_positive`, daha az `unverified` (şef yeniden ölçecek).

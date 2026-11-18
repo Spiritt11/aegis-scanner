@@ -132,13 +132,22 @@ def _parse_retry_after(raw_value: str | None) -> float | None:
     return min(seconds, _MAX_RETRY_DELAY_SEC)
 
 
+# Rate limiting (429) and overloaded/failing servers (5xx) need the same, longer backoff; a
+# transient network error keeps the short one. `Retry-After` is defined for 429 and 503.
+_SLOW_BACKOFF_STATUSES = frozenset({429, 500, 502, 503, 504})
+_RETRY_AFTER_STATUSES = frozenset({429, 503})
+
+
 def _retry_delay_seconds(attempt: int, exc: Exception) -> float:
-    """Compute retry backoff, honoring `Retry-After` on HTTP 429 responses."""
-    if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 429:
-        retry_after = _parse_retry_after(exc.response.headers.get("Retry-After"))
-        if retry_after is not None:
-            return retry_after
-        return float(min(_MAX_RETRY_DELAY_SEC, 2.0 * (2**attempt)))
+    """Compute retry backoff, honoring `Retry-After` on HTTP 429 and 503 responses."""
+    if isinstance(exc, httpx.HTTPStatusError):
+        status = exc.response.status_code
+        if status in _RETRY_AFTER_STATUSES:
+            retry_after = _parse_retry_after(exc.response.headers.get("Retry-After"))
+            if retry_after is not None:
+                return retry_after
+        if status in _SLOW_BACKOFF_STATUSES:
+            return float(min(_MAX_RETRY_DELAY_SEC, 2.0 * (2**attempt)))
     return float(min(15.0, 1.0 * (2**attempt)))
 
 

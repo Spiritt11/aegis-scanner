@@ -584,3 +584,48 @@ def test_semgrep_runs_in_scan_root_with_relative_targets(
     SemgrepRunner(allow_network=False).scan([target], rules_dir=rules, root=tmp_path / "proj")
     assert seen[-1]["cwd"] == str(tmp_path / "proj")
     assert seen[-1]["args"][-1] == "settings/prod.py"
+
+
+def test_server_errors_use_429_backoff_and_retry_after_on_503() -> None:
+    # PyGoat online run 2026-11-18: 10 of 102 findings ended unverified with HTTP 503 because 5xx
+    # retried after only 1/2/4 s and ignored Retry-After.
+    req = httpx.Request("POST", "https://example.com")
+    for status in (500, 502, 503, 504):
+        exc = httpx.HTTPStatusError(
+            str(status), request=req, response=httpx.Response(status, request=req)
+        )
+        assert [_retry_delay_seconds(a, exc) for a in range(3)] == [2.0, 4.0, 8.0], status
+    resp_503 = httpx.Response(503, headers={"Retry-After": "9"}, request=req)
+    exc_503 = httpx.HTTPStatusError("503", request=req, response=resp_503)
+    assert _retry_delay_seconds(0, exc_503) == 9.0
+    resp_500 = httpx.Response(500, headers={"Retry-After": "9"}, request=req)
+    exc_500 = httpx.HTTPStatusError("500", request=req, response=resp_500)
+    assert _retry_delay_seconds(0, exc_500) == 2.0  # Retry-After only for 429 / 503
+
+
+def test_post_with_retries_waits_as_told_on_503(monkeypatch: pytest.MonkeyPatch) -> None:
+    from aegis.enrich.llm import _post_with_retries
+
+    responses = [
+        httpx.Response(503, headers={"Retry-After": "5"}, json={}),
+        httpx.Response(503, json={}),
+        httpx.Response(200, json={"ok": True}),
+    ]
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        return responses.pop(0)
+
+    orig_async_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        "aegis.enrich.llm.httpx.AsyncClient",
+        lambda *a, **k: orig_async_client(transport=httpx.MockTransport(_handler)),
+    )
+    slept: list[float] = []
+
+    async def _fake_sleep(delay: float) -> None:
+        slept.append(delay)
+
+    monkeypatch.setattr("aegis.enrich.llm.asyncio.sleep", _fake_sleep)
+    data = asyncio.run(_post_with_retries("https://example.com", headers={}, payload={}))
+    assert data == {"ok": True}
+    assert slept == [5.0, 4.0]
