@@ -542,3 +542,18 @@ def test_semgrep_local_rule_ids_drop_cwd_dependent_prefix(
 
     out = SemgrepRunner(allow_network=True).scan([target], rules_dir=rules)
     assert [r["check_id"] for r in out["results"]] == ["aegis.python.x", registry]
+
+
+def test_local_rule_ids_with_trailing_comments_are_recognized(tmp_path: Path) -> None:
+    # Qodo PR #6: `- id: custom.rule # note` was not recognized, so its prefix stayed.
+    from aegis.detection.semgrep import _local_rule_ids
+
+    (tmp_path / "r.yaml").write_text(
+        "rules:\n"
+        "  - id: custom.rule # note\n"
+        '  - id: "quoted.rule"  # another\n'
+        "  - id: 'single.rule'\n"
+        "    message: m\n",
+        encoding="utf-8",
+    )
+    assert _local_rule_ids(tmp_path) == {"custom.rule", "quoted.rule", "single.rule"}

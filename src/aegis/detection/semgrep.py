@@ -28,7 +28,7 @@ def bundled_rules_dir() -> Path | None:
     return None
 
 
-_RULE_ID_RE = re.compile(r"""^\s*(?:-\s+)?id:\s*["']?([\w.\-]+)["']?\s*$""", re.MULTILINE)
+_RULE_ID_RE = re.compile(r"""^\s*(?:-\s+)?id:\s*["']?([\w.\-]+)["']?\s*(?:\#.*)?$""", re.MULTILINE)
 
 
 def _local_rule_ids(config: Path) -> frozenset[str]:

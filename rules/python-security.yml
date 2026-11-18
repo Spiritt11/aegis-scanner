@@ -84,15 +84,35 @@ rules:
     mode: taint
     pattern-sources:
       - pattern: flask.request
-      # URL path parameters of a Flask view (`@app.post("/api/<name>")`).
-      - patterns:
+      # URL path parameters of a Flask view (`@app.post("/api/<name>")`). Semgrep's `def` pattern
+      # also matches `async def`. A parameter without a default must be bound by the URL (Flask
+      # raises otherwise, `defaults=` aside); one with a default only counts when the route has
+      # a `<...>` variable, so a static route's server-side default is not a source.
+      - &flask-view-required-param
+        patterns:
           - pattern-inside: |
               @$APP.$ROUTE(...)
               def $VIEW(..., $PARAM, ...):
                   ...
+          - pattern-not-inside: |
+              def $VIEW(..., $PARAM=$DEFAULT, ...):
+                  ...
           - metavariable-regex:
               metavariable: $ROUTE
               regex: ^(route|get|post|put|patch|delete)$
+          - pattern: $PARAM
+      - &flask-view-defaulted-url-param
+        patterns:
+          - pattern-inside: |
+              @$APP.$ROUTE($URL, ...)
+              def $VIEW(..., $PARAM=$DEFAULT, ...):
+                  ...
+          - metavariable-regex:
+              metavariable: $ROUTE
+              regex: ^(route|get|post|put|patch|delete)$
+          - metavariable-regex:
+              metavariable: $URL
+              regex: .*<[^>]+>
           - pattern: $PARAM
     pattern-sinks:
       - patterns:
@@ -123,15 +143,8 @@ rules:
           - pattern: flask.request.view_args
           - pattern: flask.request.get_json(...)
           - pattern: flask.request.get_data(...)
-      - patterns:
-          - pattern-inside: |
-              @$APP.$ROUTE(...)
-              def $VIEW(..., $PARAM, ...):
-                  ...
-          - metavariable-regex:
-              metavariable: $ROUTE
-              regex: ^(route|get|post|put|patch|delete)$
-          - pattern: $PARAM
+      - *flask-view-required-param
+      - *flask-view-defaulted-url-param
     pattern-sanitizers:
       - pattern: werkzeug.utils.secure_filename(...)
       - pattern: secure_filename(...)
@@ -146,6 +159,7 @@ rules:
               - pattern: open($PATH, ...)
               - pattern: open(..., file=$PATH, ...)
               - pattern: flask.send_file($PATH, ...)
+              - pattern: flask.send_file(..., path_or_file=$PATH, ...)
               - pattern: os.remove($PATH, ...)
               - pattern: os.unlink($PATH, ...)
               - pattern: os.makedirs($PATH, ...)

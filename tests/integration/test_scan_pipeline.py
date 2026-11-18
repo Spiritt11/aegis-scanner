@@ -350,3 +350,50 @@ def test_relativize_never_strips_bare_filesystem_root() -> None:
     msg = "Syntax error at line /srv/app/x.py:3"
     assert _relativize(msg, _root_prefixes(Path("/"))) == msg
     assert _relativize(msg, _root_prefixes(Path("/srv/app"))) == "Syntax error at line x.py:3"
+
+
+def _failing_client_factory(*args: Any, **kwargs: Any) -> Any:
+    from aegis.domain.errors import EnrichmentError
+
+    raise EnrichmentError("missing API key")
+
+
+def test_info_only_scan_does_not_need_an_llm_client(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Qodo PR #6: the client was built (and its failure marked every finding unverified) before
+    # informational findings were filtered out.
+    from aegis.config import SecurityConfig
+
+    monkeypatch.setattr("aegis.app.scan_pipeline.build_llm_client", _failing_client_factory)
+    root = _setup_sample_workspace(tmp_path)
+    payload = _compat_and_security_payload(root)
+    payload["results"] = payload["results"][:1]  # only the compatibility note
+    res = run_scan(
+        AegisConfig(security=SecurityConfig(allow_network=True)),
+        ScanRequest(targets=["app"], workspace_root=root),
+        backend=_FakeSemgrep(payload),
+        scanned_at="2026-11-14T00:00:00Z",
+    )
+    assert [f.triage.status for f in res.findings] == [TriageStatus.SKIPPED]
+    assert not any("LLM istemcisi" in w for w in res.warnings)
+
+
+def test_client_failure_keeps_informational_findings_skipped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from aegis.config import SecurityConfig
+
+    monkeypatch.setattr("aegis.app.scan_pipeline.build_llm_client", _failing_client_factory)
+    root = _setup_sample_workspace(tmp_path)
+    res = run_scan(
+        AegisConfig(security=SecurityConfig(allow_network=True)),
+        ScanRequest(targets=["app"], workspace_root=root),
+        backend=_FakeSemgrep(_compat_and_security_payload(root)),
+        scanned_at="2026-11-14T00:00:00Z",
+    )
+    by_rule = {f.rule_id.rsplit(".", 1)[-1]: f.triage.status for f in res.findings}
+    assert by_rule == {
+        "python36-compatibility-Popen1": TriageStatus.SKIPPED,
+        "sqli": TriageStatus.UNVERIFIED,
+    }

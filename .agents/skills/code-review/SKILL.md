@@ -56,5 +56,11 @@ Lint and tests did not catch any of these; each one shipped and was found in ext
 15. **Machine-dependent tool output:** Does an external tool's output (rule ids, paths) depend on cwd,
     install location or user name? Anything that feeds fingerprints or reports must be normalized
     (e.g. Semgrep prefixes local rule ids with the config path relative to its cwd).
+16. **Filter before the expensive step:** When a new filter excludes items from a stage (LLM triage,
+    network), is it applied *before* client construction / network checks, and does every error
+    branch touch only the filtered set? Test the case where the filter leaves nothing.
+17. **Taint sources follow framework semantics:** Does a new source (e.g. a view parameter) only
+    cover values the client really controls? Add `# ok:` targets for look-alikes (static routes with
+    server-side defaults) next to the `# ruleid:` ones.
 
 For each new behavior, write at least one test for the edge case, not only the happy path.

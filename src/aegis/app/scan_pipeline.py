@@ -340,7 +340,10 @@ def run_scan(
         mode = ScanMode.ONLINE
 
     used_model: str | None = None
-    if run_llm and findings:
+    # `info` findings stay `skipped`: triaging them only spends budget and rate limit. Filter
+    # before building the client so an info-only scan never needs (or fails on) LLM credentials.
+    triageable = [f for f in findings if not f.is_informational()]
+    if run_llm and triageable:
         client = llm_client
         if client is None:
             try:
@@ -353,7 +356,7 @@ def run_scan(
                 )
             except EnrichmentError as exc:
                 warnings.append(f"LLM istemcisi başlatılamadı: {exc.message}")
-                for f in findings:
+                for f in triageable:
                     f.triage = TriageVerdict.unverified(exc.message)
                 client = None
 
@@ -367,8 +370,6 @@ def run_scan(
 
             lang = request.lang or config.triage.lang
             prompt_version = triage_prompt_version(lang)
-            # `info` findings stay `skipped`: triaging them only spends budget and rate limit.
-            triageable = [f for f in findings if not f.is_informational()]
             pending = triageable
             if not request.no_cache:
                 cached_map = active_audit.latest_verified_by_fingerprint(

@@ -9,8 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - Bundled rule `aegis.python.flask.upload-filename-path-traversal` (CWE-22): flags a client-supplied Flask upload filename (from `request.files`, including aliases, `.get()` and `.getlist()`) that reaches `open()` / `.save()` / `shutil.copyfile` / `shutil.move`, positionally or by keyword, without `secure_filename()`. Rule tests live in `tests/fixtures/rules/` and run via `semgrep --test` in CI.
-- Bundled rule `aegis.python.flask.request-controlled-getattr` (CWE-470): flags a Flask request value or URL path parameter used as the attribute name in `getattr()` (dynamic dispatch that lets a client call any method, e.g. an internal command runner).
-- Bundled rule `aegis.python.flask.request-data-file-path` (CWE-22): flags Flask request data (`args`, `form`, `json`, `get_json()`, headers, cookies, URL path parameters, …) reaching a file system path (`open`, `pathlib` read/write/mkdir/unlink, `os.remove`/`makedirs`, `shutil` copy/move, `send_file`) without `secure_filename()` / `os.path.basename()` / `safe_join()` / `int()`.
+- Bundled rule `aegis.python.flask.request-controlled-getattr` (CWE-470): flags a Flask request value or URL path parameter (sync or `async` view; a parameter with a default only when the route has a `<...>` variable) used as the attribute name in `getattr()` (dynamic dispatch that lets a client call any method, e.g. an internal command runner).
+- Bundled rule `aegis.python.flask.request-data-file-path` (CWE-22): flags Flask request data (`args`, `form`, `json`, `get_json()`, headers, cookies, URL path parameters, …) reaching a file system path (`open`, `pathlib` read/write/mkdir/unlink, `os.remove`/`makedirs`, `shutil` copy/move, `send_file`, positionally or by keyword) without `secure_filename()` / `os.path.basename()` / `safe_join()` / `int()`.
 - When the target has no `rules/` directory, the scan now runs Aegis's bundled rules together with `--config auto`. The rules ship in the wheel as `aegis/_rules`.
 
 ### Fixed
@@ -18,7 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - When the LLM's `false_positive` on a high/critical finding is turned into `uncertain`, its confidence is capped at `triage.min_confidence`. Previously the report showed e.g. "Şüpheli, güven: 1.00" (confidence in the overridden verdict). Cached verdicts are re-triaged.
 - Semgrep registry runtime-compatibility rules (`python.lang.compatibility.*` without a CWE, e.g. "the `encoding` argument to Popen is only available on Python 3.6+") are normalized to `info` instead of `high`. They are not security findings and no longer top the report or trip `--fail-on high`. The Markdown summary now shows the `info` count.
 - Local rule ids no longer carry Semgrep's cwd-dependent path prefix (e.g. `home.user.project.rules.aegis.python…`). The prefix leaked local paths into reports and changed fingerprints between machines. Fingerprints of findings from local rules therefore change once.
-- `info` findings are no longer sent to LLM triage (`aegis scan` and `aegis triage`); they stay `skipped`. In the Markdown report they are listed in a collapsed "Bilgilendirme" section instead of the prioritized table. JSON/SARIF output is unchanged. (Field test: 4 of 9 LLM calls went to runtime-compatibility notes.)
+- `info` findings are no longer sent to LLM triage (`aegis scan` and `aegis triage`); they stay `skipped`, and a run with only `info` findings needs no LLM client or network. In the Markdown report they are listed in a collapsed "Bilgilendirme" section instead of the prioritized table. JSON/SARIF output is unchanged. (Field test: 4 of 9 LLM calls went to runtime-compatibility notes.)
 - Semgrep warning and error messages in reports show paths relative to the scan root instead of the absolute local path.
 
 ## [0.1.0] - 2026-11-17

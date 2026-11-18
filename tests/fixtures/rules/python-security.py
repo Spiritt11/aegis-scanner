@@ -85,6 +85,7 @@ def read_content_only():
 # --- aegis.python.flask.request-controlled-getattr -------------------------------------------
 from pathlib import Path  # noqa: E402
 
+import flask  # noqa: E402
 from flask import Flask  # noqa: E402
 
 app = Flask(__name__)
@@ -168,3 +169,40 @@ def read_by_number():
 def exists_only(name):
     # ok: aegis.python.flask.request-data-file-path
     return (ROOT / name).is_file()
+
+
+# --- Qodo PR #6: static routes, async views, keyword sinks -----------------------------------
+@app.get("/health")
+def health(action="status"):
+    # ok: aegis.python.flask.request-controlled-getattr
+    return getattr(service, action)()
+
+
+@app.get("/health-file")
+def health_file(name="health.txt"):
+    # ok: aegis.python.flask.request-data-file-path
+    return (ROOT / name).read_bytes()
+
+
+@app.get("/items/<name>")
+def item_with_default(name="index"):
+    # ruleid: aegis.python.flask.request-data-file-path
+    return (ROOT / name).read_text()
+
+
+@app.post("/async/<action>")
+async def dispatch_async(action):
+    # ruleid: aegis.python.flask.request-controlled-getattr
+    return getattr(service, action)()
+
+
+@app.get("/async-file/<name>")
+async def read_async(name):
+    # ruleid: aegis.python.flask.request-data-file-path
+    return open(os.path.join(UPLOAD, name)).read()
+
+
+@app.get("/download")
+def download():
+    # ruleid: aegis.python.flask.request-data-file-path
+    return flask.send_file(path_or_file=request.args["name"])

@@ -136,3 +136,8 @@ PR #1 (`full-review`) yalnızca Qodo'ya tüm kodu inceletmek için açılıp kap
   `triage` yollarında LLM'e gönderilmiyor, Markdown'da katlanır "Bilgilendirme" bölümünde; Semgrep uyarı/hata
   mesajlarındaki mutlak kök yol göreli yapılıyor (kök `/` uç durumu korunuyor). 175 test (5 yeni, hepsi eski kodda FAIL), lint temiz,
   dogfood 0 bulgu, saha reposu `--no-llm` yeniden tarandı (öncelikli listede 5 bulgu, 4 `info` ayrı bölümde).
+- Sahibinin isteğiyle **PR #6** açıldı (base: PR #5 dalı, yığılmış PR; CI yalnızca `main`/`develop` base'inde
+  tetiklendiği için bu PR'da CI çalışmadı). Qodo tur 1: 5 bulgu (LESSONS 58–62). 4'ü düzeltildi: `info` filtresi
+  istemci/ağ kontrolünden önce (her iki pipeline); varsayılanlı view parametresi yalnızca route'ta `<...>` varken
+  kaynak; `send_file(path_or_file=)` sink; satır sonu yorumlu kural kimlikleri. Async bulgusu yanlış alarm (Semgrep
+  `def` async'i eşler; hedefler eklendi). Kontrol listesine madde 16–17. 180 test, 6 yeni test eski kodda FAIL.

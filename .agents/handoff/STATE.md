@@ -12,7 +12,7 @@ dokümantasyon ve sürüm işleri. (DECISIONS.md D-P1, D-P3)
 (debug-mode bulgusu artık `uncertain`'a düşmüyor; Flask upload dosya adı path traversal kuralı). Merge
 durumunu `gh pr list` ile kontrol et.
 2026-11-18 (2): ikinci saha denemesinin düzeltmeleri **`fix/field-test-triage-and-rules`** dalında (PR #5'in
-üstünde; yerelde commit'lenmedi/push'lanmadı olabilir — `git status`/`git log` ile kontrol et). İçerik: HISTORY.md.
+üstünde) → **PR #6** (base: PR #5 dalı). Önce PR #5 merge edilmeli; Qodo durumu için LESSONS.md süreç dersi 1. İçerik: HISTORY.md.
 
 ## Repo ve dal
 - GitHub: `Spiritt11/aegis-scanner` (remote `origin`), varsayılan dal `main`.
@@ -22,8 +22,8 @@ durumunu `gh pr list` ile kontrol et.
 
 ## Kalite durumu (v0.1.0)
 - `scripts/lint.sh`: ruff + `mypy --strict` + import-linter → temiz.
-- `scripts/test.sh`: 175 test, %91 coverage (`fix/field-test-triage-and-rules`, 2026-11-18). CI (3.11–3.15 + dogfood) yeşil.
-- Qodo: PR #3'teki 17 bulgunun hepsi resolved. PR #5 tur 1: 5 bulgu düzeltildi (yeniden inceleme bekleniyor).
+- `scripts/test.sh`: 180 test, %91 coverage (`fix/field-test-triage-and-rules`, 2026-11-18). CI (3.11–3.15 + dogfood) yeşil.
+- Qodo: PR #3'teki 17 bulgunun hepsi resolved. PR #5 tur 1: 5 bulgu düzeltildi. PR #6 tur 1: 4 düzeltildi + 1 yanlış alarm (yeniden inceleme bekleniyor).
 - Triage ölçümü (`scripts/triage_eval.py`, `gemini-3.5-flash-lite`): 14/14 (2026-11-18).
 
 ## Neler çalışıyor (v0.1 kapsamı)

@@ -1,6 +1,6 @@
 # Dersler — harici incelemelerin bulduğu hatalar
 
-Qodo (`qodo-code-review[bot]`) şimdiye kadar **57 hata** buldu (PR #1: 28, PR #2: 7, PR #3: 17, PR #5: 5). Hiçbirini
+Qodo (`qodo-code-review[bot]`) şimdiye kadar **62 bulgu** verdi (PR #1: 28, PR #2: 7, PR #3: 17, PR #5: 5, PR #6: 5 — biri yanlış alarm). Hiçbirini
 ruff/mypy/testler yakalamadı. Bu hatalardan çıkan *türler* kontrol listesi olarak
 [`.agents/skills/code-review/SKILL.md`](../skills/code-review/SKILL.md)'de; kod yazmadan ve push'tan
 önce o listeyle diff'i incele.
@@ -20,6 +20,18 @@ ruff/mypy/testler yakalamadı. Bu hatalardan çıkan *türler* kontrol listesi o
    (önceden slot ayırma) düzeltildi ve her seferinde Qodo yeni bulgu çıkardı. Eşzamanlı kod
    (kilit, event loop, iptal, sıralama) en çok hata çıkan alan; tasarımı baştan düşün.
 4. **Her yeni seçenek için dokümanları güncelle:** `aegis.toml.example`, `docs/API.md`, `CHANGELOG.md`.
+
+## PR #6 (2026-11-18) — tur 1: 5 bulgu (4 geçerli, 1 yanlış alarm)
+
+| # | Bulgu | Kök neden | Ders |
+|---|---|---|---|
+| 58 | Yalnızca `info` bulgu varken LLM istemcisi yine kuruluyor; hata `info`'ları `unverified` yapıyor, `triage` rapor yazmadan düşüyor | Filtre istemci kurulumundan **sonra** eklendi | Yeni bir filtre, pahalı/başarısız olabilecek adımdan (istemci, ağ kontrolü) **önce** çalışmalı; hata dalı da yalnızca filtrelenmiş kümeyi etkilemeli |
+| 59 | Statik route'taki varsayılanlı parametre (`def health(name="status")`) kaynak sayılıyor | Kaynak "her view parametresi" olarak yazıldı | Kaynak tanımı çerçevenin gerçek semantiğini izlemeli (Flask: varsayılansız parametre URL'den gelir); her kaynak için `# ok:` negatif hedefi yaz |
+| 60 | `async def` view'leri kaçıyor | — | **Yanlış alarm:** Semgrep `def` deseni `async def`'i de eşler; async hedefler eski kuralla da eşleşti (kanıt olarak testte duruyor) |
+| 61 | `send_file(path_or_file=p)` kaçıyor | Yine yalnızca konumsal sink | Madde 13 zaten listede ve yine kaçtı: yeni sink eklerken **her** sink için anahtar kelimeli biçimi hedef dosyaya yaz |
+| 62 | `- id: x # not` biçimli kimlikler tanınmıyor | Elle yazılan regex geçerli YAML biçimlerini kapsamadı | Bir formatı elle ayrıştırıyorsan geçerli varyantları (yorum, tırnak) testle |
+
+Ek: Semgrep `metavariable-regex` baştan sabitlenmiş eşleşme yapar (`re.match`); "içinde geçer" için `.*` ile başla.
 
 ## PR #5 (2026-11-18) — tur 1: 5 bulgu, hepsi düzeltildi
 
