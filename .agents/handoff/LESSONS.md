@@ -1,6 +1,6 @@
 # Dersler — harici incelemelerin bulduğu hatalar
 
-Qodo (`qodo-code-review[bot]`) şimdiye kadar **64 bulgu** verdi (PR #1: 28, PR #2: 7, PR #3: 17, PR #5: 5, PR #6: 7 — biri yanlış alarm). Hiçbirini
+Qodo (`qodo-code-review[bot]`) şimdiye kadar **65 bulgu** verdi (PR #1: 28, PR #2: 7, PR #3: 17, PR #5: 5, PR #6: 7 — biri yanlış alarm, PR #7: 0, PR #8: 1). Hiçbirini
 ruff/mypy/testler yakalamadı. Bu hatalardan çıkan *türler* kontrol listesi olarak
 [`.agents/skills/code-review/SKILL.md`](../skills/code-review/SKILL.md)'de; kod yazmadan ve push'tan
 önce o listeyle diff'i incele.
@@ -20,6 +20,12 @@ ruff/mypy/testler yakalamadı. Bu hatalardan çıkan *türler* kontrol listesi o
    (önceden slot ayırma) düzeltildi ve her seferinde Qodo yeni bulgu çıkardı. Eşzamanlı kod
    (kilit, event loop, iptal, sıralama) en çok hata çıkan alan; tasarımı baştan düşün.
 4. **Her yeni seçenek için dokümanları güncelle:** `aegis.toml.example`, `docs/API.md`, `CHANGELOG.md`.
+
+## PR #8 (2026-11-18) — tur 1: 1 bulgu, düzeltildi
+
+| # | Bulgu | Kök neden | Ders |
+|---|---|---|---|
+| 65 | Kopya birleştirme `eval(a); exec(b)` gibi aynı satırdaki **ayrı** çağrılardan birini siliyor (güvenlik) | "Aynı CWE + çakışan satır" aynı şey olduğunun kanıtı sayıldı | Bulgu silen/birleştiren her mantık **aynı varlık** olduğunu kanıtlamalı (sütun dahil aralık içerme) ve yalnızca sorunun kaynağıyla sınırlı olmalı (bundled ↔ registry); "birleştirilmemeli" negatif testlerini yaz |
 
 ## PR #6 (2026-11-18) — tur 1: 5 bulgu (4 geçerli, 1 yanlış alarm)
 

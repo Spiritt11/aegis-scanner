@@ -161,3 +161,16 @@ PR #1 (`full-review`) yalnızca Qodo'ya tüm kodu inceletmek için açılıp kap
   `tests/fixtures/rules/**` için dar per-file-ignore.
 - Doğrulama: lint temiz, 180 test, `semgrep --test` 5/5, dogfood 0 bulgu, saha reposu yeniden tarandı (0 bulgu),
   sentetik dosyada yalnızca kullanıcı girdili satır (medium).
+- **PR #7**: Qodo ilk turda **0 bulgu** (kod değiştiren PR'lar arasında ilk), CI 6/6 → sahibinin talimatıyla merge
+  (`d8bfe64`); dal silinmedi.
+
+### 2026-11-18 — Claude Code — Dördüncü saha denemesi: kopya bulguların birleştirilmesi (`fix/os-system-rule`)
+- Masaüstü IDE taraması (FIELD_TESTS.md 2026-11-18 (4)): asıl açık (WebSocket terminali) doğru `true_positive`; ama
+  bundled + registry kuralları aynı çağrıyı iki kez raporladı. Sahibinin isteğiyle ("önerini yap, PR #7'yi merge
+  et, aynı branch'e PR gönder") `normalize.py::_merge_cross_rule_duplicates`: aynı dosya + çakışan satır + aynı CWE
+  + farklı kural → tek bulgu (yüksek önem, sonra `aegis.*`, sonra kural adı; sıradan bağımsız).
+- Doğrulama: lint temiz, 184 test (2 birleştirme testi eski kodda FAIL; 2 "birleştirme yok" testi davranışı
+  sabitliyor), `semgrep --test` 5/5, dogfood 0, saha reposu `--no-llm` 15 → 12.
+- **PR #8** (aynı daldan). Qodo tur 1: 1 güvenlik bulgusu (LESSONS 65): aynı satırdaki ayrı çağrılar
+  (`eval(a); exec(b)`) birleşiyordu → yalnızca bundled ↔ registry çifti ve satır+sütun aralığı içerme. 3 yeni test
+  eski kodda FAIL; saha reposunda gerçek aralıklar iç içe, sonuç yine 12. Kontrol listesine madde 18. 187 test.

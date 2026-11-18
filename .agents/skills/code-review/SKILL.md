@@ -62,5 +62,8 @@ Lint and tests did not catch any of these; each one shipped and was found in ext
 17. **Taint sources follow framework semantics:** Does a new source (e.g. a view parameter) only
     cover values the client really controls? Add `# ok:` targets for look-alikes (static routes with
     server-side defaults) next to the `# ruleid:` ones.
+18. **Dropping findings needs proof of identity:** Does a dedupe/merge/suppression prove that two
+    items are the same thing (same file *and* containing line+column span), and is it limited to
+    the source of the duplication? Add negative tests: separate calls on one line, nested calls.
 
 For each new behavior, write at least one test for the edge case, not only the happy path.
