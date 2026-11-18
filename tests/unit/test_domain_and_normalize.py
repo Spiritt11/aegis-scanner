@@ -128,3 +128,74 @@ def test_compatibility_downgrade_is_narrow(tmp_path: Path) -> None:
     lookalike = _raw_result("custom.python.lang.compatibility.rule")
     assert _normalize_one(lookalike, tmp_path) is Severity.HIGH
     assert _normalize_one(_raw_result("python.lang.security.audit.x"), tmp_path) is Severity.HIGH
+
+
+def _hit(
+    check_id: str,
+    start: int,
+    end: int,
+    *,
+    severity: str = "ERROR",
+    cwe: str | None = "CWE-78",
+    path: str = "main.py",
+) -> dict[str, Any]:
+    return {
+        "check_id": check_id,
+        "path": path,
+        "start": {"line": start, "col": 1},
+        "end": {"line": end, "col": 2},
+        "extra": {
+            "message": check_id,
+            "severity": severity,
+            "lines": f"code at {start}",
+            "metadata": {"cwe": [cwe]} if cwe else {},
+        },
+    }
+
+
+def _rules(raw_results: list[dict[str, Any]], root: Path) -> list[tuple[str, int]]:
+    findings = normalize_semgrep_results(
+        {"results": raw_results}, semgrep_version="1", scanned_at="t", repo_id="r", root=root
+    )
+    return [(f.rule_id, f.location.start_line) for f in findings]
+
+
+_AEGIS_SHELL = "aegis.python.security.subprocess-shell-true"
+_REGISTRY_SHELL = "python.lang.security.audit.subprocess-shell-true.subprocess-shell-true"
+
+
+def test_overlapping_same_cwe_findings_from_two_rules_are_merged(tmp_path: Path) -> None:
+    # Field test 2026-11-18 (4): one `Popen(..., shell=True)` call spanning lines 94-103 was
+    # reported by the bundled rule (94-103) and by the registry rule (96), i.e. twice.
+    hits = [
+        _hit(_REGISTRY_SHELL, 96, 96, cwe="CWE-78: Improper Neutralization of ..."),
+        _hit(_AEGIS_SHELL, 94, 103, cwe="CWE-78"),
+    ]
+    assert _rules(hits, tmp_path) == [(_AEGIS_SHELL, 94)]
+    assert _rules(list(reversed(hits)), tmp_path) == [(_AEGIS_SHELL, 94)]  # order-independent
+
+
+def test_merge_keeps_the_more_severe_finding(tmp_path: Path) -> None:
+    hits = [
+        _hit("aegis.python.security.pickle-loads", 101, 101, severity="WARNING", cwe="CWE-502"),
+        _hit("python.lang.x.pickle-critical", 101, 101, severity="ERROR", cwe="CWE-502"),
+    ]
+    assert _rules(hits, tmp_path) == [("python.lang.x.pickle-critical", 101)]
+
+
+def test_findings_are_not_merged_without_a_shared_cwe_and_overlap(tmp_path: Path) -> None:
+    distinct = [
+        _hit(_AEGIS_SHELL, 10, 10, cwe="CWE-78"),
+        _hit("python.lang.x.eval", 10, 10, cwe="CWE-95"),  # same line, other CWE
+        _hit(_REGISTRY_SHELL, 20, 20, cwe="CWE-78"),  # same CWE, no overlap
+        _hit("python.lang.x.nocwe-a", 30, 30, cwe=None),  # no CWE at all
+        _hit("python.lang.x.nocwe-b", 30, 30, cwe=None),
+        _hit(_AEGIS_SHELL, 40, 40, cwe="CWE-78", path="other.py"),  # other file
+        _hit(_REGISTRY_SHELL, 40, 40, cwe="CWE-78"),
+    ]
+    assert len(_rules(distinct, tmp_path)) == 7
+
+
+def test_two_matches_of_the_same_rule_are_never_merged(tmp_path: Path) -> None:
+    hits = [_hit(_AEGIS_SHELL, 5, 6), _hit(_AEGIS_SHELL, 6, 7)]
+    assert _rules(hits, tmp_path) == [(_AEGIS_SHELL, 5), (_AEGIS_SHELL, 6)]

@@ -113,3 +113,18 @@ isteğinden** geliyorsa raporlanıyor; `input()`, `sys.argv`, ortam değişkeni,
 `subprocess(..., shell=True)` kuralı ise her zaman HIGH → tutarsızlık. Düzeltme (`fix/os-system-rule`): yeni kural
 `os-system-non-literal` (medium, sabit komutlar hariç) + `shell=True` kuralına `check_call`/`check_output`. Aynı
 repo yeni kuralla yeniden tarandı: yine 0 bulgu (sabit değer); sentetik kullanıcı girdisi satırı yakalandı.
+
+## 2026-11-18 (4) — pywebview tabanlı masaüstü IDE (üçüncü taraf, anonim)
+
+Online tarama → 15 bulgu (2 gerçek / 6 şüpheli / 7 FP), 61k token.
+
+| Gözlem | Sonuç |
+|---|---|
+| `Popen(command, shell=True)` — WebSocket terminali (`localhost`, kimlik doğrulama ve `Origin` kontrolü yok) | **Gerçek, ciddi**: tarayıcıda açılan herhangi bir site `ws://localhost` ile komut çalıştırabilir (CSWSH). LLM `true_positive` doğru; ama önerdiği düzeltme (`shell=False`/allowlist) bir terminal için yanlış — doğrusu `Origin` kontrolü + token |
+| `pickle.load` (yol kodda sabit, tek çağıran) / `pickle.dump` | `uncertain` / FP — makul; kural 8 kaynaksız `true_positive`'leri düşürdü |
+| Küçültülmüş kütüphanede regex, 512 KB üstü dosya atlandı | FP / uyarı — doğru |
+| **Aynı çağrı iki kez**: bundled `subprocess-shell-true` (94–103) + registry kuralı (96); `pickle-loads` + `avoid-pickle` (101, 110) | **Hata** (PR #6'daki `auto` + bundled kuralların yan etkisi): 3 kopya bulgu, 3 gereksiz LLM çağrısı |
+
+Düzeltme (PR #7'nin dalı `fix/os-system-rule` üzerinde, sahibinin isteğiyle yeni dal açılmadı): aynı dosyada,
+çakışan satırlarda, aynı CWE'yi bildiren farklı kuralların bulguları birleştiriliyor. Yeniden tarama (`--no-llm`):
+15 → 12. Kaçırılan/açık kalan: `websockets.serve` için `origins=` kontrolü kuralı yok (öneri, sahibine soruldu).

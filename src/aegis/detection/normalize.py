@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -47,6 +48,51 @@ _COMPATIBILITY_RULE_PREFIX = "python.lang.compatibility."
 
 def _is_runtime_compatibility_rule(rule_id: str, cwe: str | None) -> bool:
     return rule_id.startswith(_COMPATIBILITY_RULE_PREFIX) and cwe is None
+
+
+_CWE_ID_RE = re.compile(r"CWE-(\d+)", re.IGNORECASE)
+_BUNDLED_RULE_PREFIX = "aegis."
+
+
+def _cwe_id(cwe: str | None) -> str | None:
+    match = _CWE_ID_RE.search(cwe or "")
+    return f"CWE-{match.group(1)}" if match else None
+
+
+def _overlaps(a: Finding, b: Finding) -> bool:
+    return (
+        a.location.start_line <= b.location.end_line
+        and b.location.start_line <= a.location.end_line
+    )
+
+
+def _merge_cross_rule_duplicates(findings: list[Finding]) -> list[Finding]:
+    """Keep one finding when different rules report the same CWE on overlapping lines of a file.
+
+    With `--config auto` plus Aegis's bundled rules, one `Popen(..., shell=True)` or
+    `pickle.load` call was reported by both rule sets, doubling report noise and LLM calls. The
+    kept finding is the more severe one, then a bundled `aegis.*` rule, then the smaller rule id,
+    so the result does not depend on Semgrep's output order. Findings without a CWE and repeated
+    matches of the same rule are never merged.
+    """
+
+    def _preference(f: Finding) -> tuple[int, int, str, int, str]:
+        bundled = 0 if f.rule_id.startswith(_BUNDLED_RULE_PREFIX) else 1
+        return (-f.severity.rank, bundled, f.rule_id, f.location.start_line, f.fingerprint)
+
+    kept: list[Finding] = []
+    for finding in sorted(findings, key=_preference):
+        cwe = _cwe_id(finding.cwe)
+        duplicate = cwe is not None and any(
+            k.rule_id != finding.rule_id
+            and k.location.file == finding.location.file
+            and _cwe_id(k.cwe) == cwe
+            and _overlaps(k, finding)
+            for k in kept
+        )
+        if not duplicate:
+            kept.append(finding)
+    return kept
 
 
 def _relative_path(raw_path: str, root: Path) -> str:
@@ -166,5 +212,6 @@ def normalize_semgrep_results(
         )
         findings.append(finding)
 
+    findings = _merge_cross_rule_duplicates(findings)
     findings.sort(key=lambda f: f.sort_key())
     return findings
