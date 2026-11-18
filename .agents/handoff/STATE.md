@@ -7,7 +7,7 @@
 `scripts/bench_score.py`) yapılır; oturum başına bir PR. Büyük yeni özellikler hâlâ onay ister. (DECISIONS.md D9)
 
 ## Tek cümlede
-**v0.1.0 yayımlandı (2026-11-17). Proje okul projesi kapsamında tamamlandı.**
+**v0.1.0 yayımlandı (2026-11-17); proje D9 ile devam ediyor — tespit iyileştirmeleri benchmark skoruyla ölçülüyor.**
 2026-11-18: iki saha denemesinin düzeltmeleri **`main`'de** — PR #5 (debug-mode kararı, Flask upload kuralı) ve
 PR #6 (güven sınırı, uyumluluk kuralları `info`, `info` LLM'e gitmiyor, `getattr`/dosya yolu Flask kuralları,
 `auto` + Aegis kuralları, yerel yol sızıntıları) PR #7 (`os.system` kuralı) ve PR #8 (bundled ↔ registry kopya bulgularını

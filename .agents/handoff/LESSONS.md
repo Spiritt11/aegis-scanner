@@ -1,6 +1,6 @@
 # Dersler — harici incelemelerin bulduğu hatalar
 
-Qodo (`qodo-code-review[bot]`) şimdiye kadar **65 bulgu** verdi (PR #1: 28, PR #2: 7, PR #3: 17, PR #5: 5, PR #6: 7 — biri yanlış alarm, PR #7: 0, PR #8: 1). Hiçbirini
+Qodo (`qodo-code-review[bot]`) şimdiye kadar **71 bulgu** verdi (PR #1: 28, PR #2: 7, PR #3: 17, PR #5: 5, PR #6: 7 — biri yanlış alarm, PR #7: 0, PR #8: 1, PR #9: 6 — biri push öncesi iç incelemede de bulunmuştu). Hiçbirini
 ruff/mypy/testler yakalamadı. Bu hatalardan çıkan *türler* kontrol listesi olarak
 [`.agents/skills/code-review/SKILL.md`](../skills/code-review/SKILL.md)'de; kod yazmadan ve push'tan
 önce o listeyle diff'i incele.
@@ -20,6 +20,17 @@ ruff/mypy/testler yakalamadı. Bu hatalardan çıkan *türler* kontrol listesi o
    (önceden slot ayırma) düzeltildi ve her seferinde Qodo yeni bulgu çıkardı. Eşzamanlı kod
    (kilit, event loop, iptal, sıralama) en çok hata çıkan alan; tasarımı baştan düşün.
 4. **Her yeni seçenek için dokümanları güncelle:** `aegis.toml.example`, `docs/API.md`, `CHANGELOG.md`.
+
+## PR #9 (2026-11-18) — tur 1 (`74e7c31`): 6 bulgu, hepsi düzeltildi
+
+| # | Bulgu | Kök neden | Ders |
+|---|---|---|---|
+| 66 | Ad regex'i alt dize eşliyor (`side_digest`, `footprint`) | Segment sınırı yok | İç inceleme bunu `74e7c31`'den önce yakalamıştı; Qodo aynı bulguyu eski sürüm için de verdi |
+| 67 | `hashlib.new("md5").digest()` kaçıyor | `.hexdigest()` için eklenen biçimin `.digest()` eşi unutuldu | Bir desen ailesine yeni biçim eklerken **tüm kardeş biçimleri** (`hexdigest`/`digest`) birlikte ekle |
+| 68 | `ImageMath.eval(expression="sabit")` yanlış alarm | Anahtar kelimeli sink eklendi, anahtar kelimeli **istisna** eklenmedi | Madde 13'ün tersi: her `pattern-not` istisnasının da anahtar kelimeli biçimi olmalı |
+| 69 | `os.getenv("X", default="sabit")` kaçıyor | Yalnızca konumsal yedek değer | Madde 13: `default=` |
+| 70 | `userAPIKey`, `userOTP` kaçıyor | camelCase alternatifi yalnızca `ApiKey` biçiminde | Ad segmentlerinde büyük harfli kısaltmaları da test et |
+| 71 | STATE.md hem "devam" hem "tamamlandı" diyor | Kapsam bölümü güncellendi, özet satırı unutuldu | Kapsam kararı değişince STATE'in **tüm** özet satırlarını ara (`grep tamamlandı`) |
 
 ## PR #8 (2026-11-18) — tur 1: 1 bulgu, düzeltildi
 

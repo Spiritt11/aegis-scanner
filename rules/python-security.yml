@@ -245,7 +245,9 @@ rules:
           - pattern: SECRET_KEY = "$VALUE"
           # A non-empty literal fallback is the key whenever the variable is unset.
           - pattern: SECRET_KEY = os.environ.get($NAME, "$VALUE")
+          - pattern: SECRET_KEY = os.environ.get($NAME, default="$VALUE")
           - pattern: SECRET_KEY = os.getenv($NAME, "$VALUE")
+          - pattern: SECRET_KEY = os.getenv($NAME, default="$VALUE")
       - metavariable-regex:
           metavariable: $VALUE
           regex: .+
@@ -303,6 +305,8 @@ rules:
           - pattern: PIL.ImageMath.unsafe_eval(..., expression=$EXPR, ...)
       - pattern-not: PIL.ImageMath.eval("...", ...)
       - pattern-not: PIL.ImageMath.unsafe_eval("...", ...)
+      - pattern-not: PIL.ImageMath.eval(..., expression="...", ...)
+      - pattern-not: PIL.ImageMath.unsafe_eval(..., expression="...", ...)
 
   - id: aegis.python.flask.request-template-injection
     languages: [python]
@@ -345,6 +349,7 @@ rules:
           - pattern: $TOKEN = hashlib.$HASH(...).hexdigest()
           - pattern: $TOKEN = hashlib.$HASH(...).digest()
           - pattern: $TOKEN = hashlib.new("$HASH", ...).hexdigest()
+          - pattern: $TOKEN = hashlib.new("$HASH", ...).digest()
       - metavariable-regex:
           metavariable: $HASH
           regex: ^(md5|sha1|MD5|SHA1)$
@@ -352,4 +357,4 @@ rules:
       # `footprint`, `presets_hash` or `tokenizer_cache` are not mistaken for tokens.
       - metavariable-regex:
           metavariable: $TOKEN
-          regex: ^(?:.*[._])?(?i:tokens?|sess|session|sid|nonce|otp|reset|secret|api_?key|csrf)(?:_.*)?$|^(?:.*\.)?(?i:tokens?|sess|session|sid|nonce|otp|reset|secret|apikey|csrf)[A-Z].*$|^.*[a-z0-9](?:Tokens?|Sess|Session|Sid|Nonce|Otp|Reset|Secret|ApiKey|Csrf)(?:[A-Z_].*)?$
+          regex: ^(?:.*[._])?(?i:tokens?|sess|session|sid|nonce|otp|reset|secret|api_?key|csrf)(?:_.*)?$|^(?:.*\.)?(?i:tokens?|sess|session|sid|nonce|otp|reset|secret|apikey|csrf)[A-Z].*$|^.*[a-z0-9](?:Tokens?|Sess|Session|Sid|Nonce|Otp|Reset|Secret|ApiKey|Csrf|APIKey|APIKEY|API_KEY|OTP|CSRF|SID|TOKEN|SECRET|NONCE)(?:[A-Z_].*)?$

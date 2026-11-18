@@ -341,7 +341,13 @@ def image_math():
     out2 = ImageMath.unsafe_eval(expression, a=img)
     # ok: aegis.python.pil.imagemath-eval-non-literal
     out3 = ImageMath.eval("convert(a, 'L')", a=img)
-    return out, out2, out3
+    # ruleid: aegis.python.pil.imagemath-eval-non-literal
+    out4 = ImageMath.eval(expression=expression, a=img)
+    # ok: aegis.python.pil.imagemath-eval-non-literal
+    out5 = ImageMath.eval(expression="convert(a, 'L')", a=img)
+    # ok: aegis.python.pil.imagemath-eval-non-literal
+    out6 = ImageMath.unsafe_eval(expression="a + 1", a=img)
+    return out, out2, out3, out4, out5, out6
 
 
 # --- aegis.python.flask.request-template-injection ---------------------------------------------
@@ -398,7 +404,27 @@ def make_tokens(email):
     passwordResetToken = hashlib.sha1(email.encode()).hexdigest()
     # ruleid: aegis.python.security.weak-hash-token
     CSRF_SECRET = hashlib.md5(email.encode()).hexdigest()
-    return reset_token, session_id, etag, api_token, sessionId, passwordResetToken, CSRF_SECRET
+    # ruleid: aegis.python.security.weak-hash-token
+    session_token = hashlib.new("md5", email.encode()).digest()
+    # ruleid: aegis.python.security.weak-hash-token
+    userAPIKey = hashlib.md5(email.encode()).hexdigest()
+    # ruleid: aegis.python.security.weak-hash-token
+    userOTP = hashlib.sha1(email.encode()).hexdigest()
+    # ruleid: aegis.python.security.weak-hash-token
+    CSRFToken = hashlib.md5(email.encode()).hexdigest()
+    return (
+        reset_token,
+        session_id,
+        etag,
+        api_token,
+        sessionId,
+        passwordResetToken,
+        CSRF_SECRET,
+        session_token,
+        userAPIKey,
+        userOTP,
+        CSRFToken,
+    )
 
 
 def cache_keys(data):

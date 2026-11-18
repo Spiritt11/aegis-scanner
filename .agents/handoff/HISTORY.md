@@ -194,3 +194,7 @@ PR #1 (`full-review`) yalnızca Qodo'ya tüm kodu inceletmek için açılıp kap
 - **PR #9** açıldı (`5c5f851`); fork oturumu ayrı klonda bağımsız inceledi (lint/test/benchmark doğrulandı) ve 1 hata
   buldu: `weak-hash-token` ad regex'i alt dize eşliyordu → segment tabanlı regex + 5 `# ok:` hedefi; öneri olarak
   Django `SECRET_KEY` literal yedek değeri (`os.environ.get/getenv(..., "x")`) eklendi. PyGoat yine 17/18, bulgu farkı yok.
+- Fork'un ikinci notu: `scripts/` ruff'ta denetlenmiyordu (`bench_score.py` E501) → `lint.sh` ve CI `scripts/`'i de kapsıyor.
+- Qodo tur 1 (`74e7c31`): 6 bulgu (LESSONS 66–71) → `hashlib.new().digest()`, `ImageMath(expression="sabit")` istisnası,
+  `os.getenv/environ.get(default=...)`, `APIKey/OTP` kısaltmaları, STATE özet satırı. Hedefler eski kuralda 2 yanlış
+  alarm + 5 kaçırma gösterdi.

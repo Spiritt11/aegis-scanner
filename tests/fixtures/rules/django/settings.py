@@ -21,6 +21,15 @@ SECRET_KEY = os.getenv("DJANGO_SECRET_KEY", "django-insecure-fallback-value")
 # ok: aegis.python.django.hardcoded-secret-key
 SECRET_KEY = os.getenv("DJANGO_SECRET_KEY")
 
+# ruleid: aegis.python.django.hardcoded-secret-key
+SECRET_KEY = os.getenv("DJANGO_SECRET_KEY", default="django-insecure-fallback-value")
+
+# ruleid: aegis.python.django.hardcoded-secret-key
+SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", default="django-insecure-fallback-value")
+
+# ok: aegis.python.django.hardcoded-secret-key
+SECRET_KEY = os.getenv("DJANGO_SECRET_KEY", default="")
+
 # ruleid: aegis.python.django.debug-enabled
 DEBUG = True
 
