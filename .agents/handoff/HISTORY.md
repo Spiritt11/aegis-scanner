@@ -198,3 +198,4 @@ PR #1 (`full-review`) yalnızca Qodo'ya tüm kodu inceletmek için açılıp kap
 - Qodo tur 1 (`74e7c31`): 6 bulgu (LESSONS 66–71) → `hashlib.new().digest()`, `ImageMath(expression="sabit")` istisnası,
   `os.getenv/environ.get(default=...)`, `APIKey/OTP` kısaltmaları, STATE özet satırı. Hedefler eski kuralda 2 yanlış
   alarm + 5 kaçırma gösterdi.
+- Qodo tur 2 (`2ea6655`): 1 bulgu (LESSONS 72): rakam sonekli adlar (`token2`, `userAPIKey2`) → segmentten sonra rakam.

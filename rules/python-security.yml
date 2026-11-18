@@ -353,8 +353,9 @@ rules:
       - metavariable-regex:
           metavariable: $HASH
           regex: ^(md5|sha1|MD5|SHA1)$
-      # Whole name segments only (snake_case, UPPER_CASE, camelCase), so `inside_digest`,
-      # `footprint`, `presets_hash` or `tokenizer_cache` are not mistaken for tokens.
+      # Whole name segments only (snake_case, UPPER_CASE, camelCase, optionally followed by digits),
+      # so `inside_digest`, `footprint`, `presets_hash` or `tokenizer_cache` are not mistaken for
+      # tokens while `token2` or `userAPIKey2` still are.
       - metavariable-regex:
           metavariable: $TOKEN
-          regex: ^(?:.*[._])?(?i:tokens?|sess|session|sid|nonce|otp|reset|secret|api_?key|csrf)(?:_.*)?$|^(?:.*\.)?(?i:tokens?|sess|session|sid|nonce|otp|reset|secret|apikey|csrf)[A-Z].*$|^.*[a-z0-9](?:Tokens?|Sess|Session|Sid|Nonce|Otp|Reset|Secret|ApiKey|Csrf|APIKey|APIKEY|API_KEY|OTP|CSRF|SID|TOKEN|SECRET|NONCE)(?:[A-Z_].*)?$
+          regex: ^(?:.*[._])?(?i:tokens?|sess|session|sid|nonce|otp|reset|secret|api_?key|csrf)\d*(?:_.*)?$|^(?:.*\.)?(?i:tokens?|sess|session|sid|nonce|otp|reset|secret|apikey|csrf)[0-9A-Z].*$|^.*[a-z0-9](?:Tokens?|Sess|Session|Sid|Nonce|Otp|Reset|Secret|ApiKey|Csrf|APIKey|APIKEY|API_KEY|OTP|CSRF|SID|TOKEN|SECRET|NONCE)(?:[0-9A-Z_].*)?$

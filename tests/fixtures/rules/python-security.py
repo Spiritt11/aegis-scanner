@@ -412,6 +412,14 @@ def make_tokens(email):
     userOTP = hashlib.sha1(email.encode()).hexdigest()
     # ruleid: aegis.python.security.weak-hash-token
     CSRFToken = hashlib.md5(email.encode()).hexdigest()
+    # ruleid: aegis.python.security.weak-hash-token
+    token2 = hashlib.md5(email.encode()).hexdigest()
+    # ruleid: aegis.python.security.weak-hash-token
+    userAPIKey2 = hashlib.md5(email.encode()).hexdigest()
+    # ruleid: aegis.python.security.weak-hash-token
+    session2_id = hashlib.sha1(email.encode()).hexdigest()
+    # ruleid: aegis.python.security.weak-hash-token
+    resetToken2 = hashlib.md5(email.encode()).hexdigest()
     return (
         reset_token,
         session_id,
@@ -424,6 +432,10 @@ def make_tokens(email):
         userAPIKey,
         userOTP,
         CSRFToken,
+        token2,
+        userAPIKey2,
+        session2_id,
+        resetToken2,
     )
 
 

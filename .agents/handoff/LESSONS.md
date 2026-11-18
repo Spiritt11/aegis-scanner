@@ -1,6 +1,6 @@
 # Dersler — harici incelemelerin bulduğu hatalar
 
-Qodo (`qodo-code-review[bot]`) şimdiye kadar **71 bulgu** verdi (PR #1: 28, PR #2: 7, PR #3: 17, PR #5: 5, PR #6: 7 — biri yanlış alarm, PR #7: 0, PR #8: 1, PR #9: 6 — biri push öncesi iç incelemede de bulunmuştu). Hiçbirini
+Qodo (`qodo-code-review[bot]`) şimdiye kadar **72 bulgu** verdi (PR #1: 28, PR #2: 7, PR #3: 17, PR #5: 5, PR #6: 7 — biri yanlış alarm, PR #7: 0, PR #8: 1, PR #9: 7 — biri push öncesi iç incelemede de bulunmuştu). Hiçbirini
 ruff/mypy/testler yakalamadı. Bu hatalardan çıkan *türler* kontrol listesi olarak
 [`.agents/skills/code-review/SKILL.md`](../skills/code-review/SKILL.md)'de; kod yazmadan ve push'tan
 önce o listeyle diff'i incele.
@@ -30,6 +30,7 @@ ruff/mypy/testler yakalamadı. Bu hatalardan çıkan *türler* kontrol listesi o
 | 68 | `ImageMath.eval(expression="sabit")` yanlış alarm | Anahtar kelimeli sink eklendi, anahtar kelimeli **istisna** eklenmedi | Madde 13'ün tersi: her `pattern-not` istisnasının da anahtar kelimeli biçimi olmalı |
 | 69 | `os.getenv("X", default="sabit")` kaçıyor | Yalnızca konumsal yedek değer | Madde 13: `default=` |
 | 70 | `userAPIKey`, `userOTP` kaçıyor | camelCase alternatifi yalnızca `ApiKey` biçiminde | Ad segmentlerinde büyük harfli kısaltmaları da test et |
+| 72 | `token2`, `userAPIKey2` kaçıyor (tur 2, `2ea6655`) | Segmentten sonra yalnızca `_`/büyük harf kabul edildi | Ad segmenti regex'inde rakam sonekini de düşün; elle yazılan regex'i her turda yeni varyantla genişletmek yerine varyant listesini baştan test et |
 | 71 | STATE.md hem "devam" hem "tamamlandı" diyor | Kapsam bölümü güncellendi, özet satırı unutuldu | Kapsam kararı değişince STATE'in **tüm** özet satırlarını ara (`grep tamamlandı`) |
 
 ## PR #8 (2026-11-18) — tur 1: 1 bulgu, düzeltildi
