@@ -101,3 +101,13 @@ PR #1 (`full-review`) yalnızca Qodo'ya tüm kodu inceletmek için açılıp kap
   sahibinin talimatıyla merge edildi (`4bf4fbb`).
 - `release/v0.1.0` PR'ı: CHANGELOG `[Unreleased]` → `[0.1.0] - 2026-11-17`, handoff güncellendi;
   ardından `v0.1.0` tag'i ve GitHub release. Proje sahibinin kararıyla bu sürümde tamamlandı.
+
+### 2026-11-18 — Claude Code — Eski dallar silindi; saha denemesi düzeltmeleri
+- `feat/triage-eval` ve `release/v0.1.0` (merge edilmişti) uzak ve yerelde silindi; yalnızca `main` + `v0.1.0`.
+- Sahibinin yeni saha denemesi (FIELD_TESTS.md 2026-11-18) iki sorun gösterdi; sahibinin isteğiyle düzeltildi
+  (`fix/misconfig-and-upload-rule`): (1) debug-mode (CWE-489/215) bulgusunda işaretlenen satır kanıtı yeterli,
+  diğer bulgular hâlâ `source` ister; politika `policy-6`. (2) Flask upload dosya adı → dosya yolu kuralı
+  (CWE-22) + `tests/fixtures/rules/` hedefleri + CI'da `semgrep --test`.
+- Doğrulama: lint temiz, 152 test, %91 coverage; yeni debug testleri eski kodda FAIL; kural testi
+  sanitizer kaldırılınca FAIL; dogfood 0 bulgu; flash-lite ölçümü 14/14.
+

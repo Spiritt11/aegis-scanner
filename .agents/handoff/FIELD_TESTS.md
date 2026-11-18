@@ -61,3 +61,20 @@ Saha denemesindeki örüntüleri taklit eden, kendi yazdığımız 13 etiketli v
   (→ `gemini-3.6-flash`) günlük 20 istek kotası doldu; `gemini-pro-*` ücretsiz kotası **0**.
   `flash-lite` bile `jobs=2, delay=0.5` ile dakikalık sınıra takılıp 429 verdi →
   ücretsiz katmanda gerçek taramalarda "Doğrulanamadı" bulgular beklenir.
+
+## 2026-11-18 — Küçük Flask + React projesi (üçüncü taraf, anonim)
+
+Online tarama (`gemini-3.5-flash-lite`, `--config auto` çünkü hedefte `rules/` yok) → 1 bulgu:
+Flask `debug=True` (CWE-489). Sahibi raporu Antigravity (başka bir LLM aracı) ile doğrulattı.
+
+| Gözlem | Sonuç |
+|---|---|
+| `debug=True` bulgusu | Gerçek. LLM `true_positive` dedi ama yalnızca `sink` kanıtı verdi → kural 8 zorlaması `uncertain`'a düşürdü (**hata**) |
+| TSX "Syntax error" uyarıları | Zararsız; JSX metnindeki `&` Semgrep ayrıştırıcı sınırlaması |
+| Kaçırılan: yükleme dosya adı `os.path.join(UPLOAD, file.filename)` → `open(..., 'wb')` | Gerçek, yüksek risk (path traversal). Topluluk kurallarında eşleşme yok |
+| Kaçırılan: `torch.load` (`weights_only` yok, sabit yol), `str(e)` hata sızıntısı | Düşük risk |
+
+Düzeltme (`fix/misconfig-and-upload-rule`): CWE-489/215 bulgularında işaretlenen satırı gösteren kanıt
+yeterli (politika `policy-6`); yeni kural `aegis.python.flask.upload-filename-path-traversal` aynı kodda
+eşleşti. Ölçüm: c14 (debug) eklendi, flash-lite **14/14**.
+
