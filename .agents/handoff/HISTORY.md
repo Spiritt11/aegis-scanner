@@ -141,3 +141,8 @@ PR #1 (`full-review`) yalnızca Qodo'ya tüm kodu inceletmek için açılıp kap
   istemci/ağ kontrolünden önce (her iki pipeline); varsayılanlı view parametresi yalnızca route'ta `<...>` varken
   kaynak; `send_file(path_or_file=)` sink; satır sonu yorumlu kural kimlikleri. Async bulgusu yanlış alarm (Semgrep
   `def` async'i eşler; hedefler eklendi). Kontrol listesine madde 16–17. 180 test, 6 yeni test eski kodda FAIL.
+- Sahibi merge etmek istedi; PR #5 merge edilmişti ama PR #6'nın base'i eski dalda kalmıştı → base `main`'e
+  çevrildi (CI base değişikliğinde tetiklenmiyor). Qodo tur 2 (`55f3084` incelemesi): 2 bulgu (LESSONS 63–64),
+  ikisi de düzeltildi (`rule=` decorator; varsayılanlı parametre adı URL'de geçmeli, sınır kural yorumunda).
+  Kural hedefleri eski kuralda 2 kaçırma + 2 yanlış alarm gösterdi; yeni kural tümü geçiyor. Saha reposu sahibi
+  tarafından silinmişti (yeniden tarama yapılamadı).

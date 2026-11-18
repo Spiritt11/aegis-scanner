@@ -206,3 +206,24 @@ async def read_async(name):
 def download():
     # ruleid: aegis.python.flask.request-data-file-path
     return flask.send_file(path_or_file=request.args["name"])
+
+
+# --- Qodo PR #6 round 2: `rule=` routes, unrelated defaulted parameters -----------------------
+@app.get(rule="/kw/<action>")
+def dispatch_keyword_route(action="status"):
+    # ruleid: aegis.python.flask.request-controlled-getattr
+    return getattr(service, action)()
+
+
+@app.route(rule="/kw-file/<name>")
+def read_keyword_route(name="index"):
+    # ruleid: aegis.python.flask.request-data-file-path
+    return (ROOT / name).read_text()
+
+
+@app.get("/records/<record>")
+def unrelated_default(record, mode="summary"):
+    # ok: aegis.python.flask.request-controlled-getattr
+    handler = getattr(service, mode)
+    # ok: aegis.python.flask.request-data-file-path
+    return (ROOT / mode).read_text(), handler

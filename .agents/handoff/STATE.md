@@ -23,7 +23,7 @@ durumunu `gh pr list` ile kontrol et.
 ## Kalite durumu (v0.1.0)
 - `scripts/lint.sh`: ruff + `mypy --strict` + import-linter → temiz.
 - `scripts/test.sh`: 180 test, %91 coverage (`fix/field-test-triage-and-rules`, 2026-11-18). CI (3.11–3.15 + dogfood) yeşil.
-- Qodo: PR #3'teki 17 bulgunun hepsi resolved. PR #5 tur 1: 5 bulgu düzeltildi. PR #6 tur 1: 4 düzeltildi + 1 yanlış alarm (yeniden inceleme bekleniyor).
+- Qodo: PR #3'teki 17 bulgunun hepsi resolved. PR #5 tur 1: 5 bulgu düzeltildi. PR #6 tur 1: 4 düzeltildi + 1 yanlış alarm; tur 2: 2 düzeltildi (yeniden inceleme bekleniyor). PR #6 base'i artık `main`.
 - Triage ölçümü (`scripts/triage_eval.py`, `gemini-3.5-flash-lite`): 14/14 (2026-11-18).
 
 ## Neler çalışıyor (v0.1 kapsamı)

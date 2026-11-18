@@ -86,8 +86,10 @@ rules:
       - pattern: flask.request
       # URL path parameters of a Flask view (`@app.post("/api/<name>")`). Semgrep's `def` pattern
       # also matches `async def`. A parameter without a default must be bound by the URL (Flask
-      # raises otherwise, `defaults=` aside); one with a default only counts when the route has
-      # a `<...>` variable, so a static route's server-side default is not a source.
+      # raises otherwise, `defaults=` aside). One with a default counts only when the route rule
+      # (positional or `rule=`) has a `<...>` variable *and* contains the parameter's name.
+      # Limitation: Semgrep cannot match `$PARAM` against the variable name exactly, so a name
+      # that also appears elsewhere in the rule (`id` in `/id/<uid>`) is still treated as a source.
       - &flask-view-required-param
         patterns:
           - pattern-inside: |
@@ -103,16 +105,23 @@ rules:
           - pattern: $PARAM
       - &flask-view-defaulted-url-param
         patterns:
-          - pattern-inside: |
-              @$APP.$ROUTE($URL, ...)
-              def $VIEW(..., $PARAM=$DEFAULT, ...):
-                  ...
+          - pattern-either:
+              - pattern-inside: |
+                  @$APP.$ROUTE($URL, ...)
+                  def $VIEW(..., $PARAM=$DEFAULT, ...):
+                      ...
+              - pattern-inside: |
+                  @$APP.$ROUTE(..., rule=$URL, ...)
+                  def $VIEW(..., $PARAM=$DEFAULT, ...):
+                      ...
           - metavariable-regex:
               metavariable: $ROUTE
               regex: ^(route|get|post|put|patch|delete)$
           - metavariable-regex:
               metavariable: $URL
               regex: .*<[^>]+>
+          - metavariable-comparison:
+              comparison: str($PARAM) in str($URL)
           - pattern: $PARAM
     pattern-sinks:
       - patterns:
