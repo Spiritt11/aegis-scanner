@@ -629,3 +629,23 @@ def test_post_with_retries_waits_as_told_on_503(monkeypatch: pytest.MonkeyPatch)
     data = asyncio.run(_post_with_retries("https://example.com", headers={}, payload={}))
     assert data == {"ok": True}
     assert slept == [5.0, 4.0]
+
+
+def test_retry_after_accepts_http_dates() -> None:
+    # Qodo PR #10: RFC 9110 allows `Retry-After: <HTTP-date>`; only delay-seconds was parsed.
+    from datetime import UTC, datetime, timedelta
+    from email.utils import format_datetime
+
+    far_future = format_datetime(datetime.now(UTC) + timedelta(hours=1), usegmt=True)
+    assert _parse_retry_after(far_future) == 30.0  # capped like numeric values
+    soon = format_datetime(datetime.now(UTC) + timedelta(seconds=20), usegmt=True)
+    delay = _parse_retry_after(soon)
+    assert delay is not None and 15.0 <= delay <= 20.0
+    past = format_datetime(datetime.now(UTC) - timedelta(minutes=5), usegmt=True)
+    assert _parse_retry_after(past) is None  # expired: fall back to backoff
+    assert _parse_retry_after("Thu, 99 Foo 2026 25:61:00 GMT") is None
+
+    req = httpx.Request("POST", "https://example.com")
+    resp = httpx.Response(503, headers={"Retry-After": far_future}, request=req)
+    exc = httpx.HTTPStatusError("503", request=req, response=resp)
+    assert _retry_delay_seconds(0, exc) == 30.0

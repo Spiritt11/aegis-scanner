@@ -5,7 +5,9 @@
 ## B1 — Benchmark'tan çıkan sıradaki adaylar (PyGoat 17/18)
 - SSTI (dosyaya yazılıp render edilen şablon) — fonksiyonlar arası akış; Semgrep ile zor.
 - HTML şablonlarında `|safe` / `autoescape false` (XSS) — Aegis `.html` taramıyor; dil desteği gerekir (onay).
-- ~~LLM triage kalitesini PyGoat'ta ölç~~ — şef ölçtü (12/17 TP, 0 FP); kimlik bilgisi + 503 düzeltmeleri sonrası tekrar ölçülecek.
+- ~~LLM triage kalitesini PyGoat'ta ölç~~ — **YAPILDI** (şef, 2026-11-18): 12/17 → 16/17 TP, 0 anahtar madde FP
+  (FIELD_TESTS.md (5)). Tekrar ölçme; yalnızca 503/429 backoff'unun etkisini görmek için farklı bir günde
+  (ücretsiz kota dolu değilken) `unverified` sayısına bakılabilir.
 - İkinci benchmark: başka bir kasıtlı açıklı Python uygulaması (ör. DVPWA) ile genelleme kontrolü.
 - `websockets.serve` için `origins=` eksikliği kuralı (saha denemesi 4).
 

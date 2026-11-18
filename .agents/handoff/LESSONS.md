@@ -1,6 +1,6 @@
 # Dersler — harici incelemelerin bulduğu hatalar
 
-Qodo (`qodo-code-review[bot]`) şimdiye kadar **72 bulgu** verdi (PR #1: 28, PR #2: 7, PR #3: 17, PR #5: 5, PR #6: 7 — biri yanlış alarm, PR #7: 0, PR #8: 1, PR #9: 7 — biri push öncesi iç incelemede de bulunmuştu). Hiçbirini
+Qodo (`qodo-code-review[bot]`) şimdiye kadar **74 bulgu** verdi (PR #1: 28, PR #2: 7, PR #3: 17, PR #5: 5, PR #6: 7 — biri yanlış alarm, PR #7: 0, PR #8: 1, PR #9: 7 — biri push öncesi iç incelemede de bulunmuştu, PR #10: 2). Hiçbirini
 ruff/mypy/testler yakalamadı. Bu hatalardan çıkan *türler* kontrol listesi olarak
 [`.agents/skills/code-review/SKILL.md`](../skills/code-review/SKILL.md)'de; kod yazmadan ve push'tan
 önce o listeyle diff'i incele.
@@ -20,6 +20,13 @@ ruff/mypy/testler yakalamadı. Bu hatalardan çıkan *türler* kontrol listesi o
    (önceden slot ayırma) düzeltildi ve her seferinde Qodo yeni bulgu çıkardı. Eşzamanlı kod
    (kilit, event loop, iptal, sıralama) en çok hata çıkan alan; tasarımı baştan düşün.
 4. **Her yeni seçenek için dokümanları güncelle:** `aegis.toml.example`, `docs/API.md`, `CHANGELOG.md`.
+
+## PR #10 (2026-11-18) — tur 1 (`409767c`): 2 bulgu, ikisi de düzeltildi
+
+| # | Bulgu | Kök neden | Ders |
+|---|---|---|---|
+| 73 | 503 `Retry-After: <HTTP-date>` yok sayılıyor | Ayrıştırıcı yalnızca saniye biçimini biliyordu; 429→503 genişletilirken standardın tüm biçimlerine bakılmadı | Bir başlık/alanı yeni bir duruma açarken **spesifikasyondaki tüm biçimleri** (RFC 9110: saniye *ve* tarih) destekle |
+| 74 | NEXT.md tamamlanan ölçümü hâlâ yapılacak gösteriyor; FIELD_TESTS tahmini yazıyor | Handoff, ölçüm bitmeden yazıldı ve sonuç gelince güncellenmedi | Bir sonuç beklenirken yazılan handoff satırını sonuç gelince **aynı PR'da** gerçek sayılarla değiştir |
 
 ## PR #9 (2026-11-18) — tur 1 (`74e7c31`): 6 bulgu, hepsi düzeltildi
 

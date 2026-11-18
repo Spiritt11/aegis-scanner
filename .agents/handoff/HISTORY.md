@@ -210,3 +210,6 @@ PR #1 (`full-review`) yalnızca Qodo'ya tüm kodu inceletmek için açılıp kap
   genişletildi (dar koşul: CWE-798/259/321 veya CWE-489/522 + ad segmenti `hardcoded`/`secret`, kendi notu, prompt
   metni, `policy-9`); `llm.py` 5xx = 429 backoff, `Retry-After` 429 ve 503'te.
 - Doğrulama: lint temiz, 204 test (9 yeni test eski kodda FAIL; 4 "dar istisna" testi davranışı sabitliyor), dogfood 0.
+- **PR #10** açıldı (`409767c`). Şef doğruladı ve online yeniden ölçtü: anahtar maddelerde TP 12/17 → 16/17; `unverified`
+  10 → 17 (429'lar kota kaynaklı olabilir; PR metninde açıkça belirtildi). Qodo tur 1: 2 bulgu (LESSONS 73–74) →
+  HTTP-date `Retry-After`; NEXT/FIELD_TESTS'e gerçek sonuçlar.

@@ -6,6 +6,8 @@ import asyncio
 import threading
 import time
 from dataclasses import dataclass
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from typing import Any, Protocol
 
 import httpx
@@ -120,16 +122,32 @@ _MAX_RETRY_DELAY_SEC = 30.0
 
 
 def _parse_retry_after(raw_value: str | None) -> float | None:
-    """Parse numeric `Retry-After` header in seconds, clamped to `_MAX_RETRY_DELAY_SEC`."""
+    """Parse a `Retry-After` header (delay-seconds or HTTP-date, RFC 9110 §10.2.3).
+
+    Returns seconds to wait, clamped to `_MAX_RETRY_DELAY_SEC`, or None for a missing, invalid or
+    already expired value (the caller then falls back to exponential backoff).
+    """
     if not raw_value:
         return None
+    value = raw_value.strip()
+    seconds: float | None
     try:
-        seconds = float(raw_value.strip())
+        seconds = float(value)
     except ValueError:
-        return None
-    if seconds <= 0:
+        seconds = _seconds_until_http_date(value)
+    if seconds is None or seconds <= 0:
         return None
     return min(seconds, _MAX_RETRY_DELAY_SEC)
+
+
+def _seconds_until_http_date(value: str) -> float | None:
+    try:
+        when = parsedate_to_datetime(value)
+    except (TypeError, ValueError, IndexError):
+        return None
+    if when.tzinfo is None:  # RFC 9110 dates are GMT
+        when = when.replace(tzinfo=UTC)
+    return (when - datetime.now(UTC)).total_seconds()
 
 
 # Rate limiting (429) and overloaded/failing servers (5xx) need the same, longer backoff; a

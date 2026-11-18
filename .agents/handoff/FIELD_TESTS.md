@@ -145,4 +145,12 @@ $0.148, 26 dk. Tespit edilen 17 anahtar maddenin en iyi kararı: 12 `true_positi
 bilgisi bulgusunun hepsinde LLM `true_positive` dedi ama kural 8 `source` istediği için düştü (gömülü sırrın kaynağı
 yoktur — debug-mode ile aynı sınıf). `unverified` 2'si (JWT secret, XXE) ve toplam 10 bulgu: Gemini HTTP 503; 5xx yalnızca
 1/2/4 sn bekleyip `Retry-After`'ı yok sayıyordu. Düzeltme: `fix/os-system-rule` (kimlik bilgisi istisnası `policy-9`,
-5xx backoff). Beklenen: 15/17 `true_positive`, daha az `unverified` (şef yeniden ölçecek).
+5xx backoff).
+
+**Online yeniden ölçüm (şef, `409767c`, `--no-cache`, 98 LLM çağrısı, 263k token, $0.135, 24 dk) — YAPILDI:**
+anahtar maddelerde `true_positive` **12/17 → 16/17** (flask-secret, cloud-keys, django-secret `uncertain`→TP; jwt-secret
+`unverified`→TP); hiçbir anahtar madde `false_positive` değil; tek kalan xxe `unverified` (API hatası, karar değil).
+Tüm bulgular: TP 42→51, uncertain 48→33, FP 2→1 (kalan FP `pickle.dumps` — doğru). **Ancak `unverified` 10 → 17 arttı**
+(8×503 + 9×429): 429'lar yeni ve backoff ile açıklanmıyor — aynı gün ücretsiz katmanda ikinci ~100 istekli çalıştırma,
+büyük olasılıkla kota. Backoff değişikliği birim testli ama bu ölçüm `unverified` azalttığını **göstermiyor**.
+Tekrarlamak için: farklı bir günde / faturalı kotada, `--jobs 1`.
