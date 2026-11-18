@@ -150,3 +150,14 @@ PR #1 (`full-review`) yalnızca Qodo'ya tüm kodu inceletmek için açılıp kap
   yaptıklarımızı maine pushla") PR #6 merge edildi (`89271f2`). Yeni tag çıkarılmadı. Sahibinin onayıyla
   `fix/misconfig-and-upload-rule` ve `fix/field-test-triage-and-rules` uzak ve yerelde silindi (ikisi de
   tamamen `main`'deydi); yalnızca `main` kaldı.
+
+### 2026-11-18 — Claude Code — Üçüncü saha denemesi: `os.system` kuralı (`fix/os-system-rule`)
+- Sahibinin taradığı yerel masaüstü oyununda 0 bulgu — doğru (FIELD_TESTS.md 2026-11-18 (3)). Sağlamada registry
+  kurallarının `os.system`'i yalnızca web isteği kaynağında yakaladığı görüldü; sahibinin onayıyla
+  ("yap, PR olarak gönder qodo baksın") yeni kural `aegis.python.security.os-system-non-literal` (medium) ve
+  `subprocess-shell-true`'ya `check_call`/`check_output`.
+- İlk taslaktaki geniş `pattern-not-inside: $F("...", ...)` istisnası `print("x", os.system(cmd))`'i kaçırıyordu
+  (hedefle kanıtlandı) → fonksiyon başına dar `pattern-not`. Kural hedefleri ruff'ta S605/UP031 verdiği için
+  `tests/fixtures/rules/**` için dar per-file-ignore.
+- Doğrulama: lint temiz, 180 test, `semgrep --test` 5/5, dogfood 0 bulgu, saha reposu yeniden tarandı (0 bulgu),
+  sentetik dosyada yalnızca kullanıcı girdili satır (medium).
