@@ -191,3 +191,6 @@ PR #1 (`full-review`) yalnızca Qodo'ya tüm kodu inceletmek için açılıp kap
   koordine edildi, fork durdu, dal silindi.
 - Doğrulama: lint temiz, 191 test (yeni testler eski kodda FAIL), `semgrep --test` 9/9 + 2/2, dogfood 0,
   PyGoat 12/18 → 17/18 (kaybolan bulgu yok).
+- **PR #9** açıldı (`5c5f851`); fork oturumu ayrı klonda bağımsız inceledi (lint/test/benchmark doğrulandı) ve 1 hata
+  buldu: `weak-hash-token` ad regex'i alt dize eşliyordu → segment tabanlı regex + 5 `# ok:` hedefi; öneri olarak
+  Django `SECRET_KEY` literal yedek değeri (`os.environ.get/getenv(..., "x")`) eklendi. PyGoat yine 17/18, bulgu farkı yok.

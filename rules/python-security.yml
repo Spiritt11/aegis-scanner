@@ -241,7 +241,11 @@ rules:
     paths:
       include: ["**/settings.py", "**/settings/*.py"]
     patterns:
-      - pattern: SECRET_KEY = "$VALUE"
+      - pattern-either:
+          - pattern: SECRET_KEY = "$VALUE"
+          # A non-empty literal fallback is the key whenever the variable is unset.
+          - pattern: SECRET_KEY = os.environ.get($NAME, "$VALUE")
+          - pattern: SECRET_KEY = os.getenv($NAME, "$VALUE")
       - metavariable-regex:
           metavariable: $VALUE
           regex: .+
@@ -344,6 +348,8 @@ rules:
       - metavariable-regex:
           metavariable: $HASH
           regex: ^(md5|sha1|MD5|SHA1)$
+      # Whole name segments only (snake_case, UPPER_CASE, camelCase), so `inside_digest`,
+      # `footprint`, `presets_hash` or `tokenizer_cache` are not mistaken for tokens.
       - metavariable-regex:
           metavariable: $TOKEN
-          regex: (?i).*(token|session|nonce|otp|reset|secret|api_?key|csrf|sid).*
+          regex: ^(?:.*[._])?(?i:tokens?|sess|session|sid|nonce|otp|reset|secret|api_?key|csrf)(?:_.*)?$|^(?:.*\.)?(?i:tokens?|sess|session|sid|nonce|otp|reset|secret|apikey|csrf)[A-Z].*$|^.*[a-z0-9](?:Tokens?|Sess|Session|Sid|Nonce|Otp|Reset|Secret|ApiKey|Csrf)(?:[A-Z_].*)?$

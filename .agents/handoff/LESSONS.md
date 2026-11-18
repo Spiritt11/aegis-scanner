@@ -55,6 +55,11 @@ Ek (2026-11-18, PyGoat benchmark): Aegis Semgrep'e **mutlak** hedef yolları ver
 `semgrep --test` `paths:` filtrelerini hiç uygulamaz — dosya adına bağlı kuralı gerçek bir taramayla test et.
 Göreli hedeflere geçerken `--` ekle (`--config=x.py` adlı repo dosyası seçenek sayılmasın) ve config yollarını mutlak yap.
 
+Ek (2026-11-18, PR #9 iç inceleme — ikinci Claude oturumu, push öncesi Qodo yerine): `weak-hash-token`'da ad regex'i
+`.*(token|sid|otp|reset).*` alt dizeleri eşliyordu (`inside_digest`, `footprint`, `presets_hash`, `tokenizer_cache` →
+yanlış alarm). Ad eşleştirmesini **segment** (snake_case/UPPER/camelCase sınırı) üzerinden yap; benzer görünen adlar
+için `# ok:` hedefleri yaz (madde 17). Aynı incelemede: `SECRET_KEY = os.environ.get("X", "literal")` yedeği de gömülü anahtardır.
+
 Ek: Sahibi saha reposunu sildikten sonra kural boş döndü ("Invalid scanning root") — boş sonucu regresyon sanmadan önce Semgrep `errors` alanına bak.
 
 ## PR #5 (2026-11-18) — tur 1: 5 bulgu, hepsi düzeltildi

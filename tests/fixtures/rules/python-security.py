@@ -392,4 +392,25 @@ def make_tokens(email):
     etag = hashlib.md5(email.encode()).hexdigest()
     # ok: aegis.python.security.weak-hash-token
     api_token = secrets.token_hex(32)
-    return reset_token, session_id, etag, api_token
+    # ruleid: aegis.python.security.weak-hash-token
+    sessionId = hashlib.md5(email.encode()).hexdigest()
+    # ruleid: aegis.python.security.weak-hash-token
+    passwordResetToken = hashlib.sha1(email.encode()).hexdigest()
+    # ruleid: aegis.python.security.weak-hash-token
+    CSRF_SECRET = hashlib.md5(email.encode()).hexdigest()
+    return reset_token, session_id, etag, api_token, sessionId, passwordResetToken, CSRF_SECRET
+
+
+def cache_keys(data):
+    # Look-alikes: the keywords appear only inside other words (Qodo-style review of PR #9).
+    # ok: aegis.python.security.weak-hash-token
+    inside_digest = hashlib.md5(data).hexdigest()
+    # ok: aegis.python.security.weak-hash-token
+    footprint = hashlib.md5(data).hexdigest()
+    # ok: aegis.python.security.weak-hash-token
+    considered = hashlib.sha1(data).hexdigest()
+    # ok: aegis.python.security.weak-hash-token
+    presets_hash = hashlib.md5(data).hexdigest()
+    # ok: aegis.python.security.weak-hash-token
+    tokenizer_cache = hashlib.md5(data).hexdigest()
+    return inside_digest, footprint, considered, presets_hash, tokenizer_cache
