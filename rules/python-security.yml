@@ -52,23 +52,9 @@ rules:
       owasp: "A01:2021 - Broken Access Control"
     mode: taint
     pattern-sources:
-      - pattern: flask.request.files[...].filename
-      - pattern: flask.request.files.get(...).filename
-      - patterns:
-          - pattern-inside: |
-              $F = flask.request.files[...]
-              ...
-          - pattern: $F.filename
-      - patterns:
-          - pattern-inside: |
-              $F = flask.request.files.get(...)
-              ...
-          - pattern: $F.filename
-      - patterns:
-          - pattern-inside: |
-              for $F in flask.request.files.getlist(...):
-                ...
-          - pattern: $F.filename
+      # The whole upload collection is attacker-controlled; taint tracking then follows
+      # aliases, `.get()` / `.getlist()` results, indexing and loops down to `.filename`.
+      - pattern: flask.request.files
     pattern-sanitizers:
       - pattern: werkzeug.utils.secure_filename(...)
       - pattern: secure_filename(...)
@@ -76,7 +62,11 @@ rules:
       - patterns:
           - pattern-either:
               - pattern: open($PATH, ...)
+              - pattern: open(..., file=$PATH, ...)
               - pattern: $FILE.save($PATH, ...)
+              - pattern: $FILE.save(..., dst=$PATH, ...)
               - pattern: shutil.copyfile($SRC, $PATH, ...)
+              - pattern: shutil.copyfile(..., dst=$PATH, ...)
               - pattern: shutil.move($SRC, $PATH, ...)
+              - pattern: shutil.move(..., dst=$PATH, ...)
           - focus-metavariable: $PATH

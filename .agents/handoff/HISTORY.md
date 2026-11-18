@@ -111,3 +111,11 @@ PR #1 (`full-review`) yalnızca Qodo'ya tüm kodu inceletmek için açılıp kap
 - Doğrulama: lint temiz, 152 test, %91 coverage; yeni debug testleri eski kodda FAIL; kural testi
   sanitizer kaldırılınca FAIL; dogfood 0 bulgu; flash-lite ölçümü 14/14.
 
+### 2026-11-18 — Claude Code — PR #5 Qodo tur 1 (5 bulgu) düzeltildi
+- Kural: kaynak artık `flask.request.files` (takma ad, `getlist()[0]` dahil); sink'lere anahtar kelimeli
+  argümanlar (`file=`, `dst=`) eklendi. Triage: istisna CWE + kural adında `debug` ister; kanıttaki satır
+  aralıkları (`40-45`) ayrıştırılıyor; debug düşürmesi kendi notunu yazıyor. Politika `policy-7`.
+- LESSONS.md'ye 53–57, code-review kontrol listesine madde 13–14 eklendi.- Doğrulama: lint temiz, 163 test; 9 yeni regresyon testi eski kodda FAIL; eski kural yeni 4 kural hedefini
+  kaçırıyor. flash-lite 3 ölçüm: 13/14, 13/14, 14/14 — kaçan vaka her seferinde farklı ve değişiklikle ilgisiz
+  (bir gerçek açık / c03); c14 üçünde de doğru → model gürültüsü.
+

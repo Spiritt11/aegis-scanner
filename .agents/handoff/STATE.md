@@ -21,7 +21,7 @@ durumunu `gh pr list` ile kontrol et.
 ## Kalite durumu (v0.1.0)
 - `scripts/lint.sh`: ruff + `mypy --strict` + import-linter → temiz.
 - `scripts/test.sh`: 152 test, %91 coverage (2026-11-18 dalı). CI (3.11–3.15 + dogfood) yeşil.
-- Qodo: PR #3'teki 17 bulgunun hepsi resolved; son commit incelemesi 0 bulgu.
+- Qodo: PR #3'teki 17 bulgunun hepsi resolved. PR #5 tur 1: 5 bulgu düzeltildi (yeniden inceleme bekleniyor).
 - Triage ölçümü (`scripts/triage_eval.py`, `gemini-3.5-flash-lite`): 14/14 (2026-11-18).
 
 ## Neler çalışıyor (v0.1 kapsamı)

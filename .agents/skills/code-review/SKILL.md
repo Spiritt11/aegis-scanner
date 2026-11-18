@@ -47,5 +47,11 @@ Lint and tests did not catch any of these; each one shipped and was found in ext
 11. **Instruction ≠ enforcement:** A rule that only exists in an LLM prompt is a request. Enforce
     critical rules in code after parsing, and re-measure with `scripts/triage_eval.py`.
 12. **Docs drift:** New options appear in `aegis.toml.example`, `docs/API.md`, and `CHANGELOG.md`.
+13. **Detection rule coverage:** For a new Semgrep rule, does it also match keyword-argument
+    forms (`open(file=p)`, `.save(dst=p)`) and aliases (`files = request.files`)? Prefer the
+    top-level taint source and add `# ruleid:` / `# ok:` targets for each form.
+14. **Narrow exceptions, full parsing:** Is a relaxation of a safety check keyed on more than one
+    label (e.g. CWE *and* rule name)? Does parsing of LLM-provided fields accept every valid format
+    (line ranges `40-45`, lists), and does each new branch get its own user-facing reason?
 
 For each new behavior, write at least one test for the edge case, not only the happy path.
