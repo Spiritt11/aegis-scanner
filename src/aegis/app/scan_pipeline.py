@@ -285,6 +285,7 @@ def run_scan(
         resolution.files,
         rules_dir=rules_dir if rules_dir.exists() else None,
         timeout_sec=config.scan.semgrep_timeout_sec,
+        root=resolution.root,
     )
     root_prefixes = _root_prefixes(resolution.root)
     raw_errors = raw_output.get("errors")

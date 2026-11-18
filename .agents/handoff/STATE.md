@@ -2,16 +2,17 @@
 
 > Son güncelleme: **2026-11-18** (Claude Code oturumu). Her oturum sonunda baştan güncellenir.
 
-## Kapsam kararı (2026-11-17)
-**Okul projesi; v0.1.0'da duruyor.** Yeni özellik yok — yalnızca hata düzeltme, inceleme bulguları,
-dokümantasyon ve sürüm işleri. (DECISIONS.md D-P1, D-P3)
+## Kapsam kararı (güncel: 2026-11-18, D9)
+**Proje devam ediyor; ölçerek ilerleniyor.** Tespit/rapor iyileştirmeleri benchmark skoruyla (`benchmarks/`,
+`scripts/bench_score.py`) yapılır; oturum başına bir PR. Büyük yeni özellikler hâlâ onay ister. (DECISIONS.md D9)
 
 ## Tek cümlede
 **v0.1.0 yayımlandı (2026-11-17). Proje okul projesi kapsamında tamamlandı.**
 2026-11-18: iki saha denemesinin düzeltmeleri **`main`'de** — PR #5 (debug-mode kararı, Flask upload kuralı) ve
 PR #6 (güven sınırı, uyumluluk kuralları `info`, `info` LLM'e gitmiyor, `getattr`/dosya yolu Flask kuralları,
 `auto` + Aegis kuralları, yerel yol sızıntıları) PR #7 (`os.system` kuralı) ve PR #8 (bundled ↔ registry kopya bulgularını
-birleştirme) **`main`'de**. Açık PR yok (kontrol: `gh pr list`). Henüz yeni sürüm (tag) yok;
+birleştirme) **`main`'de**. PyGoat benchmark + 6 yeni kural + `paths:` filtresi düzeltmesi `fix/os-system-rule`
+dalında / PR'da (kontrol: `gh pr list`). PyGoat skoru: 17/18 (%94). Henüz yeni sürüm (tag) yok;
 değişiklikler CHANGELOG `[Unreleased]` altında.
 
 ## Repo ve dal
@@ -22,7 +23,7 @@ değişiklikler CHANGELOG `[Unreleased]` altında.
 
 ## Kalite durumu (v0.1.0)
 - `scripts/lint.sh`: ruff + `mypy --strict` + import-linter → temiz.
-- `scripts/test.sh`: 187 test, %91 coverage (`main`, 2026-11-18). CI (3.11–3.15 + dogfood) PR #6'da yeşil.
+- `scripts/test.sh`: 191 test (`fix/os-system-rule`, 2026-11-18). CI (3.11–3.15 + dogfood) PR #6'da yeşil.
 - Qodo: PR #3'teki 17 bulgunun hepsi resolved. PR #5 tur 1: 5 bulgu düzeltildi. PR #6 tur 1: 4 düzeltildi + 1 yanlış alarm; tur 2: 2 düzeltildi; son commit `7795b41` 0 bulgu, 7/7 thread resolved. PR #7: ilk turda 0 bulgu. PR #8 tur 1: 1 bulgu düzeltildi; `2a4b506` 0 bulgu.
 - Triage ölçümü (`scripts/triage_eval.py`, `gemini-3.5-flash-lite`): 14/14 (2026-11-18).
 

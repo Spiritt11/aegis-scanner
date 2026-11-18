@@ -32,6 +32,7 @@ class _FakeSemgrep:
         *,
         rules_dir: Path | None = None,
         timeout_sec: int = 120,
+        root: Path | None = None,
     ) -> dict[str, Any]:
         return self._payload
 

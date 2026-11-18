@@ -125,7 +125,7 @@ def _relative_path(raw_path: str, root: Path) -> str:
             return p.resolve().relative_to(root.resolve()).as_posix()
         except ValueError:
             return p.name
-    return p.as_posix().lstrip("./")
+    return p.as_posix().removeprefix("./")
 
 
 def _extract_first_str(value: Any) -> str | None:

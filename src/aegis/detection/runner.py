@@ -31,6 +31,7 @@ class DetectionBackend(Protocol):
         *,
         rules_dir: Path | None = None,
         timeout_sec: int = 120,
+        root: Path | None = None,
     ) -> dict[str, Any]: ...
 
 

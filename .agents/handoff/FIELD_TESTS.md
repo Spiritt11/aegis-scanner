@@ -128,3 +128,13 @@ Online tarama → 15 bulgu (2 gerçek / 6 şüpheli / 7 FP), 61k token.
 Düzeltme (PR #7'nin dalı `fix/os-system-rule` üzerinde, sahibinin isteğiyle yeni dal açılmadı): aynı dosyada,
 çakışan satırlarda, aynı CWE'yi bildiren farklı kuralların bulguları birleştiriliyor. Yeniden tarama (`--no-llm`):
 15 → 12. Kaçırılan/açık kalan: `websockets.serve` için `origins=` kontrolü kuralı yok (öneri, sahibine soruldu).
+
+## 2026-11-18 (5) — PyGoat benchmark (OWASP, kasıtlı açıklı; cevap anahtarı `benchmarks/pygoat.json`)
+
+`~/aegis-bench/pygoat` (commit `2aa4cc1`), `--no-llm` (sahibi: "şimdilik api'yi önemseme"). Kod seviyesi 18 açık:
+başlangıç **12/18 (%67)**, 95 bulgu. Kaçanlar: XXE, Django `SECRET_KEY`/`DEBUG` (registry'de kural yok),
+`ImageMath.eval`, dosya üzerinden SSTI, MD5 reset token. Bugün eklenen `request-data-file-path` path traversal'ı buldu.
+Düzeltmeler sonrası **17/18 (%94)**, 102 bulgu; kaybolan bulgu yok. Kalan: SSTI (veri şablon dosyasına yazılıp sonra
+render ediliyor — fonksiyonlar arası akış). Kapsam dışı: HTML şablonundaki XSS (`|safe`), mantık açıkları.
+Yan bulgu: mutlak hedef yolları yüzünden klasörlü `paths:` filtreleri hiç çalışmıyordu (düzeltildi).
+LLM triage kalitesi bu turda ölçülmedi.

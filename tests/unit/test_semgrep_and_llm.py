@@ -557,3 +557,30 @@ def test_local_rule_ids_with_trailing_comments_are_recognized(tmp_path: Path) ->
         encoding="utf-8",
     )
     assert _local_rule_ids(tmp_path) == {"custom.rule", "quoted.rule", "single.rule"}
+
+
+def test_semgrep_runs_in_scan_root_with_relative_targets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Semgrep resolves `paths:` include/exclude patterns against relative target paths; with
+    # absolute targets, directory patterns such as `settings/*.py` or `tests/` never matched.
+    monkeypatch.setattr("shutil.which", lambda _: "/usr/bin/semgrep")
+    seen: list[dict[str, Any]] = []
+
+    def _fake_run(args: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        seen.append({"args": args, "cwd": kwargs.get("cwd")})
+        return subprocess.CompletedProcess(
+            args, 0, stdout=json.dumps({"results": [], "errors": []}), stderr=""
+        )
+
+    monkeypatch.setattr("subprocess.run", _fake_run)
+    pkg = tmp_path / "proj" / "settings"
+    pkg.mkdir(parents=True)
+    target = pkg / "prod.py"
+    target.write_text("DEBUG = True\n", encoding="utf-8")
+    rules = tmp_path / "proj" / "rules"
+    rules.mkdir()
+
+    SemgrepRunner(allow_network=False).scan([target], rules_dir=rules, root=tmp_path / "proj")
+    assert seen[-1]["cwd"] == str(tmp_path / "proj")
+    assert seen[-1]["args"][-1] == "settings/prod.py"

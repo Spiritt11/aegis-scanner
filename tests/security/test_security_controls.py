@@ -360,6 +360,7 @@ def test_scan_pipeline_raises_on_fatal_semgrep_errors(tmp_path: Path) -> None:
             *,
             rules_dir: Path | None = None,
             timeout_sec: int = 120,
+            root: Path | None = None,
         ) -> dict[str, Any]:
             return {
                 "results": [],

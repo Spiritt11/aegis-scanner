@@ -50,6 +50,11 @@ Ek (2026-11-18, `fix/os-system-rule`): "sabit argümanlı çağrıyı hariç tut
 gibi **genel** bir istisna, sabit string alan *başka* bir çağrının içindeki bulguyu da siler
 (`print("x", os.system(cmd))`). İstisnayı yalnızca hedef çağrının kendisine (`pattern-not: os.system("...")`) yaz.
 
+Ek (2026-11-18, PyGoat benchmark): Aegis Semgrep'e **mutlak** hedef yolları veriyordu → kurallardaki klasör içeren
+`paths:` filtreleri (`settings/*.py`, `tests/`) hiç uygulanmıyordu (bundled, repo ve registry kuralları). Ayrıca
+`semgrep --test` `paths:` filtrelerini hiç uygulamaz — dosya adına bağlı kuralı gerçek bir taramayla test et.
+Göreli hedeflere geçerken `--` ekle (`--config=x.py` adlı repo dosyası seçenek sayılmasın) ve config yollarını mutlak yap.
+
 Ek: Sahibi saha reposunu sildikten sonra kural boş döndü ("Invalid scanning root") — boş sonucu regresyon sanmadan önce Semgrep `errors` alanına bak.
 
 ## PR #5 (2026-11-18) — tur 1: 5 bulgu, hepsi düzeltildi

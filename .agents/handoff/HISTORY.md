@@ -177,3 +177,17 @@ PR #1 (`full-review`) yalnızca Qodo'ya tüm kodu inceletmek için açılıp kap
 - Qodo `2a4b506`'i 0 bulguyla inceledi, CI 6/6 → sahibinin talimatıyla ("her şeyi main dalına al") PR #8 merge
   (`c60aa58`). `fix/os-system-rule` dalı silinmedi. Sahibine önerilen (onay bekliyor): `v0.1.1` tag, README'ye
   "Bilinen sınırlamalar", projeyi dondurma kararı.
+- Sahibi dondurmak yerine **devam etmek** istedi ("devam edelim ve tamda senin dediğin gibi yapalım") → D9:
+  cevap anahtarlı benchmark ile ölçerek ilerleme.
+
+### 2026-11-18 — Claude Code — PyGoat benchmark ve 6 yeni kural (`fix/os-system-rule` dalı yeniden kullanıldı)
+- PyGoat `~/aegis-bench/pygoat`'a klonlandı (kod çalıştırılmadı); cevap anahtarı `benchmarks/pygoat.json`,
+  puanlama `scripts/bench_score.py`. Başlangıç 12/18. Sahibinin talimatıyla ("api'yi önemseme, tüm iyileştirme
+  adımlarını sırasıyla yap") LLM'siz: Django `SECRET_KEY`/`DEBUG`, XXE, `ImageMath.eval`, Flask SSTI
+  (`render_template_string`/`jinja2.Template`/`from_string`), MD5/SHA-1 token kuralları → 17/18.
+- Django kuralının `settings/` paketinde çalışmadığı görüldü → kök neden: mutlak hedef yolları; Semgrep artık
+  tarama kökünde, göreli hedeflerle ve `--` sonrası çalışıyor; config yolları mutlak; `lstrip("./")` hatası düzeltildi.
+- Eş zamanlı bir fork oturumu aynı işe başlamıştı (`feat/pygoat-benchmark` dalı, push edilmemiş, commit'siz);
+  koordine edildi, fork durdu, dal silindi.
+- Doğrulama: lint temiz, 191 test (yeni testler eski kodda FAIL), `semgrep --test` 9/9 + 2/2, dogfood 0,
+  PyGoat 12/18 → 17/18 (kaybolan bulgu yok).

@@ -37,6 +37,7 @@ class _FakeSemgrep:
         *,
         rules_dir: Path | None = None,
         timeout_sec: int = 120,
+        root: Path | None = None,
     ) -> dict[str, Any]:
         return json.loads(_FIXTURE_PATH.read_text(encoding="utf-8"))
 
