@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import math
 import threading
 import time
 from dataclasses import dataclass
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from typing import Any, Protocol
 
 import httpx
@@ -120,25 +123,62 @@ _MAX_RETRY_DELAY_SEC = 30.0
 
 
 def _parse_retry_after(raw_value: str | None) -> float | None:
-    """Parse numeric `Retry-After` header in seconds, clamped to `_MAX_RETRY_DELAY_SEC`."""
+    """Parse a `Retry-After` header (delay-seconds or HTTP-date, RFC 9110 §10.2.3).
+
+    Returns seconds to wait, clamped to `_MAX_RETRY_DELAY_SEC`, or None for a missing, invalid or
+    already expired value (the caller then falls back to exponential backoff).
+    """
     if not raw_value:
         return None
+    value = raw_value.strip()
+    seconds: float | None
     try:
-        seconds = float(raw_value.strip())
+        seconds = float(value)
     except ValueError:
-        return None
-    if seconds <= 0:
+        seconds = _seconds_until_http_date(value)
+    # `float()` accepts "nan" / "inf"; NaN slips past `<= 0` and `min()` and makes asyncio.sleep
+    # raise, which would abort the whole triage run.
+    if seconds is None or not math.isfinite(seconds) or seconds <= 0:
         return None
     return min(seconds, _MAX_RETRY_DELAY_SEC)
 
 
+def _seconds_until_http_date(value: str) -> float | None:
+    # A malformed date from the provider must never escape the retry handler: depending on the
+    # Python version an out-of-range field raises ValueError or OverflowError (3.12, huge offset).
+    try:
+        when = parsedate_to_datetime(value)
+        if when.tzinfo is None:  # RFC 9110 dates are GMT
+            when = when.replace(tzinfo=UTC)
+        return (when - datetime.now(UTC)).total_seconds()
+    except (TypeError, ValueError, IndexError, OverflowError):
+        return None
+
+
+# Rate limiting (429) and overloaded/failing servers (5xx) need the same, longer backoff; a
+# transient network error keeps the short one. `Retry-After` is defined for 429 and 503.
+_SLOW_BACKOFF_STATUSES = frozenset({429, 500, 502, 503, 504})
+_RETRY_AFTER_STATUSES = frozenset({429, 503})
+
+
 def _retry_delay_seconds(attempt: int, exc: Exception) -> float:
-    """Compute retry backoff, honoring `Retry-After` on HTTP 429 responses."""
-    if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 429:
-        retry_after = _parse_retry_after(exc.response.headers.get("Retry-After"))
-        if retry_after is not None:
-            return retry_after
-        return float(min(_MAX_RETRY_DELAY_SEC, 2.0 * (2**attempt)))
+    """Compute retry backoff, honoring `Retry-After` on HTTP 429 and 503 responses.
+
+    Always finite and within [0, `_MAX_RETRY_DELAY_SEC`]: the value is passed to asyncio.sleep.
+    """
+    delay = _raw_retry_delay(attempt, exc)
+    return delay if math.isfinite(delay) else 1.0
+
+
+def _raw_retry_delay(attempt: int, exc: Exception) -> float:
+    if isinstance(exc, httpx.HTTPStatusError):
+        status = exc.response.status_code
+        if status in _RETRY_AFTER_STATUSES:
+            retry_after = _parse_retry_after(exc.response.headers.get("Retry-After"))
+            if retry_after is not None:
+                return retry_after
+        if status in _SLOW_BACKOFF_STATUSES:
+            return float(min(_MAX_RETRY_DELAY_SEC, 2.0 * (2**attempt)))
     return float(min(15.0, 1.0 * (2**attempt)))
 
 

@@ -11,8 +11,9 @@
 2026-11-18: iki saha denemesinin düzeltmeleri **`main`'de** — PR #5 (debug-mode kararı, Flask upload kuralı) ve
 PR #6 (güven sınırı, uyumluluk kuralları `info`, `info` LLM'e gitmiyor, `getattr`/dosya yolu Flask kuralları,
 `auto` + Aegis kuralları, yerel yol sızıntıları) PR #7 (`os.system` kuralı) ve PR #8 (bundled ↔ registry kopya bulgularını
-birleştirme) **`main`'de**. PyGoat benchmark + 6 yeni kural + `paths:` filtresi düzeltmesi `fix/os-system-rule`
-dalında / PR'da (kontrol: `gh pr list`). PyGoat skoru: 17/18 (%94). Henüz yeni sürüm (tag) yok;
+birleştirme) ve PR #9 (PyGoat benchmark, 6 kural, `paths:` filtresi) **`main`'de** (`fea3cc0`). PyGoat tespit
+skoru 17/18 (%94). Kimlik bilgisi istisnası + 5xx backoff `fix/os-system-rule` dalında / PR'da (kontrol: `gh pr list`).
+Oturumlar: **ajan_1** (uygulayıcı, tek yazar), **şef** (koordinatör/doğrulayıcı, ayrı klon). Henüz yeni sürüm (tag) yok;
 değişiklikler CHANGELOG `[Unreleased]` altında.
 
 ## Repo ve dal
@@ -23,8 +24,8 @@ değişiklikler CHANGELOG `[Unreleased]` altında.
 
 ## Kalite durumu (v0.1.0)
 - `scripts/lint.sh`: ruff + `mypy --strict` + import-linter → temiz.
-- `scripts/test.sh`: 191 test (`fix/os-system-rule`, 2026-11-18). CI (3.11–3.15 + dogfood) PR #6'da yeşil.
-- Qodo: PR #3'teki 17 bulgunun hepsi resolved. PR #5 tur 1: 5 bulgu düzeltildi. PR #6 tur 1: 4 düzeltildi + 1 yanlış alarm; tur 2: 2 düzeltildi; son commit `7795b41` 0 bulgu, 7/7 thread resolved. PR #7: ilk turda 0 bulgu. PR #8 tur 1: 1 bulgu düzeltildi; `2a4b506` 0 bulgu.
+- `scripts/test.sh`: 204 test (`fix/os-system-rule`, 2026-11-18). CI (3.11–3.15 + dogfood) PR #6'da yeşil.
+- Qodo: PR #3'teki 17 bulgunun hepsi resolved. PR #5 tur 1: 5 bulgu düzeltildi. PR #6 tur 1: 4 düzeltildi + 1 yanlış alarm; tur 2: 2 düzeltildi; son commit `7795b41` 0 bulgu, 7/7 thread resolved. PR #7: ilk turda 0 bulgu. PR #8 tur 1: 1 bulgu düzeltildi; `2a4b506` 0 bulgu. PR #9: iç inceleme 1 + Qodo 7 bulgu düzeltildi; `a4645d4` 0 bulgu → merge.
 - Triage ölçümü (`scripts/triage_eval.py`, `gemini-3.5-flash-lite`): 14/14 (2026-11-18).
 
 ## Neler çalışıyor (v0.1 kapsamı)

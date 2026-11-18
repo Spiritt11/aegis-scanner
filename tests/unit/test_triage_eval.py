@@ -410,3 +410,50 @@ def test_debug_mode_downgrade_note_names_missing_flagged_line() -> None:
     assert result.verdict is Verdict.UNCERTAIN
     assert "işaretli satırı" in result.rationale
     assert "saldırgan kaynağı" not in result.rationale
+
+
+# --- Hardcoded credentials: the flagged line is the exposure (PyGoat online run, 2026-11-18) ---
+_CRED_CTX_RULES = [
+    ("CWE-798: Use of Hard-coded Credentials", "aegis.python.django.hardcoded-secret-key"),
+    ("CWE-798", "python.lang.security.audit.detected-aws-access-key-id-value"),
+    ("CWE-259", "python.lang.x.hardcoded-password"),
+    ("CWE-321", "python.lang.x.hardcoded-crypto-key"),
+    # Registry rules that label hardcoded secrets with other CWEs need a name segment too.
+    (
+        "CWE-489: Active Debug Code",
+        "python.flask.security.audit.app-run-param-config.avoid_hardcoded_config_SECRET_KEY",
+    ),
+    (
+        "CWE-522: Insufficiently Protected Credentials",
+        "python.jwt.security.jwt-hardcode.jwt-python-hardcoded-secret",
+    ),
+]
+
+
+@pytest.mark.parametrize(("cwe", "rule_id"), _CRED_CTX_RULES)
+def test_hardcoded_credential_kept_when_flagged_line_is_cited(cwe: str, rule_id: str) -> None:
+    sink = [{"file": "web/server.py", "lines": "3", "kind": "sink"}]
+    assert _triage_verdict(_finding(cwe, rule_id=rule_id), sink) is Verdict.TRUE_POSITIVE
+
+
+@pytest.mark.parametrize(
+    ("cwe", "rule_id"),
+    [
+        ("CWE-522", "python.jwt.security.jwt-none-alg.jwt-python-none-alg"),  # no name segment
+        ("CWE-489", "python.lang.x.secretary-info.secretary-info"),  # "secret" inside a word
+        ("CWE-489", "python.lang.x.hardcodedx.hardcodedx"),  # not a separate segment
+        ("CWE-7980", "python.lang.x.hardcoded-key"),  # other CWE number
+    ],
+)
+def test_credential_exception_is_narrow(cwe: str, rule_id: str) -> None:
+    sink = [{"file": "web/server.py", "lines": "3", "kind": "sink"}]
+    result = _triage(_finding(cwe, rule_id=rule_id), sink)
+    assert result.verdict is Verdict.UNCERTAIN
+    assert "saldırgan kaynağı" in result.rationale
+
+
+def test_hardcoded_credential_without_flagged_line_gets_its_own_note() -> None:
+    result = _triage(_finding("CWE-798", rule_id="python.lang.x.hardcoded-key"), [])
+    assert result.verdict is Verdict.UNCERTAIN
+    assert "kimlik bilgisi" in result.rationale
+    assert "saldırgan kaynağı" not in result.rationale

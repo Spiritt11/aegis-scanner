@@ -584,3 +584,119 @@ def test_semgrep_runs_in_scan_root_with_relative_targets(
     SemgrepRunner(allow_network=False).scan([target], rules_dir=rules, root=tmp_path / "proj")
     assert seen[-1]["cwd"] == str(tmp_path / "proj")
     assert seen[-1]["args"][-1] == "settings/prod.py"
+
+
+def test_server_errors_use_429_backoff_and_retry_after_on_503() -> None:
+    # PyGoat online run 2026-11-18: 10 of 102 findings ended unverified with HTTP 503 because 5xx
+    # retried after only 1/2/4 s and ignored Retry-After.
+    req = httpx.Request("POST", "https://example.com")
+    for status in (500, 502, 503, 504):
+        exc = httpx.HTTPStatusError(
+            str(status), request=req, response=httpx.Response(status, request=req)
+        )
+        assert [_retry_delay_seconds(a, exc) for a in range(3)] == [2.0, 4.0, 8.0], status
+    resp_503 = httpx.Response(503, headers={"Retry-After": "9"}, request=req)
+    exc_503 = httpx.HTTPStatusError("503", request=req, response=resp_503)
+    assert _retry_delay_seconds(0, exc_503) == 9.0
+    resp_500 = httpx.Response(500, headers={"Retry-After": "9"}, request=req)
+    exc_500 = httpx.HTTPStatusError("500", request=req, response=resp_500)
+    assert _retry_delay_seconds(0, exc_500) == 2.0  # Retry-After only for 429 / 503
+
+
+def test_post_with_retries_waits_as_told_on_503(monkeypatch: pytest.MonkeyPatch) -> None:
+    from aegis.enrich.llm import _post_with_retries
+
+    responses = [
+        httpx.Response(503, headers={"Retry-After": "5"}, json={}),
+        httpx.Response(503, json={}),
+        httpx.Response(200, json={"ok": True}),
+    ]
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        return responses.pop(0)
+
+    orig_async_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        "aegis.enrich.llm.httpx.AsyncClient",
+        lambda *a, **k: orig_async_client(transport=httpx.MockTransport(_handler)),
+    )
+    slept: list[float] = []
+
+    async def _fake_sleep(delay: float) -> None:
+        slept.append(delay)
+
+    monkeypatch.setattr("aegis.enrich.llm.asyncio.sleep", _fake_sleep)
+    data = asyncio.run(_post_with_retries("https://example.com", headers={}, payload={}))
+    assert data == {"ok": True}
+    assert slept == [5.0, 4.0]
+
+
+def test_retry_after_accepts_http_dates() -> None:
+    # Qodo PR #10: RFC 9110 allows `Retry-After: <HTTP-date>`; only delay-seconds was parsed.
+    from datetime import UTC, datetime, timedelta
+    from email.utils import format_datetime
+
+    far_future = format_datetime(datetime.now(UTC) + timedelta(hours=1), usegmt=True)
+    assert _parse_retry_after(far_future) == 30.0  # capped like numeric values
+    soon = format_datetime(datetime.now(UTC) + timedelta(seconds=20), usegmt=True)
+    delay = _parse_retry_after(soon)
+    assert delay is not None and 15.0 <= delay <= 20.0
+    past = format_datetime(datetime.now(UTC) - timedelta(minutes=5), usegmt=True)
+    assert _parse_retry_after(past) is None  # expired: fall back to backoff
+    assert _parse_retry_after("Thu, 99 Foo 2026 25:61:00 GMT") is None
+
+    req = httpx.Request("POST", "https://example.com")
+    resp = httpx.Response(503, headers={"Retry-After": far_future}, request=req)
+    exc = httpx.HTTPStatusError("503", request=req, response=resp)
+    assert _retry_delay_seconds(0, exc) == 30.0
+
+
+@pytest.mark.parametrize("value", ["nan", "NaN", " -nan ", "-inf"])
+def test_retry_after_rejects_non_finite_values(value: str) -> None:
+    # Verifier review of PR #10: float("nan") parses, `nan <= 0` is False and min(nan, 30) is nan,
+    # so `Retry-After: nan` reached asyncio.sleep(nan) -> ValueError.
+    assert _parse_retry_after(value) is None
+
+
+def test_malformed_retry_after_cannot_abort_the_scan(monkeypatch: pytest.MonkeyPatch) -> None:
+    import math
+
+    from aegis.enrich.llm import _post_with_retries
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(503, headers={"Retry-After": "nan"}, json={})
+
+    orig_async_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        "aegis.enrich.llm.httpx.AsyncClient",
+        lambda *a, **k: orig_async_client(transport=httpx.MockTransport(_handler)),
+    )
+    slept: list[float] = []
+
+    async def _strict_sleep(delay: float) -> None:
+        if not math.isfinite(delay):  # what asyncio.sleep does with NaN
+            raise ValueError("Invalid delay: NaN")
+        slept.append(delay)
+
+    monkeypatch.setattr("aegis.enrich.llm.asyncio.sleep", _strict_sleep)
+    with pytest.raises(EnrichmentError):  # -> finding becomes unverified, other findings go on
+        asyncio.run(_post_with_retries("https://example.com", headers={}, payload={}))
+    assert slept == [2.0, 4.0, 8.0]  # fell back to the 5xx backoff
+
+
+def test_retry_after_date_overflow_falls_back(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Qodo PR #10: an enormous numeric zone offset makes parsedate_to_datetime raise OverflowError
+    # on Python 3.12 (ValueError on 3.13+), which escaped and stopped the request.
+    huge_offset = "Wed, 18 Nov 2026 16:20:00 +99999999999999999999"
+    assert _parse_retry_after(huge_offset) is None  # real input, every supported Python
+
+    def _overflow(value: str) -> Any:
+        raise OverflowError("date value out of range")
+
+    # Deterministic on every Python version: the parser itself raises OverflowError.
+    monkeypatch.setattr("aegis.enrich.llm.parsedate_to_datetime", _overflow)
+    assert _parse_retry_after("Wed, 18 Nov 2026 16:20:00 GMT") is None
+    req = httpx.Request("POST", "https://example.com")
+    resp = httpx.Response(503, headers={"Retry-After": huge_offset}, request=req)
+    exc = httpx.HTTPStatusError("503", request=req, response=resp)
+    assert _retry_delay_seconds(0, exc) == 2.0

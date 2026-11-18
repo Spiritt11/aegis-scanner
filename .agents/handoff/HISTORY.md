@@ -199,3 +199,22 @@ PR #1 (`full-review`) yalnızca Qodo'ya tüm kodu inceletmek için açılıp kap
   `os.getenv/environ.get(default=...)`, `APIKey/OTP` kısaltmaları, STATE özet satırı. Hedefler eski kuralda 2 yanlış
   alarm + 5 kaçırma gösterdi.
 - Qodo tur 2 (`2ea6655`): 1 bulgu (LESSONS 72): rakam sonekli adlar (`token2`, `userAPIKey2`) → segmentten sonra rakam.
+- Qodo `a4645d4`: 0 bulgu, 7/7 thread resolved, CI 6/6. **PR #9 merge** (`fea3cc0`, 2026-11-18) — sahibinin onayıyla şef
+  oturumu GitHub üzerinden merge etti; `fix/os-system-rule` dalı korundu.
+- Oturum adları (sahibinin isteği): uygulayıcı oturum **ajan_1** (bu), koordinatör/doğrulayıcı **şef** (fork). Proje
+  ağacına yalnızca ajan_1 yazar; şef ayrı klonda (`~/aegis-bench/verify*`) doğrular ve LLM'li ölçümü yapar.
+
+### 2026-11-18 — ajan_1 — Kimlik bilgisi istisnası ve 5xx backoff (aynı dal, sahibinin onayıyla: "pr için cevabım evet")
+- Şef'in online PyGoat ölçümü (FIELD_TESTS.md (5)): 13 gömülü kimlik bilgisi `true_positive` kural 8 ile `uncertain`'a
+  düşüyordu; 10 bulgu HTTP 503 ile `unverified`. Düzeltme: `triage.py` kural 8 istisnası gömülü kimlik bilgilerine
+  genişletildi (dar koşul: CWE-798/259/321 veya CWE-489/522 + ad segmenti `hardcoded`/`secret`, kendi notu, prompt
+  metni, `policy-9`); `llm.py` 5xx = 429 backoff, `Retry-After` 429 ve 503'te.
+- Doğrulama: lint temiz, 204 test (9 yeni test eski kodda FAIL; 4 "dar istisna" testi davranışı sabitliyor), dogfood 0.
+- **PR #10** açıldı (`409767c`). Şef doğruladı ve online yeniden ölçtü: anahtar maddelerde TP 12/17 → 16/17; `unverified`
+  10 → 17 (429'lar kota kaynaklı olabilir; PR metninde açıkça belirtildi). Qodo tur 1: 2 bulgu (LESSONS 73–74) →
+  HTTP-date `Retry-After`; NEXT/FIELD_TESTS'e gerçek sonuçlar.
+- Şef `07e2f49`'u doğrularken `Retry-After: nan` ile tüm taramanın çöktüğünü buldu (LESSONS 75) → `math.isfinite`
+  ayrıştırıcıda + `_retry_delay_seconds` her zaman sonlu. `confidence` NaN'ı şema zaten reddediyor (kontrol edildi);
+  audit önbelleğinden okunan `confidence` (`scan_pipeline.py:140`) NaN olabilir ama yalnızca gösterimi bozar (not).
+- Qodo tur 2 (`796df2d`): 1 bulgu (LESSONS 76) — Python 3.12'de devasa zaman dilimi farkı `OverflowError`; yakalandı,
+  çıkarma işlemi de `try` içinde. 3.12'de ayrıca doğrulandı (uv Python 3.12.16).

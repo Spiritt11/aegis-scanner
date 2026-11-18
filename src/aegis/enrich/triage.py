@@ -42,8 +42,9 @@ _SYSTEM_PROMPT = (
     "misconfiguration finding (no data flow), the source is the externally reachable entry point "
     "whose sensitive or authenticated data the misconfiguration actually exposes; cite that "
     'line as kind "source", or use uncertain if no such entry point is visible. Exception: when '
-    "the flagged line is itself the exposure (debug mode enabled, CWE-489 / CWE-215), cite the "
-    'flagged line as kind "sink"; no separate source is needed. In evidence, '
+    "the flagged line is itself the exposure (debug mode enabled, CWE-489 / CWE-215, or a "
+    'hardcoded credential or secret, CWE-798), cite the flagged line as kind "sink"; no '
+    "separate source is needed. In evidence, "
     "use the exact file path shown after `- file:`.\n"
     '9. If your rationale depends on an unverified condition ("if the file is untrusted", '
     '"if an attacker can write to this path", "if user input reaches this"), the verdict '
@@ -58,7 +59,7 @@ _SYSTEM_PROMPT = (
 # Bump when post-parse enforcement in `triage_finding` changes (code, not prompt text).
 # Prompt text, the user-prompt template, the response schema and the language are covered
 # automatically by `triage_prompt_version`, which hashes a full rendered prompt.
-_TRIAGE_POLICY_TAG = "policy-8"
+_TRIAGE_POLICY_TAG = "policy-9"
 
 # Debug-mode findings, where the flagged line is itself the exposure (no attacker data flow
 # exists), e.g. a Flask/Django app started with debug mode on. Both the CWE and a `debug` token in
@@ -70,6 +71,14 @@ _CWE_ID_RE = re.compile(r"CWE-(\d+)", re.IGNORECASE)
 _DEBUG_RULE_NAME_RE = re.compile(r"(?:^|[-_])debug(?:[-_]|$)", re.IGNORECASE)
 _LINE_SPAN_RE = re.compile(r"(\d+)(?:\s*-\s*(\d+))?")
 
+# Hardcoded credentials: the committed secret on the flagged line is the exposure, so there is no
+# attacker source to cite either. Credential CWEs qualify by themselves; registry rules that label
+# hardcoded secrets with a broader CWE (CWE-489 `avoid_hardcoded_config_SECRET_KEY`, CWE-522
+# `jwt-python-hardcoded-secret`) also need a `hardcoded` / `secret` segment in the rule name.
+_CREDENTIAL_CWES = frozenset({"CWE-259", "CWE-321", "CWE-798"})
+_CREDENTIAL_LABEL_CWES = frozenset({"CWE-489", "CWE-522"})
+_CREDENTIAL_RULE_NAME_RE = re.compile(r"(?:^|[-_])(?:hardcoded|secret)(?:[-_]|$)", re.IGNORECASE)
+
 _SEVERE_FP_NOTE = (
     "[LLM false_positive önerdi; high/critical bulgular yalnızca analist onayıyla "
     "(`aegis triage --fingerprint ... --verdict false_positive`) bastırılabilir.]"
@@ -79,6 +88,10 @@ _SEVERE_FP_NOTE = (
 _NO_SOURCE_NOTE = (
     "[LLM true_positive önerdi ancak bağlamda görünen bir saldırgan kaynağı (evidence kind=source) "
     "göstermedi; karar uncertain olarak işaretlendi.]"
+)
+_NO_CREDENTIAL_LINE_NOTE = (
+    "[LLM true_positive önerdi ancak kanıtlarda gömülü kimlik bilgisinin bulunduğu, bağlamda "
+    "görünen işaretli satırı göstermedi; karar uncertain olarak işaretlendi.]"
 )
 _NO_FLAGGED_LINE_NOTE = (
     "[LLM true_positive önerdi ancak kanıtlarda bulgunun kendi dosyasındaki, bağlamda görünen "
@@ -131,6 +144,24 @@ def _is_debug_mode_finding(finding: Finding) -> bool:
     return _DEBUG_RULE_NAME_RE.search(rule_name) is not None
 
 
+def _cwe_id(finding: Finding) -> str | None:
+    match = _CWE_ID_RE.search(finding.cwe or "")
+    return f"CWE-{match.group(1)}" if match else None
+
+
+def _is_hardcoded_credential_finding(finding: Finding) -> bool:
+    """True for a hardcoded credential/secret rule (see `_CREDENTIAL_CWES`)."""
+    cwe = _cwe_id(finding)
+    if cwe in _CREDENTIAL_CWES:
+        return True
+    rule_name = finding.rule_id.rsplit(".", 1)[-1]
+    return cwe in _CREDENTIAL_LABEL_CWES and _CREDENTIAL_RULE_NAME_RE.search(rule_name) is not None
+
+
+def _flagged_line_is_exposure(finding: Finding) -> bool:
+    return _is_debug_mode_finding(finding) or _is_hardcoded_credential_finding(finding)
+
+
 def _cited_spans(lines: str) -> list[tuple[int, int]]:
     """Parse an evidence `lines` value ("42", "40-45", "3, 7-9") into inclusive spans."""
     spans: list[tuple[int, int]] = []
@@ -161,10 +192,11 @@ def _cites_visible_flagged_line(
 def _has_required_evidence(
     evidence: list[TriageEvidenceSchema], code_context: str, finding: Finding
 ) -> bool:
-    """Rule 8: a true_positive needs a visible source, or the flagged line for debug-mode CWEs."""
+    """Rule 8: a true_positive needs a visible source, or the flagged line when that line is the
+    exposure itself (debug mode, hardcoded credential)."""
     if _has_visible_source_evidence(evidence, code_context, finding.location.file):
         return True
-    return _is_debug_mode_finding(finding) and _cites_visible_flagged_line(
+    return _flagged_line_is_exposure(finding) and _cites_visible_flagged_line(
         evidence, code_context, finding
     )
 
@@ -353,7 +385,12 @@ async def triage_finding(
         # in its (rejected) true_positive claim, so cap it below the confirmation threshold.
         verdict = Verdict.UNCERTAIN
         confidence = min(confidence, min_confidence)
-        note = _NO_FLAGGED_LINE_NOTE if _is_debug_mode_finding(finding) else _NO_SOURCE_NOTE
+        if _is_debug_mode_finding(finding):
+            note = _NO_FLAGGED_LINE_NOTE
+        elif _is_hardcoded_credential_finding(finding):
+            note = _NO_CREDENTIAL_LINE_NOTE
+        else:
+            note = _NO_SOURCE_NOTE
         rationale = f"{note} {rationale}"
 
     is_severe = finding.severity in (Severity.HIGH, Severity.CRITICAL)
