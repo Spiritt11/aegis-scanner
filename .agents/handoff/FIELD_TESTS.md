@@ -102,3 +102,14 @@ Sahibinin yeniden online taraması (düzeltmelerden sonra): **1 gerçek / 0 şü
 (kaynak `method_name` + sink `getattr` doğru gösterildi), öncelikli listede tek bulgu. Kalan gözlemler:
 `0.0.0.0` hâlâ FP (bulgu başına triage aynı dosyadaki RCE'yi bağlamıyor — tasarım sınırı); `info` bulguları
 LLM'e gidiyordu (9 çağrının 4'ü) ve Semgrep uyarısında mutlak yol vardı → ikisi de düzeltildi.
+
+## 2026-11-18 (3) — Yerel masaüstü kelime oyunu (Tkinter/Kivy, üçüncü taraf, anonim)
+
+Online tarama (`main`, PR #6 sonrası) → **0 bulgu**, 2 dosya tarandı, LLM çağrısı yok. **Doğru:** ağ girişi /
+saldırgan kaynağı yok; tek riskli görünen satır `os.system('mpg123 ' + sabit_dosya_adı)`.
+
+Sağlama (sentetik dosya, `--config auto`): `os.system("mpg123 " + X)` registry kurallarınca yalnızca X bir **web
+isteğinden** geliyorsa raporlanıyor; `input()`, `sys.argv`, ortam değişkeni, parametre → hiçbir kural yok. Aegis'in
+`subprocess(..., shell=True)` kuralı ise her zaman HIGH → tutarsızlık. Düzeltme (`fix/os-system-rule`): yeni kural
+`os-system-non-literal` (medium, sabit komutlar hariç) + `shell=True` kuralına `check_call`/`check_output`. Aynı
+repo yeni kuralla yeniden tarandı: yine 0 bulgu (sabit değer); sentetik kullanıcı girdisi satırı yakalandı.

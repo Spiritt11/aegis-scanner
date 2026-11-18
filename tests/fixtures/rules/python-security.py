@@ -227,3 +227,69 @@ def unrelated_default(record, mode="summary"):
     handler = getattr(service, mode)
     # ok: aegis.python.flask.request-data-file-path
     return (ROOT / mode).read_text(), handler
+
+
+# --- aegis.python.security.os-system-non-literal / subprocess-shell-true -----------------------
+import subprocess  # noqa: E402
+import sys  # noqa: E402
+from os import popen as os_popen  # noqa: E402
+from os import system  # noqa: E402
+
+PLAYER = "mpg123"
+
+
+def play_user_file():
+    name = input("file: ")
+    # ruleid: aegis.python.security.os-system-non-literal
+    os.system("mpg123 " + name)
+
+
+def play_argv():
+    # ruleid: aegis.python.security.os-system-non-literal
+    os.system(f"mpg123 {sys.argv[1]}")
+
+
+def play_param(path):
+    # ruleid: aegis.python.security.os-system-non-literal
+    system("mpg123 %s" % path)
+
+
+def play_keyword(path):
+    # ruleid: aegis.python.security.os-system-non-literal
+    os.system(command="mpg123 " + path)
+
+
+def list_dir(path):
+    # ruleid: aegis.python.security.os-system-non-literal
+    os.popen("ls " + path).read()
+    # ruleid: aegis.python.security.os-system-non-literal
+    os_popen(cmd="ls " + path)
+    # ruleid: aegis.python.security.os-system-non-literal
+    return subprocess.getoutput("ls " + path)
+
+
+def play_fixed():
+    speech_file = "speech.mp3"
+    # ok: aegis.python.security.os-system-non-literal
+    os.system("mpg123 " + speech_file)
+    # ok: aegis.python.security.os-system-non-literal
+    os.system(PLAYER + " speech.mp3")
+    # ok: aegis.python.security.os-system-non-literal
+    os.system("clear")
+
+
+def run_list(path):
+    # ok: aegis.python.security.os-system-non-literal
+    subprocess.run(["mpg123", path], check=True)
+
+
+def check_output_shell(cmd):
+    # ruleid: aegis.python.security.subprocess-shell-true
+    subprocess.check_output(cmd, shell=True)
+    # ruleid: aegis.python.security.subprocess-shell-true
+    subprocess.check_call(cmd, shell=True)
+
+
+def report_status(cmd):
+    # ruleid: aegis.python.security.os-system-non-literal
+    print("exit code:", os.system(cmd))

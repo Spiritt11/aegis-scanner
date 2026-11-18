@@ -40,6 +40,10 @@ Ek: Semgrep `metavariable-regex` baştan sabitlenmiş eşleşme yapar (`re.match
 | 63 | `@app.get(rule="/x/<n>")` route'ları kaçıyor | Decorator argümanı yalnızca konumsal yazıldı | Madde 13'ün decorator hâli: çerçevenin **anahtar kelimeli** decorator argümanlarını (`rule=`) da yaz |
 | 64 | `def v(id, mode="x")` + `/items/<id>`: `mode` kaynak sayılıyor | "Route'ta herhangi bir değişken var" yaklaşıklaması, adı eşleştirmiyordu | Semgrep'te `$PARAM` URL değişkeniyle tam eşleştirilemiyor (`metavariable-pattern` bağlamaları dışarı taşımıyor, `comparison` string birleştirmeyi desteklemiyor). `str($PARAM) in str($URL)` en dar doğru yaklaşım; kalan sınırı kural yorumunda **belgele** |
 
+Ek (2026-11-18, `fix/os-system-rule`): "sabit argümanlı çağrıyı hariç tut" için `pattern-not-inside: $F("...", ...)`
+gibi **genel** bir istisna, sabit string alan *başka* bir çağrının içindeki bulguyu da siler
+(`print("x", os.system(cmd))`). İstisnayı yalnızca hedef çağrının kendisine (`pattern-not: os.system("...")`) yaz.
+
 Ek: Sahibi saha reposunu sildikten sonra kural boş döndü ("Invalid scanning root") — boş sonucu regresyon sanmadan önce Semgrep `errors` alanına bak.
 
 ## PR #5 (2026-11-18) — tur 1: 5 bulgu, hepsi düzeltildi

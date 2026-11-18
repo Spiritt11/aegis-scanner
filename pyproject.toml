@@ -55,6 +55,8 @@ ignore = ["S101"]  # pytest asserts
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S105", "S106", "S108", "S602", "S603", "S607", "S608"]
+# Semgrep rule targets are deliberately vulnerable code (never executed).
+"tests/fixtures/rules/**" = ["S105", "S106", "S108", "S602", "S603", "S605", "S607", "S608", "UP031"]
 
 [tool.mypy]
 strict = true
