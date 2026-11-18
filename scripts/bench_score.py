@@ -3,7 +3,8 @@
 
 Usage (from the directory that contains the benchmark checkout):
     aegis scan pygoat --no-llm --format json --output pygoat.json
-    python <aegis>/scripts/bench_score.py <aegis>/benchmarks/pygoat.json pygoat.json --prefix pygoat/
+    python <aegis>/scripts/bench_score.py <aegis>/benchmarks/pygoat.json pygoat.json \\
+        --prefix pygoat/
 
 Detection-only recall: an item counts as found when any report finding overlaps any of its
 locations. It does not judge triage verdicts. Never imports or runs the benchmark code.
@@ -54,8 +55,10 @@ def main(argv: list[str] | None = None) -> int:
         mark = "x" if item in found else " "
         print(f"  [{mark}] {item['id']:<20} {item['cwe']:<9} {item['title']}")
     pct = 100 * len(found) / len(items) if items else 0.0
-    print(f"Recall: {len(found)}/{len(items)} ({pct:.0f}%)  |  report findings: "
-          f"{len(report.get('findings', []))}")
+    print(
+        f"Recall: {len(found)}/{len(items)} ({pct:.0f}%)  |  report findings: "
+        f"{len(report.get('findings', []))}"
+    )
     return 0
 
 

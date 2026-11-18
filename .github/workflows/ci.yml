@@ -28,8 +28,8 @@ jobs:
 
       - name: Format & Lint
         run: |
-          ruff format --check src tests
-          ruff check src tests
+          ruff format --check src tests scripts
+          ruff check src tests scripts
 
       - name: Architecture Layer Check
         run: lint-imports
