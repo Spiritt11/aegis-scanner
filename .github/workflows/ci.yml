@@ -59,6 +59,9 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e . semgrep
 
+      - name: Bundled rule tests
+        run: semgrep --test --config rules/python-security.yml tests/fixtures/rules/python-security.py
+
       - name: Self-scan (deterministic, no LLM)
         run: aegis scan src --no-llm --fail-on high --format sarif --output aegis.sarif
 

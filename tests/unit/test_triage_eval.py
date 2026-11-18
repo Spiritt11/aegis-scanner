@@ -104,7 +104,10 @@ def test_true_positive_without_source_evidence_is_downgraded() -> None:
     client = _ScriptedLLM({}, default=("true_positive", 0.95), cite_source=False)
     report = asyncio.run(evaluate_cases(cases, client, budget=BudgetGuard()))
     assert all(r.verdict is Verdict.UNCERTAIN for r in report.results)
-    assert all("saldırgan kaynağı" in r.rationale for r in report.results)
+    for r in report.results:
+        # Debug-mode cases name the missing flagged line; all others the missing source.
+        expected = "işaretli satırı" if "debug" in r.case.case_id else "saldırgan kaynağı"
+        assert expected in r.rationale, r.case.case_id
 
 
 def test_turkish_lang_reaches_prompt() -> None:
@@ -278,3 +281,132 @@ def test_eval_script_reports_write_failure_without_traceback(
     assert "Rapor yazılamadı" in out.err
     assert "| tablo |" in out.out  # results are not lost
     assert module["write_report"](tmp_path / "ok" / "r.md", "ok") == 0
+
+
+class _EvidenceLLM:
+    """Answers true_positive citing only the given evidence (no `source` unless provided)."""
+
+    model_id = "fake-model"
+
+    def __init__(self, evidence: list[dict[str, str]]) -> None:
+        self._evidence = evidence
+
+    async def complete_json(
+        self, system: str, user: str, schema: dict[str, Any], max_tokens: int = 4096
+    ) -> LLMResult:
+        raw = json.dumps(
+            {
+                "verdict": "true_positive",
+                "confidence": 0.9,
+                "severity_adjustment": "keep",
+                "rationale": "scripted",
+                "evidence": self._evidence,
+            }
+        )
+        return LLMResult(raw_text=raw, tokens_used=10, cost_usd=0.0)
+
+
+_DEBUG_RULE = "python.flask.security.audit.debug-enabled.debug-enabled"
+
+
+def _finding(cwe: str | None, *, line: int = 3, rule_id: str = _DEBUG_RULE) -> Any:
+    from aegis.domain.enums import Severity
+    from aegis.domain.models import Finding, FindingMetadata, Location
+
+    return Finding(
+        fingerprint="sha256:debug",
+        rule_id=rule_id,
+        title="debug",
+        severity=Severity.MEDIUM,
+        language="python",
+        location=Location(file="web/server.py", start_line=line, end_line=line),
+        message="debug=True",
+        metadata=FindingMetadata(semgrep_version="1", scanned_at="t", repo_id="r"),
+        cwe=cwe,
+    )
+
+
+_DEBUG_CTX = "1: from flask import Flask\n2: app = Flask(__name__)\n3: app.run(debug=True)"
+
+
+def _triage(finding: Any, evidence: list[dict[str, str]]) -> Any:
+    from aegis.enrich.triage import triage_finding
+
+    outcome = asyncio.run(
+        triage_finding(finding, _DEBUG_CTX, client=_EvidenceLLM(evidence), budget=BudgetGuard())
+    )
+    return outcome.verdict
+
+
+def _triage_verdict(finding: Any, evidence: list[dict[str, str]]) -> Verdict:
+    verdict: Verdict = _triage(finding, evidence).verdict
+    return verdict
+
+
+@pytest.mark.parametrize("cwe", ["CWE-489: Active Debug Code", "cwe-215", "CWE-489"])
+def test_debug_mode_true_positive_kept_when_flagged_line_is_cited(cwe: str) -> None:
+    sink = [{"file": "web/server.py", "lines": "3", "kind": "sink"}]
+    assert _triage_verdict(_finding(cwe), sink) is Verdict.TRUE_POSITIVE
+
+
+@pytest.mark.parametrize(
+    "evidence",
+    [
+        [],  # no evidence at all
+        [{"file": "web/server.py", "lines": "1", "kind": "sink"}],  # not the flagged line
+        [{"file": "other/server.py", "lines": "3", "kind": "sink"}],  # another file
+        [{"file": "web/server.py", "lines": "40", "kind": "sink"}],  # line not in context
+    ],
+)
+def test_debug_mode_without_flagged_line_evidence_is_downgraded(
+    evidence: list[dict[str, str]],
+) -> None:
+    assert _triage_verdict(_finding("CWE-489"), evidence) is Verdict.UNCERTAIN
+
+
+@pytest.mark.parametrize("cwe", [None, "CWE-942", "CWE-4890", "CWE-48"])
+def test_flagged_line_alone_does_not_confirm_other_cwes(cwe: str | None) -> None:
+    # Data-flow and other misconfiguration findings still need a visible `source`.
+    sink = [{"file": "web/server.py", "lines": "3", "kind": "sink"}]
+    assert _triage_verdict(_finding(cwe), sink) is Verdict.UNCERTAIN
+
+
+def test_debug_mode_flagged_line_must_be_visible_in_context() -> None:
+    # Finding points at a line the context does not show: the citation cannot be verified.
+    sink = [{"file": "web/server.py", "lines": "9", "kind": "sink"}]
+    assert _triage_verdict(_finding("CWE-489", line=9), sink) is Verdict.UNCERTAIN
+
+
+# Flagged line 3 lies strictly inside each span, so a literal-number match would miss it.
+@pytest.mark.parametrize("lines", ["2-4", "1 - 5", "5-1", "1, 2-4"])
+def test_debug_mode_span_covering_flagged_line_is_accepted(lines: str) -> None:
+    sink = [{"file": "web/server.py", "lines": lines, "kind": "sink"}]
+    assert _triage_verdict(_finding("CWE-489"), sink) is Verdict.TRUE_POSITIVE
+
+
+@pytest.mark.parametrize("lines", ["1-2", "4-9", "30-40"])
+def test_debug_mode_span_missing_flagged_line_is_downgraded(lines: str) -> None:
+    sink = [{"file": "web/server.py", "lines": lines, "kind": "sink"}]
+    assert _triage_verdict(_finding("CWE-489"), sink) is Verdict.UNCERTAIN
+
+
+@pytest.mark.parametrize(
+    "rule_id",
+    [
+        "python.lang.audit.print-leftover.print-leftover",  # CWE-489 but not a debug-mode rule
+        "python.lang.audit.debugger-import.pdb-usage",  # "debug" only in a parent segment
+        "python.flask.security.audit.nodebugx.nodebugx",  # "debug" not a separate token
+    ],
+)
+def test_debug_cwe_on_other_rule_still_needs_source(rule_id: str) -> None:
+    sink = [{"file": "web/server.py", "lines": "3", "kind": "sink"}]
+    result = _triage(_finding("CWE-489", rule_id=rule_id), sink)
+    assert result.verdict is Verdict.UNCERTAIN
+    assert "saldırgan kaynağı" in result.rationale
+
+
+def test_debug_mode_downgrade_note_names_missing_flagged_line() -> None:
+    result = _triage(_finding("CWE-489"), [])
+    assert result.verdict is Verdict.UNCERTAIN
+    assert "işaretli satırı" in result.rationale
+    assert "saldırgan kaynağı" not in result.rationale

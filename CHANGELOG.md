@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Bundled rule `aegis.python.flask.upload-filename-path-traversal` (CWE-22): flags a client-supplied Flask upload filename (from `request.files`, including aliases, `.get()` and `.getlist()`) that reaches `open()` / `.save()` / `shutil.copyfile` / `shutil.move`, positionally or by keyword, without `secure_filename()`. Rule tests live in `tests/fixtures/rules/` and run via `semgrep --test` in CI.
+
+### Fixed
+- Triage no longer downgrades a confirmed debug-mode finding (CWE-489 / CWE-215 *and* `debug` in the rule name, e.g. Flask `debug=True`) to `uncertain` just because no attacker `source` exists: for these findings, evidence citing, or a line range covering, the visible flagged line in the finding's own file is enough, and a downgrade note names that missing citation. All other findings still need visible `source` evidence. Cached verdicts from the previous policy are re-triaged.
+
 ## [0.1.0] - 2026-11-17
 
 First release (school project scope).

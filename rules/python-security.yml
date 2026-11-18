@@ -39,3 +39,34 @@ rules:
     pattern-either:
       - pattern: pickle.loads(...)
       - pattern: pickle.load(...)
+
+  - id: aegis.python.flask.upload-filename-path-traversal
+    languages: [python]
+    severity: ERROR
+    message: >-
+      The client-supplied upload filename reaches a file path without sanitization; a name like
+      `../../app.py` can overwrite arbitrary files. Use `werkzeug.utils.secure_filename()` or
+      generate the file name on the server.
+    metadata:
+      cwe: "CWE-22"
+      owasp: "A01:2021 - Broken Access Control"
+    mode: taint
+    pattern-sources:
+      # The whole upload collection is attacker-controlled; taint tracking then follows
+      # aliases, `.get()` / `.getlist()` results, indexing and loops down to `.filename`.
+      - pattern: flask.request.files
+    pattern-sanitizers:
+      - pattern: werkzeug.utils.secure_filename(...)
+      - pattern: secure_filename(...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: open($PATH, ...)
+              - pattern: open(..., file=$PATH, ...)
+              - pattern: $FILE.save($PATH, ...)
+              - pattern: $FILE.save(..., dst=$PATH, ...)
+              - pattern: shutil.copyfile($SRC, $PATH, ...)
+              - pattern: shutil.copyfile(..., dst=$PATH, ...)
+              - pattern: shutil.move($SRC, $PATH, ...)
+              - pattern: shutil.move(..., dst=$PATH, ...)
+          - focus-metavariable: $PATH

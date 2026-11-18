@@ -18,7 +18,8 @@ flash-lite: 9/13 → 13/13 (PR #3; kodda kaynak kanıtı zorunluluğu dahil, bkz
   ayrımına geçirilebilir (fiyatlar resmi sayfadan doğrulanmalı).
 - Büyük modelleri ölçmek için Google faturalandırması gerekir (**sahibinin kararı**).
 - Ücretsiz katmanda 429'lar: varsayılan `jobs`/`request_delay_sec` ücretsiz katmana göre mi ayarlansın? (sahibine sor)
-- Vaka setini büyüt (JS/TS, SSRF, path traversal, XXE); 13 vaka küçük bir örneklem.
+- Vaka setini büyüt (JS/TS, SSRF, path traversal, XXE); 14 vaka küçük bir örneklem.
+- (Fikir, sahibine sor) Hedef repoda `rules/` yoksa Aegis'in kendi kurallarını `auto` ile birlikte çalıştırmak.
 
 ### (Eski plan, referans için)
 Saha denemesinde LLM 12 bulgunun 12'sine "Gerçek Açık" dedi; koda bakınca çoğu yanlış/abartılıydı

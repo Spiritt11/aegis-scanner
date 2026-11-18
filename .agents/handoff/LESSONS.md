@@ -1,6 +1,6 @@
 # Dersler — harici incelemelerin bulduğu hatalar
 
-Qodo (`qodo-code-review[bot]`) şimdiye kadar **52 hata** buldu (PR #1: 28, PR #2: 7, PR #3: 17). Hiçbirini
+Qodo (`qodo-code-review[bot]`) şimdiye kadar **57 hata** buldu (PR #1: 28, PR #2: 7, PR #3: 17, PR #5: 5). Hiçbirini
 ruff/mypy/testler yakalamadı. Bu hatalardan çıkan *türler* kontrol listesi olarak
 [`.agents/skills/code-review/SKILL.md`](../skills/code-review/SKILL.md)'de; kod yazmadan ve push'tan
 önce o listeyle diff'i incele.
@@ -20,6 +20,16 @@ ruff/mypy/testler yakalamadı. Bu hatalardan çıkan *türler* kontrol listesi o
    (önceden slot ayırma) düzeltildi ve her seferinde Qodo yeni bulgu çıkardı. Eşzamanlı kod
    (kilit, event loop, iptal, sıralama) en çok hata çıkan alan; tasarımı baştan düşün.
 4. **Her yeni seçenek için dokümanları güncelle:** `aegis.toml.example`, `docs/API.md`, `CHANGELOG.md`.
+
+## PR #5 (2026-11-18) — tur 1: 5 bulgu, hepsi düzeltildi
+
+| # | Bulgu | Kök neden | Ders |
+|---|---|---|---|
+| 53 | `open(file=p)` / `.save(dst=p)` kuralı atlatıyor | Sink desenleri yalnızca konumsal argüman | Yeni Semgrep kuralında her sink için **anahtar kelimeli** argüman biçimini de yaz ve test et |
+| 54 | `files = request.files` takma adı / `getlist()[0]` kaynak değil | Kaynak her sözdizimi biçimi için ayrı elle yazıldı | Taint kuralında kaynağı **en üst nesne** yap (`flask.request.files`), yayılımı motora bırak |
+| 55 | CWE-489 etiketli ilgisiz kural istisnadan yararlanıyor | İstisna yalnızca bir etikete (CWE) bağlandı | Güvenlik istisnası dar olmalı: etiket + kural kimliği gibi **birden fazla** koşul |
+| 56 | `"40-45"` aralığı satır 42'yi kapsamıyor sayılıyor | Satır alanı sayı listesi olarak okundu | LLM'den gelen alanı ayrıştırırken **tüm geçerli biçimleri** (aralık, liste) kabul et |
+| 57 | Debug düşürmesinde not "kaynak yok" diyor | Yeni dal eklendi, mesaj eski kaldı | Yeni bir karar dalı eklerken kullanıcıya gösterilen **gerekçe metnini** de ayır |
 
 ## PR #3 (2026-11-17) — tur 1: 7 bulgu, hepsi düzeltildi
 

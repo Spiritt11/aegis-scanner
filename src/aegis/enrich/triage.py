@@ -41,7 +41,9 @@ _SYSTEM_PROMPT = (
     "of a risky API (pickle, torch.load, subprocess, wildcard CORS) is not enough. For a "
     "misconfiguration finding (no data flow), the source is the externally reachable entry point "
     "whose sensitive or authenticated data the misconfiguration actually exposes; cite that "
-    'line as kind "source", or use uncertain if no such entry point is visible. In evidence, '
+    'line as kind "source", or use uncertain if no such entry point is visible. Exception: when '
+    "the flagged line is itself the exposure (debug mode enabled, CWE-489 / CWE-215), cite the "
+    'flagged line as kind "sink"; no separate source is needed. In evidence, '
     "use the exact file path shown after `- file:`.\n"
     '9. If your rationale depends on an unverified condition ("if the file is untrusted", '
     '"if an attacker can write to this path", "if user input reaches this"), the verdict '
@@ -56,7 +58,17 @@ _SYSTEM_PROMPT = (
 # Bump when post-parse enforcement in `triage_finding` changes (code, not prompt text).
 # Prompt text, the user-prompt template, the response schema and the language are covered
 # automatically by `triage_prompt_version`, which hashes a full rendered prompt.
-_TRIAGE_POLICY_TAG = "policy-5"
+_TRIAGE_POLICY_TAG = "policy-7"
+
+# Debug-mode findings, where the flagged line is itself the exposure (no attacker data flow
+# exists), e.g. a Flask/Django app started with debug mode on. Both the CWE and a `debug` token in
+# the rule name are required: a CWE label alone may sit on unrelated rules (e.g. leftover debug
+# prints). For these, evidence citing the flagged line is enough to keep a true_positive; every
+# other finding still needs a visible `source`.
+_DEBUG_MODE_CWES = frozenset({"CWE-215", "CWE-489"})
+_CWE_ID_RE = re.compile(r"CWE-(\d+)", re.IGNORECASE)
+_DEBUG_RULE_NAME_RE = re.compile(r"(?:^|[-_])debug(?:[-_]|$)", re.IGNORECASE)
+_LINE_SPAN_RE = re.compile(r"(\d+)(?:\s*-\s*(\d+))?")
 
 _SEVERE_FP_NOTE = (
     "[LLM false_positive önerdi; high/critical bulgular yalnızca analist onayıyla "
@@ -67,6 +79,10 @@ _SEVERE_FP_NOTE = (
 _NO_SOURCE_NOTE = (
     "[LLM true_positive önerdi ancak bağlamda görünen bir saldırgan kaynağı (evidence kind=source) "
     "göstermedi; karar uncertain olarak işaretlendi.]"
+)
+_NO_FLAGGED_LINE_NOTE = (
+    "[LLM true_positive önerdi ancak kanıtlarda bulgunun kendi dosyasındaki, bağlamda görünen "
+    "işaretli satırı göstermedi; karar uncertain olarak işaretlendi.]"
 )
 _CONTEXT_LINE_RE = re.compile(r"^(\d+): ", re.MULTILINE)
 _LINE_NUMBER_RE = re.compile(r"\d+")
@@ -104,6 +120,53 @@ def _has_visible_source_evidence(
         if any(n in visible for n in referenced):
             return True
     return False
+
+
+def _is_debug_mode_finding(finding: Finding) -> bool:
+    """True for a debug-mode rule (CWE-489/215 and `debug` in the rule name)."""
+    match = _CWE_ID_RE.search(finding.cwe or "")
+    if match is None or f"CWE-{match.group(1)}" not in _DEBUG_MODE_CWES:
+        return False
+    rule_name = finding.rule_id.rsplit(".", 1)[-1]
+    return _DEBUG_RULE_NAME_RE.search(rule_name) is not None
+
+
+def _cited_spans(lines: str) -> list[tuple[int, int]]:
+    """Parse an evidence `lines` value ("42", "40-45", "3, 7-9") into inclusive spans."""
+    spans: list[tuple[int, int]] = []
+    for start, end in _LINE_SPAN_RE.findall(lines):
+        a, b = int(start), int(end or start)
+        spans.append((min(a, b), max(a, b)))
+    return spans
+
+
+def _cites_visible_flagged_line(
+    evidence: list[TriageEvidenceSchema], code_context: str, finding: Finding
+) -> bool:
+    """True if any evidence item cites (a span covering) a visible flagged line of its file."""
+    visible = {int(n) for n in _CONTEXT_LINE_RE.findall(code_context)}
+    loc = finding.location
+    flagged = [n for n in range(loc.start_line, loc.end_line + 1) if n in visible]
+    if not flagged:
+        return False
+    for item in evidence:
+        if not _same_file(item.file, loc.file):
+            continue
+        for a, b in _cited_spans(item.lines):
+            if any(a <= n <= b for n in flagged):
+                return True
+    return False
+
+
+def _has_required_evidence(
+    evidence: list[TriageEvidenceSchema], code_context: str, finding: Finding
+) -> bool:
+    """Rule 8: a true_positive needs a visible source, or the flagged line for debug-mode CWEs."""
+    if _has_visible_source_evidence(evidence, code_context, finding.location.file):
+        return True
+    return _is_debug_mode_finding(finding) and _cites_visible_flagged_line(
+        evidence, code_context, finding
+    )
 
 
 @dataclass(frozen=True)
@@ -283,14 +346,15 @@ async def triage_finding(
     if parsed.confidence < min_confidence:
         verdict = Verdict.UNCERTAIN
 
-    if verdict is Verdict.TRUE_POSITIVE and not _has_visible_source_evidence(
-        parsed.evidence, code_context, finding.location.file
+    if verdict is Verdict.TRUE_POSITIVE and not _has_required_evidence(
+        parsed.evidence, code_context, finding
     ):
         # Rule 8 is enforced here, not only requested in the prompt. The model's confidence was
         # in its (rejected) true_positive claim, so cap it below the confirmation threshold.
         verdict = Verdict.UNCERTAIN
         confidence = min(confidence, min_confidence)
-        rationale = f"{_NO_SOURCE_NOTE} {rationale}"
+        note = _NO_FLAGGED_LINE_NOTE if _is_debug_mode_finding(finding) else _NO_SOURCE_NOTE
+        rationale = f"{note} {rationale}"
 
     is_severe = finding.severity in (Severity.HIGH, Severity.CRITICAL)
     if is_severe and verdict is Verdict.FALSE_POSITIVE:
