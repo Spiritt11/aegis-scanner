@@ -108,6 +108,24 @@ def test_llm_false_positive_on_severe_finding_becomes_uncertain(severity: Severi
     assert "analist" in outcome.verdict.rationale
 
 
+@pytest.mark.parametrize("severity", [Severity.HIGH, Severity.CRITICAL])
+def test_overridden_false_positive_does_not_keep_its_confidence(severity: Severity) -> None:
+    # Field test 2026-11-18: the report showed "Şüpheli, güven: 1.00" because the confidence the
+    # model had in its (overridden) false_positive was kept on the uncertain verdict.
+    outcome = asyncio.run(
+        triage_finding(
+            _finding(severity),
+            "import subprocess\n",
+            client=_FixedLLM(),
+            budget=BudgetGuard(max_usd=0, max_tokens=0),
+            min_confidence=0.6,
+        )
+    )
+    assert outcome.verdict.verdict is Verdict.UNCERTAIN
+    assert outcome.verdict.confidence is not None
+    assert outcome.verdict.confidence <= 0.6
+
+
 def test_llm_false_positive_on_medium_finding_is_kept() -> None:
     outcome = asyncio.run(
         triage_finding(

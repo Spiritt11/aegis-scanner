@@ -73,6 +73,8 @@ def _format_finding_block(finding: Finding) -> list[str]:
 def render_markdown(result: ScanResult, *, include_false_positives: bool = False) -> str:
     """Render `ScanResult` as human-readable Markdown."""
     bv = result.summary.by_verdict
+    # `summary.by_severity` has no `info` key (JSON schema); count it here so the rows add up.
+    info_count = sum(1 for f in result.findings if f.is_informational())
     out: list[str] = [
         "# Aegis Scanner Raporu",
         "",
@@ -85,8 +87,8 @@ def render_markdown(result: ScanResult, *, include_false_positives: bool = False
         f"| Toplam Bulgu | {result.summary.total} |",
         f"| Critical / High | {result.summary.by_severity.get('critical', 0)} / "
         f"{result.summary.by_severity.get('high', 0)} |",
-        f"| Medium / Low | {result.summary.by_severity.get('medium', 0)} / "
-        f"{result.summary.by_severity.get('low', 0)} |",
+        f"| Medium / Low / Info | {result.summary.by_severity.get('medium', 0)} / "
+        f"{result.summary.by_severity.get('low', 0)} / {info_count} |",
         f"| AI Triyaj (Gerçek / Şüpheli / Yanlış Pozitif) | "
         f"{bv.get('true_positive', 0)} / {bv.get('uncertain', 0)} / "
         f"{bv.get('false_positive', 0)} |",
@@ -94,10 +96,11 @@ def render_markdown(result: ScanResult, *, include_false_positives: bool = False
         "",
     ]
 
-    prioritized = [f for f in result.findings if not f.is_suppressed()]
+    prioritized = [f for f in result.findings if not f.is_suppressed() and not f.is_informational()]
     prioritized.sort(key=lambda f: (-f.effective_severity().rank, f.sort_key()))
 
-    false_positives = [f for f in result.findings if f.is_suppressed()]
+    false_positives = [f for f in result.findings if f.is_suppressed() and not f.is_informational()]
+    informational = [f for f in result.findings if f.is_informational()]
 
     out.append("## Öncelikli Bulgular")
     out.append("")
@@ -140,6 +143,20 @@ def render_markdown(result: ScanResult, *, include_false_positives: bool = False
                     f"{escape_markdown(finding.triage.rationale or 'FP')}"
                 )
             out.append("")
+        out.append("</details>")
+        out.append("")
+
+    if informational:
+        out.append("<details>")
+        out.append(f"<summary>Bilgilendirme ({len(informational)})</summary>")
+        out.append("")
+        for finding in informational:
+            loc = f"{finding.location.file}:{finding.location.start_line}"
+            out.append(
+                f"- `{escape_markdown(finding.rule_id)}` @ `{escape_markdown(loc)}`: "
+                f"{escape_markdown(_short_text(finding.message))}"
+            )
+        out.append("")
         out.append("</details>")
         out.append("")
 

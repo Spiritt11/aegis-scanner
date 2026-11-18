@@ -243,3 +243,58 @@ def test_triage_uses_configured_language_for_prompt_and_version(tmp_path: Path) 
     assert llm.prompts and all("Turkish" in p for p in llm.prompts)
     versions = {r["prompt_version"] for r in audit.iter_records()}
     assert versions == {triage_prompt_version("tr")}
+
+
+def test_triage_command_skips_informational_findings(tmp_path: Path) -> None:
+    report_path = _write_initial_report(tmp_path)
+    data = json.loads(report_path.read_text(encoding="utf-8"))
+    data["findings"][0]["severity"] = "info"
+    report_path.write_text(json.dumps(data), encoding="utf-8")
+    llm = _FakeLLM()
+
+    updated = run_triage(
+        AegisConfig(),
+        TriageRequest(report_path=report_path, workspace_root=tmp_path),
+        llm_client=llm,
+        store=DecisionStore(tmp_path / ".aegis" / "chroma", enabled=False),
+        audit_log=AuditLog(tmp_path / ".aegis" / "audit"),
+    )
+    assert len(llm.prompts) == 1
+    assert updated.findings[0].triage.status is TriageStatus.SKIPPED
+
+
+def test_triage_with_only_informational_findings_needs_no_client(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Qodo PR #6: `aegis triage` checked the network and built a client before filtering, so an
+    # info-only report failed instead of being written back unchanged.
+    def _fail(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("LLM client must not be built")
+
+    monkeypatch.setattr("aegis.app.triage_pipeline.build_llm_client", _fail)
+    report_path = _write_initial_report(tmp_path)
+    data = json.loads(report_path.read_text(encoding="utf-8"))
+    for finding in data["findings"]:
+        finding["severity"] = "info"
+    report_path.write_text(json.dumps(data), encoding="utf-8")
+
+    updated = run_triage(  # default config: allow_network=false
+        AegisConfig(),
+        TriageRequest(report_path=report_path, workspace_root=tmp_path),
+        store=DecisionStore(tmp_path / ".aegis" / "chroma", enabled=False),
+        audit_log=AuditLog(tmp_path / ".aegis" / "audit"),
+    )
+    assert all(f.triage.status is TriageStatus.SKIPPED for f in updated.findings)
+
+
+def test_triage_with_pending_findings_still_requires_network(tmp_path: Path) -> None:
+    from aegis.domain.errors import ConfigError
+
+    report_path = _write_initial_report(tmp_path)
+    with pytest.raises(ConfigError, match="allow_network"):
+        run_triage(
+            AegisConfig(),  # allow_network=false, no client injected
+            TriageRequest(report_path=report_path, workspace_root=tmp_path),
+            store=DecisionStore(tmp_path / ".aegis" / "chroma", enabled=False),
+            audit_log=AuditLog(tmp_path / ".aegis" / "audit"),
+        )

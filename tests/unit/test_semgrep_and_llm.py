@@ -478,3 +478,82 @@ def test_build_llm_client_wires_request_delay() -> None:
     unpaced = build_llm_client("ollama", "llama3.1")
     assert isinstance(unpaced, OpenAICompatibleClient)
     assert unpaced._pacer is None
+
+
+def _config_args(args: list[str]) -> list[str]:
+    return [args[i + 1] for i, a in enumerate(args) if a == "--config"]
+
+
+def test_semgrep_auto_scan_also_runs_bundled_aegis_rules(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Field test 2026-11-18: a target repo without `rules/` ran only `--config auto`, so Aegis's
+    # own rules (e.g. request-controlled getattr) never ran.
+    from aegis.detection.semgrep import bundled_rules_dir
+
+    monkeypatch.setattr("shutil.which", lambda _: "/usr/bin/semgrep")
+    calls: list[list[str]] = []
+
+    def _fake_run(args: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        calls.append(args)
+        return subprocess.CompletedProcess(
+            args, 0, stdout=json.dumps({"results": [], "errors": []}), stderr=""
+        )
+
+    monkeypatch.setattr("subprocess.run", _fake_run)
+    target = tmp_path / "a.py"
+    target.write_text("x = 1\n", encoding="utf-8")
+
+    bundled = bundled_rules_dir()
+    assert bundled is not None and (bundled / "python-security.yml").is_file()
+
+    SemgrepRunner(allow_network=True).scan([target])
+    assert _config_args(calls[-1]) == ["auto", str(bundled)]
+
+    # A repository's own rules directory replaces both (unchanged behaviour).
+    own = tmp_path / "rules"
+    own.mkdir()
+    SemgrepRunner(allow_network=True).scan([target], rules_dir=own)
+    assert _config_args(calls[-1]) == [str(own)]
+
+
+def test_semgrep_local_rule_ids_drop_cwd_dependent_prefix(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Semgrep prefixes local rule ids with the config path relative to its cwd, e.g.
+    # `home.user.aegis.rules.aegis.python.x` — leaking the home path into reports and changing
+    # fingerprints from machine to machine. Registry ids must stay untouched.
+    rules = tmp_path / "rules"
+    rules.mkdir()
+    (rules / "r.yml").write_text(
+        "rules:\n  - id: aegis.python.x\n    pattern: eval(...)\n", encoding="utf-8"
+    )
+    leaked = "home.user.project.rules.aegis.python.x"
+    registry = "python.lang.security.audit.y"
+
+    def _fake_run(args: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        body = {"results": [{"check_id": leaked}, {"check_id": registry}], "errors": []}
+        return subprocess.CompletedProcess(args, 0, stdout=json.dumps(body), stderr="")
+
+    monkeypatch.setattr("shutil.which", lambda _: "/usr/bin/semgrep")
+    monkeypatch.setattr("subprocess.run", _fake_run)
+    target = tmp_path / "a.py"
+    target.write_text("x = 1\n", encoding="utf-8")
+
+    out = SemgrepRunner(allow_network=True).scan([target], rules_dir=rules)
+    assert [r["check_id"] for r in out["results"]] == ["aegis.python.x", registry]
+
+
+def test_local_rule_ids_with_trailing_comments_are_recognized(tmp_path: Path) -> None:
+    # Qodo PR #6: `- id: custom.rule # note` was not recognized, so its prefix stayed.
+    from aegis.detection.semgrep import _local_rule_ids
+
+    (tmp_path / "r.yaml").write_text(
+        "rules:\n"
+        "  - id: custom.rule # note\n"
+        '  - id: "quoted.rule"  # another\n'
+        "  - id: 'single.rule'\n"
+        "    message: m\n",
+        encoding="utf-8",
+    )
+    assert _local_rule_ids(tmp_path) == {"custom.rule", "quoted.rule", "single.rule"}

@@ -128,6 +128,13 @@ class Finding:
         """Deterministic sort key per ARCHITECTURE.md §5.1."""
         return (self.location.file, self.location.start_line, self.rule_id, self.fingerprint)
 
+    def is_informational(self) -> bool:
+        """True for `info` findings (e.g. runtime-compatibility notes): not security issues.
+
+        They are kept in reports but not sent to LLM triage nor listed as prioritized findings.
+        """
+        return self.severity is Severity.INFO
+
     def is_suppressed(self) -> bool:
         """Return True if this finding is excluded from `--fail-on` and prioritized output.
 

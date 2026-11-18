@@ -19,7 +19,10 @@ flash-lite: 9/13 → 13/13 (PR #3; kodda kaynak kanıtı zorunluluğu dahil, bkz
 - Büyük modelleri ölçmek için Google faturalandırması gerekir (**sahibinin kararı**).
 - Ücretsiz katmanda 429'lar: varsayılan `jobs`/`request_delay_sec` ücretsiz katmana göre mi ayarlansın? (sahibine sor)
 - Vaka setini büyüt (JS/TS, SSRF, path traversal, XXE); 14 vaka küçük bir örneklem.
-- (Fikir, sahibine sor) Hedef repoda `rules/` yoksa Aegis'in kendi kurallarını `auto` ile birlikte çalıştırmak.
+- ~~Hedef repoda `rules/` yoksa Aegis kurallarını `auto` ile birlikte çalıştırmak~~ — **YAPILDI 2026-11-18** (sahibinin onayıyla).
+- Saha denemesi (2) kalanları: istek verisi dinamik çağrıyla (`method(*args)`) metoda geçince path traversal
+  bulunmuyor (Semgrep sınırı); uygulama dizinini statik servis etme (CWE-538) ve yanıtta traceback (CWE-209)
+  için kural yok. Sahibi isterse ele alınır.
 
 ### (Eski plan, referans için)
 Saha denemesinde LLM 12 bulgunun 12'sine "Gerçek Açık" dedi; koda bakınca çoğu yanlış/abartılıydı

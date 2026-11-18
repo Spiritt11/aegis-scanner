@@ -58,7 +58,7 @@ _SYSTEM_PROMPT = (
 # Bump when post-parse enforcement in `triage_finding` changes (code, not prompt text).
 # Prompt text, the user-prompt template, the response schema and the language are covered
 # automatically by `triage_prompt_version`, which hashes a full rendered prompt.
-_TRIAGE_POLICY_TAG = "policy-7"
+_TRIAGE_POLICY_TAG = "policy-8"
 
 # Debug-mode findings, where the flagged line is itself the exposure (no attacker data flow
 # exists), e.g. a Flask/Django app started with debug mode on. Both the CWE and a `debug` token in
@@ -358,8 +358,10 @@ async def triage_finding(
 
     is_severe = finding.severity in (Severity.HIGH, Severity.CRITICAL)
     if is_severe and verdict is Verdict.FALSE_POSITIVE:
-        # LLM cannot dismiss high/critical findings; analyst override is required.
+        # LLM cannot dismiss high/critical findings; analyst override is required. As with rule 8,
+        # the model's confidence was in the overridden verdict, so it must not ride along.
         verdict = Verdict.UNCERTAIN
+        confidence = min(confidence, min_confidence)
         rationale = f"{_SEVERE_FP_NOTE} {rationale}"
 
     adj = parsed.severity_adjustment

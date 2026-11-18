@@ -11,6 +11,8 @@ dokümantasyon ve sürüm işleri. (DECISIONS.md D-P1, D-P3)
 2026-11-18: saha denemesinden çıkan iki hata düzeltmesi `fix/misconfig-and-upload-rule` dalında / PR'da
 (debug-mode bulgusu artık `uncertain`'a düşmüyor; Flask upload dosya adı path traversal kuralı). Merge
 durumunu `gh pr list` ile kontrol et.
+2026-11-18 (2): ikinci saha denemesinin düzeltmeleri **`fix/field-test-triage-and-rules`** dalında (PR #5'in
+üstünde) → **PR #6** (base: PR #5 dalı). Önce PR #5 merge edilmeli; Qodo durumu için LESSONS.md süreç dersi 1. İçerik: HISTORY.md.
 
 ## Repo ve dal
 - GitHub: `Spiritt11/aegis-scanner` (remote `origin`), varsayılan dal `main`.
@@ -20,8 +22,8 @@ durumunu `gh pr list` ile kontrol et.
 
 ## Kalite durumu (v0.1.0)
 - `scripts/lint.sh`: ruff + `mypy --strict` + import-linter → temiz.
-- `scripts/test.sh`: 152 test, %91 coverage (2026-11-18 dalı). CI (3.11–3.15 + dogfood) yeşil.
-- Qodo: PR #3'teki 17 bulgunun hepsi resolved. PR #5 tur 1: 5 bulgu düzeltildi (yeniden inceleme bekleniyor).
+- `scripts/test.sh`: 180 test, %91 coverage (`fix/field-test-triage-and-rules`, 2026-11-18). CI (3.11–3.15 + dogfood) yeşil.
+- Qodo: PR #3'teki 17 bulgunun hepsi resolved. PR #5 tur 1: 5 bulgu düzeltildi. PR #6 tur 1: 4 düzeltildi + 1 yanlış alarm; tur 2: 2 düzeltildi (yeniden inceleme bekleniyor). PR #6 base'i artık `main`.
 - Triage ölçümü (`scripts/triage_eval.py`, `gemini-3.5-flash-lite`): 14/14 (2026-11-18).
 
 ## Neler çalışıyor (v0.1 kapsamı)
@@ -47,6 +49,6 @@ durumunu `gh pr list` ile kontrol et.
 - Bilinen sınırlamalar: ücretsiz Gemini katmanında 429 → bazı bulgular "Doğrulanamadı" olabilir
   (`triage.jobs=1`, `triage.request_delay_sec` artırılarak azaltılır); Semgrep'in kuralı olmayan mantık
   açıkları (ör. SSRF) bulunamaz — tasarım gereği (D1).
-- Başka bir repo taranırken o repoda `rules/` yoksa Aegis `--config auto` (Semgrep topluluk kuralları)
-  kullanır; Aegis'in kendi kuralları (`rules/python-security.yml`) **yalnızca** `--rules <aegis>/rules`
-  verilirse çalışır.
+- Başka bir repo taranırken o repoda `rules/` yoksa Aegis `--config auto` (Semgrep topluluk kuralları) **ve**
+  kendi kurallarını (`rules/python-security.yml`, wheel'de `aegis/_rules`) birlikte çalıştırır (2026-11-18 (2) dalı).
+  Hedefte `rules/` varsa yalnızca o kullanılır.

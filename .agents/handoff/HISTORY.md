@@ -119,3 +119,30 @@ PR #1 (`full-review`) yalnızca Qodo'ya tüm kodu inceletmek için açılıp kap
   kaçırıyor. flash-lite 3 ölçüm: 13/14, 13/14, 14/14 — kaçan vaka her seferinde farklı ve değişiklikle ilgisiz
   (bir gerçek açık / c03); c14 üçünde de doğru → model gürültüsü.
 
+
+### 2026-11-18 — Claude Code — İkinci saha denemesi düzeltmeleri (`fix/field-test-triage-and-rules`)
+- Sahibinin taradığı üçüncü taraf repo (FIELD_TESTS.md 2026-11-18 (2)) ile rapor karşılaştırıldı; sahibinin
+  "bulduğun hataları ve önerileri sırasıyla yap" talimatıyla:
+  (A) D2 ile `uncertain`'a çevrilen FP'nin güveni `min_confidence` ile sınırlı (politika `policy-8`).
+  (B) `python.lang.compatibility.*` (CWE'siz) kurallar `info`; Markdown özetinde Info sayısı.
+  (C1) Kurallar `request-controlled-getattr` (CWE-470), `request-data-file-path` (CWE-22) + `semgrep --test` hedefleri.
+  (C2) Hedefte `rules/` yoksa `--config auto` + Aegis kuralları; kurallar wheel'de `aegis/_rules`.
+  (C2 sırasında bulunan) Semgrep yerel kural kimliklerine cwd'ye bağlı yol öneki ekliyordu → `id:` listesiyle temizleniyor.
+- Doğrulama: lint temiz, 170 test, %91 coverage; yeni testler (A, B, C2, önek) eski kodda FAIL; kural testleri
+  geçiyor; wheel içinde `aegis/_rules/python-security.yml` var; dogfood 0 bulgu; saha reposu `--no-llm` yeniden
+  tarandı (RCE HIGH 1. sırada). Gerçek LLM ile ölçüm (`triage_eval`) bu oturumda **çalıştırılmadı**.
+- Bu dal `fix/misconfig-and-upload-rule` (PR #5, henüz açık) üzerinden açıldı.
+- Sahibinin yeniden taramasından sonra (aynı dal): `Finding.is_informational()`; `info` bulguları `scan` ve
+  `triage` yollarında LLM'e gönderilmiyor, Markdown'da katlanır "Bilgilendirme" bölümünde; Semgrep uyarı/hata
+  mesajlarındaki mutlak kök yol göreli yapılıyor (kök `/` uç durumu korunuyor). 175 test (5 yeni, hepsi eski kodda FAIL), lint temiz,
+  dogfood 0 bulgu, saha reposu `--no-llm` yeniden tarandı (öncelikli listede 5 bulgu, 4 `info` ayrı bölümde).
+- Sahibinin isteğiyle **PR #6** açıldı (base: PR #5 dalı, yığılmış PR; CI yalnızca `main`/`develop` base'inde
+  tetiklendiği için bu PR'da CI çalışmadı). Qodo tur 1: 5 bulgu (LESSONS 58–62). 4'ü düzeltildi: `info` filtresi
+  istemci/ağ kontrolünden önce (her iki pipeline); varsayılanlı view parametresi yalnızca route'ta `<...>` varken
+  kaynak; `send_file(path_or_file=)` sink; satır sonu yorumlu kural kimlikleri. Async bulgusu yanlış alarm (Semgrep
+  `def` async'i eşler; hedefler eklendi). Kontrol listesine madde 16–17. 180 test, 6 yeni test eski kodda FAIL.
+- Sahibi merge etmek istedi; PR #5 merge edilmişti ama PR #6'nın base'i eski dalda kalmıştı → base `main`'e
+  çevrildi (CI base değişikliğinde tetiklenmiyor). Qodo tur 2 (`55f3084` incelemesi): 2 bulgu (LESSONS 63–64),
+  ikisi de düzeltildi (`rule=` decorator; varsayılanlı parametre adı URL'de geçmeli, sınır kural yorumunda).
+  Kural hedefleri eski kuralda 2 kaçırma + 2 yanlış alarm gösterdi; yeni kural tümü geçiyor. Saha reposu sahibi
+  tarafından silinmişti (yeniden tarama yapılamadı).

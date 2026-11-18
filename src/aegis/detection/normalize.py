@@ -38,6 +38,17 @@ _EXT_LANGUAGE_MAP: dict[str, str] = {
 }
 
 
+# Semgrep registry rules that only warn an API needs a newer runtime (e.g. "the `encoding` argument
+# to Popen is only available on Python 3.6+"). They are not security findings, but the registry
+# ships them as ERROR, which made them top-priority HIGH findings. Requires the exact registry
+# prefix *and* no CWE, so a security rule cannot borrow the downgrade by its name alone.
+_COMPATIBILITY_RULE_PREFIX = "python.lang.compatibility."
+
+
+def _is_runtime_compatibility_rule(rule_id: str, cwe: str | None) -> bool:
+    return rule_id.startswith(_COMPATIBILITY_RULE_PREFIX) and cwe is None
+
+
 def _relative_path(raw_path: str, root: Path) -> str:
     p = Path(raw_path)
     if p.is_absolute():
@@ -129,7 +140,11 @@ def normalize_semgrep_results(
             fingerprint=fingerprint,
             rule_id=rule_id,
             title=title,
-            severity=_map_severity(extra),
+            severity=(
+                Severity.INFO
+                if _is_runtime_compatibility_rule(rule_id, cwe)
+                else _map_severity(extra)
+            ),
             cwe=cwe,
             owasp=owasp,
             language=language,

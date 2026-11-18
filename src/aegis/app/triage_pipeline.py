@@ -239,6 +239,20 @@ def run_triage(
         )
         return result
 
+    # Filter first: a report without triageable findings needs neither network nor a client.
+    pending = [
+        f
+        for f in result.findings
+        if f.triage.status is not TriageStatus.TRIAGED and not f.is_informational()
+    ]
+    if not pending:
+        result.summary = ScanSummary(
+            total=len(result.findings),
+            by_severity=result.summary.by_severity,
+            by_verdict=_recompute_verdict_summary(result.findings),
+        )
+        return result
+
     if not config.security.allow_network and llm_client is None:
         raise ConfigError(
             "Ağ erişimi kapalı (security.allow_network=false). "
@@ -258,7 +272,6 @@ def run_triage(
             request.budget_tokens if request.budget_tokens is not None else config.budget.tokens
         ),
     )
-    pending = [f for f in result.findings if f.triage.status is not TriageStatus.TRIAGED]
     jobs = request.jobs if request.jobs is not None else config.triage.jobs
     lang = config.triage.lang
     prompt_version = triage_prompt_version(lang)

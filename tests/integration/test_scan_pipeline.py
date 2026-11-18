@@ -250,3 +250,150 @@ def test_audit_cache_skips_verdicts_from_older_prompt_version(tmp_path: Path) ->
     assert res.run.budget.tokens_used > 0  # LLM was called again
     assert not any("Önbellekten" in m for m in progress)
     assert all(f.triage.rationale.endswith("Fresh triage") for f in res.findings)
+
+
+def _compat_and_security_payload(root: Path) -> dict[str, Any]:
+    def _result(check_id: str, line: int, severity: str, cwe: list[str] | None) -> dict[str, Any]:
+        return {
+            "check_id": check_id,
+            "path": str(root / "app" / "db.py"),
+            "start": {"line": line, "col": 1},
+            "end": {"line": line, "col": 5},
+            "extra": {
+                "message": "msg",
+                "severity": severity,
+                "lines": f"line {line}",
+                "metadata": {"cwe": cwe} if cwe else {},
+            },
+        }
+
+    return {
+        "results": [
+            _result(
+                "python.lang.compatibility.python36.python36-compatibility-Popen1", 1, "ERROR", None
+            ),
+            _result("python.lang.security.audit.sqli", 2, "ERROR", ["CWE-89"]),
+        ],
+        "errors": [
+            {
+                "level": "warn",
+                "message": (
+                    f"Syntax error at line {root / 'app' / 'broken.py'}:3: `<<<` was unexpected"
+                ),
+            }
+        ],
+    }
+
+
+class _CountingLLM(_FakeLLM):
+    def __init__(self, responses: list[str]) -> None:
+        super().__init__(responses)
+        self.prompts: list[str] = []
+
+    async def complete_json(
+        self, system: str, user: str, schema: dict[str, Any], max_tokens: int = 1500
+    ) -> LLMResult:
+        self.prompts.append(user)
+        return await super().complete_json(system, user, schema, max_tokens)
+
+
+def test_informational_findings_are_not_sent_to_the_llm(tmp_path: Path) -> None:
+    # Field test 2026-11-18: 4 of 9 LLM calls went to `info` runtime-compatibility findings.
+    root = _setup_sample_workspace(tmp_path)
+    verdict = json.dumps(
+        {
+            "verdict": "uncertain",
+            "confidence": 0.5,
+            "cwe": "CWE-89",
+            "severity_adjustment": "keep",
+            "rationale": "r",
+            "evidence": [],
+            "remediation": "m",
+        }
+    )
+    llm = _CountingLLM([verdict, verdict])
+    res = run_scan(
+        AegisConfig(),
+        ScanRequest(targets=["app"], workspace_root=root),
+        backend=_FakeSemgrep(_compat_and_security_payload(root)),
+        llm_client=llm,
+        store=DecisionStore(root / ".aegis" / "chroma", enabled=False),
+        audit_log=AuditLog(root / ".aegis" / "audit"),
+        scanned_at="2026-11-14T00:00:00Z",
+    )
+    by_rule = {f.rule_id.rsplit(".", 1)[-1]: f.triage.status for f in res.findings}
+    assert by_rule == {
+        "python36-compatibility-Popen1": TriageStatus.SKIPPED,
+        "sqli": TriageStatus.TRIAGED,
+    }
+    assert len(llm.prompts) == 1
+
+
+def test_semgrep_warnings_do_not_leak_the_absolute_root(tmp_path: Path) -> None:
+    root = _setup_sample_workspace(tmp_path)
+    res = run_scan(
+        AegisConfig(),
+        ScanRequest(targets=["app"], workspace_root=root, no_llm=True),
+        backend=_FakeSemgrep(_compat_and_security_payload(root)),
+        scanned_at="2026-11-14T00:00:00Z",
+    )
+    semgrep_warnings = [w for w in res.warnings if w.startswith("Semgrep uyarısı")]
+    assert semgrep_warnings == [
+        "Semgrep uyarısı: Syntax error at line app/broken.py:3: `<<<` was unexpected"
+    ]
+    assert str(tmp_path) not in render_report(res, ReportFormat.MD)
+
+
+def test_relativize_never_strips_bare_filesystem_root() -> None:
+    from aegis.app.scan_pipeline import _relativize, _root_prefixes
+
+    msg = "Syntax error at line /srv/app/x.py:3"
+    assert _relativize(msg, _root_prefixes(Path("/"))) == msg
+    assert _relativize(msg, _root_prefixes(Path("/srv/app"))) == "Syntax error at line x.py:3"
+
+
+def _failing_client_factory(*args: Any, **kwargs: Any) -> Any:
+    from aegis.domain.errors import EnrichmentError
+
+    raise EnrichmentError("missing API key")
+
+
+def test_info_only_scan_does_not_need_an_llm_client(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Qodo PR #6: the client was built (and its failure marked every finding unverified) before
+    # informational findings were filtered out.
+    from aegis.config import SecurityConfig
+
+    monkeypatch.setattr("aegis.app.scan_pipeline.build_llm_client", _failing_client_factory)
+    root = _setup_sample_workspace(tmp_path)
+    payload = _compat_and_security_payload(root)
+    payload["results"] = payload["results"][:1]  # only the compatibility note
+    res = run_scan(
+        AegisConfig(security=SecurityConfig(allow_network=True)),
+        ScanRequest(targets=["app"], workspace_root=root),
+        backend=_FakeSemgrep(payload),
+        scanned_at="2026-11-14T00:00:00Z",
+    )
+    assert [f.triage.status for f in res.findings] == [TriageStatus.SKIPPED]
+    assert not any("LLM istemcisi" in w for w in res.warnings)
+
+
+def test_client_failure_keeps_informational_findings_skipped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from aegis.config import SecurityConfig
+
+    monkeypatch.setattr("aegis.app.scan_pipeline.build_llm_client", _failing_client_factory)
+    root = _setup_sample_workspace(tmp_path)
+    res = run_scan(
+        AegisConfig(security=SecurityConfig(allow_network=True)),
+        ScanRequest(targets=["app"], workspace_root=root),
+        backend=_FakeSemgrep(_compat_and_security_payload(root)),
+        scanned_at="2026-11-14T00:00:00Z",
+    )
+    by_rule = {f.rule_id.rsplit(".", 1)[-1]: f.triage.status for f in res.findings}
+    assert by_rule == {
+        "python36-compatibility-Popen1": TriageStatus.SKIPPED,
+        "sqli": TriageStatus.UNVERIFIED,
+    }

@@ -150,3 +150,63 @@ def test_audit_cache_ignores_other_prompt_versions_and_older_confirmations(
     # Without a version filter, legacy behaviour (latest schema-valid record) applies.
     unfiltered = audit.latest_verified_by_fingerprint(model_id="m")
     assert "fp-legacy" in unfiltered and "fp-flip" not in unfiltered
+
+
+def test_markdown_summary_counts_info_findings() -> None:
+    meta = FindingMetadata(semgrep_version="1", scanned_at="t", repo_id="r")
+    info = Finding(
+        fingerprint="sha256:info",
+        rule_id="python.lang.compatibility.python36.python36-compatibility-Popen1",
+        title="compat",
+        severity=Severity.INFO,
+        language="python",
+        location=Location(file="app.py", start_line=3, end_line=3),
+        message="msg",
+        metadata=meta,
+    )
+    result = ScanResult(
+        run=RunMetadata(
+            started_at="t", duration_ms=1, target=".", mode=ScanMode.NO_LLM, semgrep_version="1"
+        ),
+        summary=ScanSummary(
+            total=1, by_severity={"critical": 0, "high": 0, "medium": 0, "low": 0}, by_verdict={}
+        ),
+        findings=[info],
+    )
+    md = render_report(result, ReportFormat.MD)
+    assert "| Medium / Low / Info | 0 / 0 / 1 |" in md
+
+
+def test_markdown_lists_informational_findings_outside_the_priority_table() -> None:
+    meta = FindingMetadata(semgrep_version="1", scanned_at="t", repo_id="r")
+
+    def _f(fp: str, rule: str, sev: Severity, line: int) -> Finding:
+        return Finding(
+            fingerprint=fp,
+            rule_id=rule,
+            title=rule,
+            severity=sev,
+            language="python",
+            location=Location(file="app.py", start_line=line, end_line=line),
+            message="msg",
+            metadata=meta,
+        )
+
+    result = ScanResult(
+        run=RunMetadata(
+            started_at="t", duration_ms=1, target=".", mode=ScanMode.NO_LLM, semgrep_version="1"
+        ),
+        summary=ScanSummary(
+            total=2, by_severity={"critical": 0, "high": 1, "medium": 0, "low": 0}, by_verdict={}
+        ),
+        findings=[
+            _f("sha256:a", "py.compat", Severity.INFO, 1),
+            _f("sha256:b", "py.sqli", Severity.HIGH, 2),
+        ],
+    )
+    md = render_report(result, ReportFormat.MD)
+    priority = md.split("## Öncelikli Bulgular", 1)[1].split("<details>", 1)[0]
+    assert "py.sqli" in priority
+    assert "py.compat" not in priority
+    assert "<summary>Bilgilendirme (1)</summary>" in md
+    assert "`py.compat` @ `app.py:1`" in md
