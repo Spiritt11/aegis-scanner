@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import math
 import threading
 import time
 from dataclasses import dataclass
@@ -135,7 +136,9 @@ def _parse_retry_after(raw_value: str | None) -> float | None:
         seconds = float(value)
     except ValueError:
         seconds = _seconds_until_http_date(value)
-    if seconds is None or seconds <= 0:
+    # `float()` accepts "nan" / "inf"; NaN slips past `<= 0` and `min()` and makes asyncio.sleep
+    # raise, which would abort the whole triage run.
+    if seconds is None or not math.isfinite(seconds) or seconds <= 0:
         return None
     return min(seconds, _MAX_RETRY_DELAY_SEC)
 
@@ -157,7 +160,15 @@ _RETRY_AFTER_STATUSES = frozenset({429, 503})
 
 
 def _retry_delay_seconds(attempt: int, exc: Exception) -> float:
-    """Compute retry backoff, honoring `Retry-After` on HTTP 429 and 503 responses."""
+    """Compute retry backoff, honoring `Retry-After` on HTTP 429 and 503 responses.
+
+    Always finite and within [0, `_MAX_RETRY_DELAY_SEC`]: the value is passed to asyncio.sleep.
+    """
+    delay = _raw_retry_delay(attempt, exc)
+    return delay if math.isfinite(delay) else 1.0
+
+
+def _raw_retry_delay(attempt: int, exc: Exception) -> float:
     if isinstance(exc, httpx.HTTPStatusError):
         status = exc.response.status_code
         if status in _RETRY_AFTER_STATUSES:

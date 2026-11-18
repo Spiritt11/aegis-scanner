@@ -68,5 +68,8 @@ Lint and tests did not catch any of these; each one shipped and was found in ext
 19. **External tool argument boundaries:** When passing untrusted names (file paths from a scanned
     repo) to a CLI, are they after `--` and in the form the tool's filters expect (relative vs
     absolute)? Are config paths still valid if the tool's cwd changes?
+20. **Non-finite numbers from outside:** Does any value parsed with `float()` from a header, file or
+    LLM reply reach `sleep`, timeouts, budgets or comparisons? `float("nan")` parses, passes `<= 0`
+    and survives `min()`; check `math.isfinite`. Code inside an `except` block can raise too.
 
 For each new behavior, write at least one test for the edge case, not only the happy path.

@@ -213,3 +213,6 @@ PR #1 (`full-review`) yalnızca Qodo'ya tüm kodu inceletmek için açılıp kap
 - **PR #10** açıldı (`409767c`). Şef doğruladı ve online yeniden ölçtü: anahtar maddelerde TP 12/17 → 16/17; `unverified`
   10 → 17 (429'lar kota kaynaklı olabilir; PR metninde açıkça belirtildi). Qodo tur 1: 2 bulgu (LESSONS 73–74) →
   HTTP-date `Retry-After`; NEXT/FIELD_TESTS'e gerçek sonuçlar.
+- Şef `07e2f49`'u doğrularken `Retry-After: nan` ile tüm taramanın çöktüğünü buldu (LESSONS 75) → `math.isfinite`
+  ayrıştırıcıda + `_retry_delay_seconds` her zaman sonlu. `confidence` NaN'ı şema zaten reddediyor (kontrol edildi);
+  audit önbelleğinden okunan `confidence` (`scan_pipeline.py:140`) NaN olabilir ama yalnızca gösterimi bozar (not).

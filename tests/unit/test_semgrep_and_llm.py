@@ -649,3 +649,36 @@ def test_retry_after_accepts_http_dates() -> None:
     resp = httpx.Response(503, headers={"Retry-After": far_future}, request=req)
     exc = httpx.HTTPStatusError("503", request=req, response=resp)
     assert _retry_delay_seconds(0, exc) == 30.0
+
+
+@pytest.mark.parametrize("value", ["nan", "NaN", " -nan ", "-inf"])
+def test_retry_after_rejects_non_finite_values(value: str) -> None:
+    # Verifier review of PR #10: float("nan") parses, `nan <= 0` is False and min(nan, 30) is nan,
+    # so `Retry-After: nan` reached asyncio.sleep(nan) -> ValueError.
+    assert _parse_retry_after(value) is None
+
+
+def test_malformed_retry_after_cannot_abort_the_scan(monkeypatch: pytest.MonkeyPatch) -> None:
+    import math
+
+    from aegis.enrich.llm import _post_with_retries
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(503, headers={"Retry-After": "nan"}, json={})
+
+    orig_async_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        "aegis.enrich.llm.httpx.AsyncClient",
+        lambda *a, **k: orig_async_client(transport=httpx.MockTransport(_handler)),
+    )
+    slept: list[float] = []
+
+    async def _strict_sleep(delay: float) -> None:
+        if not math.isfinite(delay):  # what asyncio.sleep does with NaN
+            raise ValueError("Invalid delay: NaN")
+        slept.append(delay)
+
+    monkeypatch.setattr("aegis.enrich.llm.asyncio.sleep", _strict_sleep)
+    with pytest.raises(EnrichmentError):  # -> finding becomes unverified, other findings go on
+        asyncio.run(_post_with_retries("https://example.com", headers={}, payload={}))
+    assert slept == [2.0, 4.0, 8.0]  # fell back to the 5xx backoff

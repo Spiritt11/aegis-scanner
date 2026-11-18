@@ -26,6 +26,7 @@ ruff/mypy/testler yakalamadı. Bu hatalardan çıkan *türler* kontrol listesi o
 | # | Bulgu | Kök neden | Ders |
 |---|---|---|---|
 | 73 | 503 `Retry-After: <HTTP-date>` yok sayılıyor | Ayrıştırıcı yalnızca saniye biçimini biliyordu; 429→503 genişletilirken standardın tüm biçimlerine bakılmadı | Bir başlık/alanı yeni bir duruma açarken **spesifikasyondaki tüm biçimleri** (RFC 9110: saniye *ve* tarih) destekle |
+| 75 (şef iç incelemesi, `07e2f49`) | `Retry-After: nan` bütün taramayı çökertiyor | `float("nan")` geçerli; `nan <= 0` False, `min(nan, 30)` nan → `asyncio.sleep(nan)` `ValueError`, `except` bloğunun içinden kaçıyor | Dışarıdan gelen sayıyı `float()` ile okurken **`math.isfinite`** kontrol et; `sleep`/zaman aşımına giden her değeri sınırla; hata bloğu içindeki çağrıların da hata atabileceğini unutma (madde 6, 7) |
 | 74 | NEXT.md tamamlanan ölçümü hâlâ yapılacak gösteriyor; FIELD_TESTS tahmini yazıyor | Handoff, ölçüm bitmeden yazıldı ve sonuç gelince güncellenmedi | Bir sonuç beklenirken yazılan handoff satırını sonuç gelince **aynı PR'da** gerçek sayılarla değiştir |
 
 ## PR #9 (2026-11-18) — tur 1 (`74e7c31`): 6 bulgu, hepsi düzeltildi
