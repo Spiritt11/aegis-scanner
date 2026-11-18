@@ -243,3 +243,21 @@ def test_triage_uses_configured_language_for_prompt_and_version(tmp_path: Path) 
     assert llm.prompts and all("Turkish" in p for p in llm.prompts)
     versions = {r["prompt_version"] for r in audit.iter_records()}
     assert versions == {triage_prompt_version("tr")}
+
+
+def test_triage_command_skips_informational_findings(tmp_path: Path) -> None:
+    report_path = _write_initial_report(tmp_path)
+    data = json.loads(report_path.read_text(encoding="utf-8"))
+    data["findings"][0]["severity"] = "info"
+    report_path.write_text(json.dumps(data), encoding="utf-8")
+    llm = _FakeLLM()
+
+    updated = run_triage(
+        AegisConfig(),
+        TriageRequest(report_path=report_path, workspace_root=tmp_path),
+        llm_client=llm,
+        store=DecisionStore(tmp_path / ".aegis" / "chroma", enabled=False),
+        audit_log=AuditLog(tmp_path / ".aegis" / "audit"),
+    )
+    assert len(llm.prompts) == 1
+    assert updated.findings[0].triage.status is TriageStatus.SKIPPED

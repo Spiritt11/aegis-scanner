@@ -40,6 +40,10 @@ aegis = "aegis.cli:app"
 [tool.hatch.build.targets.wheel]
 packages = ["src/aegis"]
 
+[tool.hatch.build.targets.wheel.force-include]
+# Ship Aegis's own Semgrep rules; `detection/semgrep.py::bundled_rules_dir` finds them here.
+"rules" = "aegis/_rules"
+
 [tool.ruff]
 line-length = 100
 target-version = "py311"

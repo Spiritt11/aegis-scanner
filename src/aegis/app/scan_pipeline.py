@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -101,6 +102,21 @@ def _build_summary(findings: list[Finding]) -> ScanSummary:
             by_verdict[f.triage.verdict.value] += 1
 
     return ScanSummary(total=len(findings), by_severity=by_sev, by_verdict=by_verdict)
+
+
+def _root_prefixes(root: Path) -> tuple[str, ...]:
+    """`root` as Semgrep may print it (given and resolved form), with a trailing separator."""
+    forms = {str(root).rstrip(os.sep), str(root.resolve()).rstrip(os.sep)}
+    # A bare filesystem root (`/`) would strip every separator from the message.
+    prefixes = {f"{f}{os.sep}" for f in forms if f}
+    return tuple(sorted(prefixes, key=len, reverse=True))
+
+
+def _relativize(message: str, prefixes: tuple[str, ...]) -> str:
+    """Drop the absolute scan root from Semgrep messages (it leaks the local user's paths)."""
+    for prefix in prefixes:
+        message = message.replace(prefix, "")
+    return message
 
 
 def _verdict_from_cache(rec: dict[str, Any]) -> TriageVerdict:
@@ -270,19 +286,23 @@ def run_scan(
         rules_dir=rules_dir if rules_dir.exists() else None,
         timeout_sec=config.scan.semgrep_timeout_sec,
     )
+    root_prefixes = _root_prefixes(resolution.root)
     raw_errors = raw_output.get("errors")
     if isinstance(raw_errors, list) and raw_errors:
         fatal_messages: list[str] = []
         for err in raw_errors:
             if isinstance(err, dict):
                 level = str(err.get("level", "error")).lower()
-                msg = str(err.get("message") or err.get("short_msg") or err.get("type") or err)
+                msg = _relativize(
+                    str(err.get("message") or err.get("short_msg") or err.get("type") or err),
+                    root_prefixes,
+                )
                 if level in {"warn", "warning"}:
                     warnings.append(f"Semgrep uyarısı: {msg}")
                 else:
                     fatal_messages.append(msg)
             else:
-                fatal_messages.append(str(err))
+                fatal_messages.append(_relativize(str(err), root_prefixes))
         if fatal_messages:
             joined = "; ".join(fatal_messages[:3])
             raise ScannerError(f"Semgrep tarama hatası bildirdi: {joined}")
@@ -347,14 +367,16 @@ def run_scan(
 
             lang = request.lang or config.triage.lang
             prompt_version = triage_prompt_version(lang)
-            pending = findings
+            # `info` findings stay `skipped`: triaging them only spends budget and rate limit.
+            triageable = [f for f in findings if not f.is_informational()]
+            pending = triageable
             if not request.no_cache:
                 cached_map = active_audit.latest_verified_by_fingerprint(
                     model_id=used_model, prompt_version=prompt_version
                 )
                 uncached: list[Finding] = []
                 cache_hits = 0
-                for f in findings:
+                for f in triageable:
                     if f.fingerprint in cached_map:
                         f.triage = _verdict_from_cache(cached_map[f.fingerprint])
                         cache_hits += 1
@@ -386,7 +408,7 @@ def run_scan(
                     )
                 )
             try:
-                active_store.upsert_findings(findings, prompt_version=prompt_version)
+                active_store.upsert_findings(triageable, prompt_version=prompt_version)
             except EnrichmentError as exc:
                 warnings.append(f"ChromaDB yazımı atlandı: {exc.message}")
 

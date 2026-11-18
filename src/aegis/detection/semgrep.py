@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -12,6 +13,56 @@ from typing import Any
 from aegis.domain.errors import ScannerError
 
 _MAX_FILES_PER_BATCH = 250
+
+# Aegis's own rules: packaged as `aegis/_rules` in the wheel (pyproject `force-include`), or the
+# repository's `rules/` directory in a source checkout / editable install.
+_PACKAGED_RULES_DIR = Path(__file__).resolve().parents[1] / "_rules"
+_CHECKOUT_RULES_DIR = Path(__file__).resolve().parents[3] / "rules"
+
+
+def bundled_rules_dir() -> Path | None:
+    """Return the directory holding Aegis's bundled Semgrep rules, if it is installed."""
+    for candidate in (_PACKAGED_RULES_DIR, _CHECKOUT_RULES_DIR):
+        if candidate.is_dir() and any(candidate.glob("*.yml")):
+            return candidate
+    return None
+
+
+_RULE_ID_RE = re.compile(r"""^\s*(?:-\s+)?id:\s*["']?([\w.\-]+)["']?\s*$""", re.MULTILINE)
+
+
+def _local_rule_ids(config: Path) -> frozenset[str]:
+    """Rule ids declared in a local rule file or directory (`id:` keys, no YAML parser needed)."""
+    files = [config] if config.is_file() else sorted(config.rglob("*.y*ml"))
+    ids: set[str] = set()
+    for path in files:
+        try:
+            ids.update(_RULE_ID_RE.findall(path.read_text(encoding="utf-8", errors="replace")))
+        except OSError:
+            continue
+    return frozenset(ids)
+
+
+def _strip_rule_id_prefixes(output: dict[str, Any], known_ids: frozenset[str]) -> None:
+    """Undo Semgrep's cwd-dependent prefix on local rule ids (`home.user.rules.<id>` -> `<id>`).
+
+    The prefix leaks the local path into reports and, since fingerprints include the rule id,
+    makes the same finding fingerprint differently per machine. Registry ids are left alone.
+    """
+    if not known_ids:
+        return
+    results = output.get("results")
+    if not isinstance(results, list):
+        return
+    for item in results:
+        if not isinstance(item, dict):
+            continue
+        check_id = str(item.get("check_id", ""))
+        if check_id in known_ids:
+            continue
+        matches = [rid for rid in known_ids if check_id.endswith(f".{rid}")]
+        if matches:
+            item["check_id"] = max(matches, key=len)
 
 
 class SemgrepRunner:
@@ -82,10 +133,12 @@ class SemgrepRunner:
         self,
         exe: str,
         batch: list[Path],
-        config_arg: str,
+        configs: list[str],
         timeout_sec: int,
     ) -> dict[str, Any]:
-        args: list[str] = [exe, "scan", "--json", "--quiet", "--config", config_arg]
+        args: list[str] = [exe, "scan", "--json", "--quiet"]
+        for config in configs:
+            args.extend(["--config", config])
         if not self._allow_network:
             args.extend(["--metrics", "off"])
         args.extend(str(f) for f in batch)
@@ -138,25 +191,36 @@ class SemgrepRunner:
         if not files:
             return {"results": [], "errors": []}
 
+        local: list[Path] = []
         if rules_dir is not None and rules_dir.exists():
-            config_arg = str(rules_dir)
+            local = [rules_dir]
+            configs = [str(rules_dir)]
         elif self._allow_network:
-            config_arg = "auto"
+            # Registry rules plus Aegis's own rules, which cover patterns the registry misses.
+            bundled = bundled_rules_dir()
+            local = [bundled] if bundled is not None else []
+            configs = ["auto", *(str(p) for p in local)]
         else:
             raise ScannerError(
                 "Çevrimdışı modda (`--offline` / `allow_network=false`) yerel `--rules` "
                 "dizini zorunludur; `--config auto` ağ erişimi gerektirir."
             )
 
+        output = self._scan_all(files, configs, timeout_sec)
+        known_ids: frozenset[str] = frozenset().union(*(_local_rule_ids(p) for p in local))
+        _strip_rule_id_prefixes(output, known_ids)
+        return output
+
+    def _scan_all(self, files: list[Path], configs: list[str], timeout_sec: int) -> dict[str, Any]:
         exe = self._resolve_binary()
         if len(files) <= _MAX_FILES_PER_BATCH:
-            return self._scan_batch(exe, files, config_arg, timeout_sec)
+            return self._scan_batch(exe, files, configs, timeout_sec)
 
         merged_results: list[Any] = []
         merged_errors: list[Any] = []
         for idx in range(0, len(files), _MAX_FILES_PER_BATCH):
             batch = files[idx : idx + _MAX_FILES_PER_BATCH]
-            data = self._scan_batch(exe, batch, config_arg, timeout_sec)
+            data = self._scan_batch(exe, batch, configs, timeout_sec)
             results = data.get("results")
             if isinstance(results, list):
                 merged_results.extend(results)

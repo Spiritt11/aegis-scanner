@@ -78,3 +78,27 @@ Düzeltme (`fix/misconfig-and-upload-rule`): CWE-489/215 bulgularında işaretle
 yeterli (politika `policy-6`); yeni kural `aegis.python.flask.upload-filename-path-traversal` aynı kodda
 eşleşti. Ölçüm: c14 (debug) eklendi, flash-lite **14/14**.
 
+
+## 2026-11-18 (2) — Flask API + masaüstü yardımcıları (üçüncü taraf, anonim)
+
+Online tarama (`gemini-3.5-flash-lite`, `--config auto`, hedefte `rules/` yok) → 8 bulgu, **hiçbiri gerçek açık değil**;
+gerçek açıkların hiçbiri bulunmadı.
+
+| Gözlem | Sonuç |
+|---|---|
+| 4× HIGH `python36-compatibility-Popen1/2` | Güvenlik değil (Dockerfile `python:3.10`). LLM doğru FP dedi; D2 `uncertain` yaptı, rapor **"Şüpheli, güven: 1.00"** gösterdi (**hata**: geçersiz kılınan kararın güveni) |
+| `app.run(host="0.0.0.0")`, 3× sabit URL `urlretrieve` | LLM FP — doğru |
+| Kaçırılan: `POST /api/<isim>` → `getattr(api, isim)(*args)` | **Kimlik doğrulamasız RCE** (iç komut çalıştırıcı metot çağrılabiliyor) |
+| Kaçırılan: istemci değerinden `ROOT / değer` okuma, `avatar_name` ile yol kurma | Path traversal / keyfi dosya okuma — ama veri dinamik çağrıyla metoda geçiyor (Semgrep intraprosedürel) |
+| Kaçırılan: tüm uygulama dizinini statik servis etme, traceback'i yanıtta dönme | Kaynak/DB sızıntısı (CWE-538), CWE-209 |
+
+Düzeltme (`fix/field-test-triage-and-rules`): güven sınırlama (politika `policy-8`), uyumluluk kuralları → `info`,
+iki yeni Flask kuralı (getattr dispatch CWE-470, istek verisi → dosya yolu CWE-22), hedefte `rules/` yoksa
+`auto` + Aegis kuralları, yerel kural kimliğindeki cwd önekinin (`home.<kullanıcı>...`) temizlenmesi.
+Yeniden tarama (`--no-llm`): RCE giriş noktası HIGH olarak 1. sırada, uyumluluk uyarıları `info`. Path traversal
+vakaları dinamik çağrı nedeniyle hâlâ bulunmuyor (bilinen sınır).
+
+Sahibinin yeniden online taraması (düzeltmelerden sonra): **1 gerçek / 0 şüpheli / 8 FP** — RCE `true_positive`
+(kaynak `method_name` + sink `getattr` doğru gösterildi), öncelikli listede tek bulgu. Kalan gözlemler:
+`0.0.0.0` hâlâ FP (bulgu başına triage aynı dosyadaki RCE'yi bağlamıyor — tasarım sınırı); `info` bulguları
+LLM'e gidiyordu (9 çağrının 4'ü) ve Semgrep uyarısında mutlak yol vardı → ikisi de düzeltildi.

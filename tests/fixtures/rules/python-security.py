@@ -80,3 +80,91 @@ def read_content_only():
     # ok: aegis.python.flask.upload-filename-path-traversal
     with open(os.path.join(UPLOAD, "latest.bin"), "wb") as f:
         f.write(data)
+
+
+# --- aegis.python.flask.request-controlled-getattr -------------------------------------------
+from pathlib import Path  # noqa: E402
+
+from flask import Flask  # noqa: E402
+
+app = Flask(__name__)
+ROOT = Path("/srv/app")
+
+
+class Service:
+    def run_command(self, cmd):
+        return cmd
+
+
+service = Service()
+ACTIONS = {"status": service.run_command}
+
+
+@app.post("/api/<action>")
+def dispatch_by_path(action):
+    # ruleid: aegis.python.flask.request-controlled-getattr
+    method = getattr(service, action, None)
+    return method(*request.get_json()["args"])
+
+
+@app.route("/call")
+def dispatch_by_query():
+    name = request.args.get("m")
+    # ruleid: aegis.python.flask.request-controlled-getattr
+    return getattr(service, name)()
+
+
+@app.post("/safe/<action>")
+def dispatch_by_allowlist(action):
+    # ok: aegis.python.flask.request-controlled-getattr
+    return ACTIONS[action]("x")
+
+
+def internal_dispatch(name):
+    # ok: aegis.python.flask.request-controlled-getattr
+    return getattr(service, name)()
+
+
+# --- aegis.python.flask.request-data-file-path ------------------------------------------------
+@app.post("/avatar")
+def read_avatar():
+    name = request.get_json()["image"]
+    target = ROOT / name.lstrip("/")
+    # ruleid: aegis.python.flask.request-data-file-path
+    return target.read_bytes()
+
+
+@app.get("/files/<name>")
+def write_named(name):
+    folder = os.path.join(UPLOAD, name)
+    # ruleid: aegis.python.flask.request-data-file-path
+    os.makedirs(folder, exist_ok=True)
+    # ruleid: aegis.python.flask.request-data-file-path
+    with open(file=os.path.join(folder, "a.txt"), mode="w") as f:
+        f.write("x")
+
+
+@app.post("/move")
+def move_model():
+    label = request.form["label"]
+    # ruleid: aegis.python.flask.request-data-file-path
+    shutil.move("model.pth", ROOT / f"{label}.pth")
+
+
+@app.get("/safe-file/<name>")
+def read_sanitized(name):
+    # ok: aegis.python.flask.request-data-file-path
+    return (ROOT / secure_filename(name)).read_bytes()
+
+
+@app.get("/page")
+def read_by_number():
+    page = int(request.args["page"])
+    # ok: aegis.python.flask.request-data-file-path
+    return open(os.path.join(UPLOAD, f"{page}.txt")).read()
+
+
+@app.get("/static-ok/<name>")
+def exists_only(name):
+    # ok: aegis.python.flask.request-data-file-path
+    return (ROOT / name).is_file()

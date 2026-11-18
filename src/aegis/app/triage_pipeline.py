@@ -258,7 +258,11 @@ def run_triage(
             request.budget_tokens if request.budget_tokens is not None else config.budget.tokens
         ),
     )
-    pending = [f for f in result.findings if f.triage.status is not TriageStatus.TRIAGED]
+    pending = [
+        f
+        for f in result.findings
+        if f.triage.status is not TriageStatus.TRIAGED and not f.is_informational()
+    ]
     jobs = request.jobs if request.jobs is not None else config.triage.jobs
     lang = config.triage.lang
     prompt_version = triage_prompt_version(lang)

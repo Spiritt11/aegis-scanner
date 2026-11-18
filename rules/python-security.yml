@@ -70,3 +70,101 @@ rules:
               - pattern: shutil.move($SRC, $PATH, ...)
               - pattern: shutil.move(..., dst=$PATH, ...)
           - focus-metavariable: $PATH
+
+  - id: aegis.python.flask.request-controlled-getattr
+    languages: [python]
+    severity: ERROR
+    message: >-
+      A name taken from the HTTP request selects an attribute or method via `getattr()`. A client
+      can then call any method of the object, including internal helpers such as command runners.
+      Map the allowed names to handlers explicitly (e.g. a dict of permitted actions).
+    metadata:
+      cwe: "CWE-470: Use of Externally-Controlled Input to Select Classes or Code ('Unsafe Reflection')"
+      owasp: "A03:2021 - Injection"
+    mode: taint
+    pattern-sources:
+      - pattern: flask.request
+      # URL path parameters of a Flask view (`@app.post("/api/<name>")`).
+      - patterns:
+          - pattern-inside: |
+              @$APP.$ROUTE(...)
+              def $VIEW(..., $PARAM, ...):
+                  ...
+          - metavariable-regex:
+              metavariable: $ROUTE
+              regex: ^(route|get|post|put|patch|delete)$
+          - pattern: $PARAM
+    pattern-sinks:
+      - patterns:
+          - pattern: getattr($OBJ, $NAME, ...)
+          - focus-metavariable: $NAME
+
+  - id: aegis.python.flask.request-data-file-path
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Data from the HTTP request reaches a file system path without sanitization; a value like
+      `../../etc/passwd` can read, write or delete files outside the intended directory. Use
+      `werkzeug.utils.secure_filename()` / `os.path.basename()`, or `werkzeug.utils.safe_join()`.
+    metadata:
+      cwe: "CWE-22: Improper Limitation of a Pathname to a Restricted Directory ('Path Traversal')"
+      owasp: "A01:2021 - Broken Access Control"
+    mode: taint
+    pattern-sources:
+      # `flask.request.files` is covered by `upload-filename-path-traversal`.
+      - pattern-either:
+          - pattern: flask.request.args
+          - pattern: flask.request.form
+          - pattern: flask.request.values
+          - pattern: flask.request.json
+          - pattern: flask.request.cookies
+          - pattern: flask.request.headers
+          - pattern: flask.request.data
+          - pattern: flask.request.view_args
+          - pattern: flask.request.get_json(...)
+          - pattern: flask.request.get_data(...)
+      - patterns:
+          - pattern-inside: |
+              @$APP.$ROUTE(...)
+              def $VIEW(..., $PARAM, ...):
+                  ...
+          - metavariable-regex:
+              metavariable: $ROUTE
+              regex: ^(route|get|post|put|patch|delete)$
+          - pattern: $PARAM
+    pattern-sanitizers:
+      - pattern: werkzeug.utils.secure_filename(...)
+      - pattern: secure_filename(...)
+      - pattern: os.path.basename(...)
+      - pattern: werkzeug.utils.safe_join(...)
+      - pattern: safe_join(...)
+      - pattern: int(...)
+      - pattern: float(...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: open($PATH, ...)
+              - pattern: open(..., file=$PATH, ...)
+              - pattern: flask.send_file($PATH, ...)
+              - pattern: os.remove($PATH, ...)
+              - pattern: os.unlink($PATH, ...)
+              - pattern: os.makedirs($PATH, ...)
+              - pattern: os.mkdir($PATH, ...)
+              - pattern: shutil.rmtree($PATH, ...)
+              - pattern: $PATH.open(...)
+              - pattern: $PATH.read_bytes()
+              - pattern: $PATH.read_text(...)
+              - pattern: $PATH.write_bytes(...)
+              - pattern: $PATH.write_text(...)
+              - pattern: $PATH.mkdir(...)
+              - pattern: $PATH.unlink(...)
+          - focus-metavariable: $PATH
+      - patterns:
+          - pattern-either:
+              - pattern: shutil.$COPY($PATH, ...)
+              - pattern: shutil.$COPY($SRC, $PATH, ...)
+              - pattern: shutil.$COPY(..., dst=$PATH, ...)
+          - metavariable-regex:
+              metavariable: $COPY
+              regex: ^(copy|copy2|copyfile|move)$
+          - focus-metavariable: $PATH

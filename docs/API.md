@@ -40,7 +40,7 @@ aegis version                            # sürüm + araç sürümleri
 | `--offline` | bayrak | kapalı | Tüm ağ çağrılarını kapat (`--no-llm`'i içerir) |
 | `--baseline` | git ref | — | Yalnızca bu ref'e göre yeni/değişen bulgular |
 | `--changed-only` | bayrak | kapalı | Yalnızca git'te değişmiş dosyalar |
-| `--rules` | yol | `rules/` | Ek Semgrep kural dizini |
+| `--rules` | yol | `rules/` | Semgrep kural dizini. Hedefte yoksa (ve ağ açıksa) `--config auto` + Aegis'in kendi kuralları çalışır; çevrimdışı modda zorunludur |
 | `--exclude-tests` / `--include-tests` | bayrak | `scan.exclude_tests` (`true`) | Dizin taramasında bulunan test dosyalarını hariç tut / dahil et. Açıkça verilen test dosyası/dizini her zaman taranır |
 | `--jobs` | int | `4` | LLM eşzamanlılık üst sınırı |
 | `--budget-usd` | float | `0.25` | LLM maliyet bütçesi |
