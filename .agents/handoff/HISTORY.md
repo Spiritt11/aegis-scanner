@@ -171,3 +171,6 @@ PR #1 (`full-review`) yalnızca Qodo'ya tüm kodu inceletmek için açılıp kap
   + farklı kural → tek bulgu (yüksek önem, sonra `aegis.*`, sonra kural adı; sıradan bağımsız).
 - Doğrulama: lint temiz, 184 test (2 birleştirme testi eski kodda FAIL; 2 "birleştirme yok" testi davranışı
   sabitliyor), `semgrep --test` 5/5, dogfood 0, saha reposu `--no-llm` 15 → 12.
+- **PR #8** (aynı daldan). Qodo tur 1: 1 güvenlik bulgusu (LESSONS 65): aynı satırdaki ayrı çağrılar
+  (`eval(a); exec(b)`) birleşiyordu → yalnızca bundled ↔ registry çifti ve satır+sütun aralığı içerme. 3 yeni test
+  eski kodda FAIL; saha reposunda gerçek aralıklar iç içe, sonuç yine 12. Kontrol listesine madde 18. 187 test.

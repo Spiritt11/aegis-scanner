@@ -138,12 +138,13 @@ def _hit(
     severity: str = "ERROR",
     cwe: str | None = "CWE-78",
     path: str = "main.py",
+    cols: tuple[int, int] = (1, 2),
 ) -> dict[str, Any]:
     return {
         "check_id": check_id,
         "path": path,
-        "start": {"line": start, "col": 1},
-        "end": {"line": end, "col": 2},
+        "start": {"line": start, "col": cols[0]},
+        "end": {"line": end, "col": cols[1]},
         "extra": {
             "message": check_id,
             "severity": severity,
@@ -199,3 +200,35 @@ def test_findings_are_not_merged_without_a_shared_cwe_and_overlap(tmp_path: Path
 def test_two_matches_of_the_same_rule_are_never_merged(tmp_path: Path) -> None:
     hits = [_hit(_AEGIS_SHELL, 5, 6), _hit(_AEGIS_SHELL, 6, 7)]
     assert _rules(hits, tmp_path) == [(_AEGIS_SHELL, 5), (_AEGIS_SHELL, 6)]
+
+
+def test_separate_calls_on_one_line_are_not_merged(tmp_path: Path) -> None:
+    # Qodo PR #8: `eval(user_input); exec(other_input)` — two calls, same line, same CWE.
+    bundled_pair = [
+        _hit("aegis.python.security.eval-usage", 7, 7, cwe="CWE-95", cols=(1, 16)),
+        _hit("aegis.python.security.exec-usage", 7, 7, cwe="CWE-95", cols=(18, 35)),
+    ]
+    assert len(_rules(bundled_pair, tmp_path)) == 2
+    # Bundled vs registry rule, but disjoint spans on the same line: still two calls.
+    mixed_disjoint = [
+        _hit("aegis.python.security.eval-usage", 7, 7, cwe="CWE-95", cols=(1, 16)),
+        _hit("python.lang.security.audit.exec-detected", 7, 7, cwe="CWE-95", cols=(18, 35)),
+    ]
+    assert len(_rules(mixed_disjoint, tmp_path)) == 2
+
+
+def test_two_bundled_rules_are_never_merged_even_when_nested(tmp_path: Path) -> None:
+    nested = [
+        _hit("aegis.python.security.eval-usage", 7, 7, cwe="CWE-95", cols=(1, 30)),
+        _hit("aegis.python.security.exec-usage", 7, 7, cwe="CWE-95", cols=(6, 20)),
+    ]
+    assert len(_rules(nested, tmp_path)) == 2
+
+
+def test_two_registry_rules_are_not_merged(tmp_path: Path) -> None:
+    # Only the bundled-vs-registry overlap introduced by running both sets is merged.
+    hits = [
+        _hit("python.lang.x.rule-a", 7, 7, cwe="CWE-78"),
+        _hit("python.lang.y.rule-b", 7, 7, cwe="CWE-78"),
+    ]
+    assert len(_rules(hits, tmp_path)) == 2

@@ -59,38 +59,61 @@ def _cwe_id(cwe: str | None) -> str | None:
     return f"CWE-{match.group(1)}" if match else None
 
 
-def _overlaps(a: Finding, b: Finding) -> bool:
+def _is_bundled(f: Finding) -> bool:
+    return f.rule_id.startswith(_BUNDLED_RULE_PREFIX)
+
+
+def _span(f: Finding) -> tuple[tuple[int, int], tuple[int, int]]:
+    loc = f.location
+    return (loc.start_line, loc.start_col), (loc.end_line, loc.end_col)
+
+
+def _one_span_contains_the_other(a: Finding, b: Finding) -> bool:
+    (a_start, a_end), (b_start, b_end) = _span(a), _span(b)
+    return (a_start <= b_start and b_end <= a_end) or (b_start <= a_start and a_end <= b_end)
+
+
+def _is_cross_rule_duplicate(a: Finding, b: Finding) -> bool:
+    """True if a bundled and a registry rule report the same CWE for the same code span.
+
+    Only a bundled `aegis.*` rule paired with a non-bundled rule is merged: that overlap comes from
+    running both sets (`--config auto` + bundled rules). Two bundled rules (e.g. `eval-usage` and
+    `exec-usage`) are deliberately separate, and registry rules keep their own behaviour. The
+    match spans (line *and* column) must contain one another — the same call reported as a whole
+    and as its argument — so separate calls on one line (`eval(a); exec(b)`) stay separate.
+    """
+    cwe = _cwe_id(a.cwe)
     return (
-        a.location.start_line <= b.location.end_line
-        and b.location.start_line <= a.location.end_line
+        cwe is not None
+        and _is_bundled(a) != _is_bundled(b)
+        and a.location.file == b.location.file
+        and _cwe_id(b.cwe) == cwe
+        and _one_span_contains_the_other(a, b)
     )
 
 
 def _merge_cross_rule_duplicates(findings: list[Finding]) -> list[Finding]:
-    """Keep one finding when different rules report the same CWE on overlapping lines of a file.
+    """Keep one finding when a bundled and a registry rule report the same issue (see above).
 
     With `--config auto` plus Aegis's bundled rules, one `Popen(..., shell=True)` or
     `pickle.load` call was reported by both rule sets, doubling report noise and LLM calls. The
-    kept finding is the more severe one, then a bundled `aegis.*` rule, then the smaller rule id,
-    so the result does not depend on Semgrep's output order. Findings without a CWE and repeated
-    matches of the same rule are never merged.
+    kept finding is the more severe one, then the bundled rule, then the smaller rule id, so the
+    result does not depend on Semgrep's output order. A merge never lowers severity.
     """
 
-    def _preference(f: Finding) -> tuple[int, int, str, int, str]:
-        bundled = 0 if f.rule_id.startswith(_BUNDLED_RULE_PREFIX) else 1
-        return (-f.severity.rank, bundled, f.rule_id, f.location.start_line, f.fingerprint)
+    def _preference(f: Finding) -> tuple[int, int, str, int, int, str]:
+        return (
+            -f.severity.rank,
+            0 if _is_bundled(f) else 1,
+            f.rule_id,
+            f.location.start_line,
+            f.location.start_col,
+            f.fingerprint,
+        )
 
     kept: list[Finding] = []
     for finding in sorted(findings, key=_preference):
-        cwe = _cwe_id(finding.cwe)
-        duplicate = cwe is not None and any(
-            k.rule_id != finding.rule_id
-            and k.location.file == finding.location.file
-            and _cwe_id(k.cwe) == cwe
-            and _overlaps(k, finding)
-            for k in kept
-        )
-        if not duplicate:
+        if not any(_is_cross_rule_duplicate(k, finding) for k in kept):
             kept.append(finding)
     return kept
 
