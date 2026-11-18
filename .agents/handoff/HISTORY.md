@@ -174,3 +174,6 @@ PR #1 (`full-review`) yalnızca Qodo'ya tüm kodu inceletmek için açılıp kap
 - **PR #8** (aynı daldan). Qodo tur 1: 1 güvenlik bulgusu (LESSONS 65): aynı satırdaki ayrı çağrılar
   (`eval(a); exec(b)`) birleşiyordu → yalnızca bundled ↔ registry çifti ve satır+sütun aralığı içerme. 3 yeni test
   eski kodda FAIL; saha reposunda gerçek aralıklar iç içe, sonuç yine 12. Kontrol listesine madde 18. 187 test.
+- Qodo `2a4b506`'i 0 bulguyla inceledi, CI 6/6 → sahibinin talimatıyla ("her şeyi main dalına al") PR #8 merge
+  (`c60aa58`). `fix/os-system-rule` dalı silinmedi. Sahibine önerilen (onay bekliyor): `v0.1.1` tag, README'ye
+  "Bilinen sınırlamalar", projeyi dondurma kararı.
