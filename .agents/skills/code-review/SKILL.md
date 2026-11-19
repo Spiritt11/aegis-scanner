@@ -71,5 +71,7 @@ Lint and tests did not catch any of these; each one shipped and was found in ext
 20. **Non-finite numbers from outside:** Does any value parsed with `float()` from a header, file or
     LLM reply reach `sleep`, timeouts, budgets or comparisons? `float("nan")` parses, passes `<= 0`
     and survives `min()`; check `math.isfinite`. Code inside an `except` block can raise too.
+21. **Bound size, not only count:** A limit on lines/items does not bound bytes (one minified line can
+    be hundreds of KB). Anything sent to the LLM, logged or stored needs a character/byte cap too.
 
 For each new behavior, write at least one test for the edge case, not only the happy path.

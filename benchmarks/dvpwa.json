@@ -1,0 +1,24 @@
+{
+  "name": "DVPWA",
+  "repo": "https://github.com/anxolerd/dvpwa",
+  "commit": "4a8f4a4",
+  "note": "Answer key of code-level vulnerabilities in DVPWA (Damn Vulnerable Python Web Application, aiohttp, MIT). Only file/line references, no DVPWA code. Paths are relative to the DVPWA root; lines are inclusive spans of the vulnerable statement. An item counts as found when any finding in the report overlaps any of its locations.",
+  "items": [
+    {"id": "sqli", "title": "SQL injection: student name %-formatted into INSERT", "cwe": "CWE-89",
+     "locations": [{"file": "sqli/dao/student.py", "lines": [42, 45]}]},
+    {"id": "md5-password", "title": "Passwords stored and checked as unsalted MD5", "cwe": "CWE-916",
+     "locations": [{"file": "sqli/dao/user.py", "lines": [41, 41]}]},
+    {"id": "autoescape-off", "title": "aiohttp_jinja2 set up with autoescape=False (stored XSS)", "cwe": "CWE-79",
+     "locations": [{"file": "sqli/app.py", "lines": [33, 35]}]},
+    {"id": "debug", "title": "aiohttp Application(debug=True): tracebacks in 5xx responses", "cwe": "CWE-489",
+     "locations": [{"file": "sqli/app.py", "lines": [23, 24]}]},
+    {"id": "session-cookie", "title": "aiohttp_session storage with httponly=False", "cwe": "CWE-1004",
+     "locations": [{"file": "sqli/middlewares.py", "lines": [20, 20]}]}
+  ],
+  "out_of_scope": [
+    "Stored XSS sinks and `{{ error.__dict__ }}` in Jinja2 templates (Aegis scans .py/.js/.ts only; the code-level cause, autoescape=False, is in scope)",
+    "CSRF: the validating middleware is commented out (no code to match)",
+    "Session fixation, missing authorization, missing input validation (logic flaws, not code patterns; ARCHITECTURE P2 / D1)",
+    "MD5 password hashes in SQL fixtures and the dev database password in config/dev.yaml (SQL/YAML are not scanned)"
+  ]
+}

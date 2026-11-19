@@ -21,6 +21,15 @@ ruff/mypy/testler yakalamadı. Bu hatalardan çıkan *türler* kontrol listesi o
    (kilit, event loop, iptal, sıralama) en çok hata çıkan alan; tasarımı baştan düşün.
 4. **Her yeni seçenek için dokümanları güncelle:** `aegis.toml.example`, `docs/API.md`, `CHANGELOG.md`.
 
+## Ölçümden çıkan dersler (2026-11-19, DVPWA)
+
+- **"İşaretli satır açığın kendisi" sınıfı üçüncü kez yamalandı** (debug → kimlik bilgisi → güvensiz ayar). Her biri
+  CWE + ad segmenti ile dar tutuldu, ama liste büyüyor. Kalıcı çözüm adayı: Aegis kurallarında
+  `metadata.aegis_exposure: flagged-line` gibi açık bir işaret (NEXT.md). Yeni bir yanlış yapılandırma kuralı eklerken
+  kural 8 istisnasına girip girmediğini **online ölçümle** kontrol et; `--no-llm` skoru bunu göstermez.
+- **Sayıyla sınırlamak boyutu sınırlamaz.** `max_context_lines=200` küçültülmüş bir dosyada tek satırda yüzlerce KB
+  demekti; bütçe sessizce tükendi. LLM'e veya diske giden her girdiye karakter/bayt üst sınırı koy.
+
 ## PR #10 (2026-11-18) — tur 1 (`409767c`): 2 bulgu, ikisi de düzeltildi
 
 | # | Bulgu | Kök neden | Ders |

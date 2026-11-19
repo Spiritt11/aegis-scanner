@@ -60,6 +60,10 @@ Onaylanırsa sıra: ADR-0003 → benchmark (PR #1 + PR #2'deki Qodo bulguların�
 commit'lerinde recall/yanlış alarm ölçümü) → küçük adımlarla `aegis review --staged|--base`.
 
 ## Küçük işler
+- (2026-11-19, şef) Kural 8 istisnaları (debug / kimlik bilgisi / güvensiz ayar) CWE + kural adı sezgisine dayanıyor;
+  Aegis kurallarında açık bir `metadata.aegis_exposure: flagged-line` işareti daha sağlam olur (domain + normalize
+  değişikliği; ölçerek). Vendor/küçültülmüş JS varsayılan olarak hariç tutulsun mu (`--exclude-vendor` şu an kapalı)?
+  — **sahibine sor**.
 - `code-review` kontrol listesine eşzamanlılık maddesi ekle (event-loop'a bağlı nesneler, iptal,
   sıralama) — PR #2'de pacer 3 tur Qodo bulgusu aldı. Sahibine önerildi, cevap gelmedi.
 - `pytest-asyncio` uyarısı: `asyncio_default_fixture_loop_scope` ayarlanmamış (pyproject'e eklenebilir).

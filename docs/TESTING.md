@@ -47,6 +47,8 @@
   aegis scan pygoat --no-llm --format json --output pygoat.json
   python <aegis>/scripts/bench_score.py <aegis>/benchmarks/pygoat.json pygoat.json --prefix pygoat/
   ```
+- İkinci benchmark: `benchmarks/dvpwa.json` (DVPWA, aiohttp, commit `4a8f4a4`); aynı komutlarla
+  (`https://github.com/anxolerd/dvpwa.git`, `--prefix dvpwa/`). Geçmiş: 2/5 (%40) → 5/5 (%100), 2026-11-19.
 - Skor yalnızca **tespit** (recall) ölçer; triage kararlarını ölçmez. Kural ekleyen/değiştiren her PR'da önce ve
   sonra çalıştırılmalı, sonuç PR açıklamasına eklenmeli. Geçmiş: 12/18 (%67) → 17/18 (%94), 2026-11-18.
 - Kural testleri: `semgrep --test` `paths:` filtrelerini uygulamaz; dosya adına bağlı kurallar (ör. Django
