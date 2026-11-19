@@ -481,16 +481,32 @@ rules:
           - pattern: $RESP.set_cookie($KEY, $VALUE, ...)
           - pattern: $RESP.set_cookie($KEY, ..., value=$VALUE, ...)
           - pattern: $RESP.set_cookie(..., key=$KEY, value=$VALUE, ...)
-      # Keyword order does not matter to Semgrep; positional `secure`/`httponly` are the 7th/8th
-      # werkzeug (and Django) parameters.
-      - pattern-not: $RESP.set_cookie(..., secure=True, httponly=True, ...)
-      - pattern-not: $RESP.set_cookie($K, $V, $MA, $EXP, $PATH, $DOM, True, True, ...)
-      - pattern-not: $RESP.set_cookie($K, $V, $MA, $EXP, $PATH, $DOM, True, ..., httponly=True, ...)
       # Flags hidden in `**kwargs` cannot be judged here.
       - pattern-not: $RESP.set_cookie(..., **$KWARGS)
       # Clearing a cookie (empty value) exposes nothing.
       - pattern-not: $RESP.set_cookie($K, "", ...)
       - pattern-not: $RESP.set_cookie(..., value="", ...)
+      # Report only a flag that is missing or a literal false value. A non-literal flag
+      # (`secure=app.config[...]`, `secure=request.is_secure`) is a deployment decision.
+      # Positional `secure`/`httponly` are the 7th/8th werkzeug (and Django) parameters.
+      - pattern-either:
+          - patterns:
+              - pattern: $RESP.set_cookie(...)
+              - pattern-not: $RESP.set_cookie(..., secure=$S, ...)
+              - pattern-not: $RESP.set_cookie($K, $V, $MA, $EXP, $PATH, $DOM, $S, ...)
+          - patterns:
+              - pattern: $RESP.set_cookie(...)
+              - pattern-not: $RESP.set_cookie(..., httponly=$H, ...)
+              - pattern-not: $RESP.set_cookie($K, $V, $MA, $EXP, $PATH, $DOM, $S, $H, ...)
+          - patterns:
+              - pattern-either:
+                  - pattern: $RESP.set_cookie(..., secure=$OFF, ...)
+                  - pattern: $RESP.set_cookie(..., httponly=$OFF, ...)
+                  - pattern: $RESP.set_cookie($K, $V, $MA, $EXP, $PATH, $DOM, $OFF, ...)
+                  - pattern: $RESP.set_cookie($K, $V, $MA, $EXP, $PATH, $DOM, $S, $OFF, ...)
+              - metavariable-regex:
+                  metavariable: $OFF
+                  regex: ^(False|0|None)$
 
   - id: aegis.python.security.weak-random-token
     languages: [python]
@@ -507,7 +523,13 @@ rules:
       - pattern-either:
           - pattern: $TOKEN = <... random.$FN(...) ...>
           - pattern: "$TOKEN: $TYPE = <... random.$FN(...) ...>"
-          - pattern: $CALL(..., $TOKEN=<... random.$FN(...) ...>, ...)
+          # A lambda is a callable (`sorted(xs, key=lambda _: random.random())`), not a secret.
+          - patterns:
+              - pattern: $CALL(..., $TOKEN=<... random.$FN(...) ...>, ...)
+              - pattern: $CALL(..., $TOKEN=$ARG, ...)
+              - metavariable-regex:
+                  metavariable: $ARG
+                  regex: ^(?!lambda\b)
           - patterns:
               - pattern-inside: |
                   def $TOKEN(...):
@@ -524,11 +546,11 @@ rules:
           regex: ^(random|randint|randrange|getrandbits|randbytes|choice|choices|sample|uniform)$
       # The *last* name segment (snake_case, UPPER_CASE or camelCase, optionally followed by an
       # id/hex/... suffix and digits) must be a secret word, so `api_key`, `reset_token`,
-      # `sessionId`, `make_token` and `OTP2` match while `key_count`, `session_timeout`,
-      # `tokenizer` or `monkey` do not.
+      # `sessionId`, `make_token`, `pin` and `OTP2` match while `key_count`, `session_timeout`,
+      # `tokenizer`, `spinner`, `pinned_version` or `monkey` do not.
       - metavariable-regex:
           metavariable: $TOKEN
-          regex: ^(?:.*[._])?(?i:tokens?|keys?|apikey|secret|password|passwd|pwd|otp|nonce|salt|csrf|sid|sessid|session|sessionid)(?:_(?i:id|hex|str|string|bytes|value|code))*\d*$|^.*[a-z0-9](?:Tokens?|TOKENS?|Keys?|KEYS?|ApiKey|APIKey|Secret|SECRET|Password|PASSWORD|Passwd|Pwd|Otp|OTP|Nonce|NONCE|Salt|SALT|Csrf|CSRF|Sid|SID|Session|SESSION)(?:Id|ID|Hex|Str|String|Bytes|Value|Code)*\d*$
+          regex: ^(?:.*[._])?(?i:tokens?|keys?|apikey|secret|password|passwd|pwd|otp|pins?|nonce|salt|csrf|sid|sessid|session|sessionid)(?:_(?i:id|hex|str|string|bytes|value|code))*\d*$|^.*[a-z0-9](?:Tokens?|TOKENS?|Keys?|KEYS?|ApiKey|APIKey|Secret|SECRET|Password|PASSWORD|Passwd|Pwd|Otp|OTP|Pins?|PINS?|Nonce|NONCE|Salt|SALT|Csrf|CSRF|Sid|SID|Session|SESSION)(?:Id|ID|Hex|Str|String|Bytes|Value|Code)*\d*$
 
   - id: aegis.python.security.hardcoded-tmp-path
     languages: [python]
@@ -541,42 +563,64 @@ rules:
     metadata:
       cwe: "CWE-377: Insecure Temporary File"
       owasp: "A01:2021 - Broken Access Control"
-    pattern-either:
+    # Taint, so composed paths are followed: `"/tmp/" + name`, f-strings, `os.path.join("/tmp", x)`,
+    # `Path("/tmp") / name`, `.joinpath()`, a module-level `Path("/tmp/x")` opened in a function.
+    # Only real file system operations are sinks; building a path or `.exists()` is not reported.
+    mode: taint
+    pattern-sources:
+      # `/tmp`, `/var/tmp` or anything below them, but not `/tmpfiles` or `data/tmp`.
+      - patterns:
+          - pattern: '"$TMP"'
+          - metavariable-regex:
+              metavariable: $TMP
+              regex: ^/(?:var/)?tmp(?:/.*)?$
+    pattern-sanitizers:
+      # `mkstemp(dir="/tmp")`, `mkdtemp(dir="/tmp")`: the result is unpredictable.
+      - pattern: tempfile.$ANY(...)
+    pattern-sinks:
       - patterns:
           - pattern-either:
               - pattern: open($PATH, ...)
               - pattern: open(..., file=$PATH, ...)
               - pattern: io.open($PATH, ...)
+              - pattern: io.open(..., file=$PATH, ...)
               - pattern: codecs.open($PATH, ...)
+              - pattern: codecs.open(..., filename=$PATH, ...)
               - pattern: os.open($PATH, ...)
+              - pattern: os.open(..., path=$PATH, ...)
               - pattern: os.mkdir($PATH, ...)
+              - pattern: os.mkdir(..., path=$PATH, ...)
               - pattern: os.makedirs($PATH, ...)
-              - pattern: pathlib.Path($PATH, ...)
-              - pattern: pathlib.PurePath($PATH, ...)
+              - pattern: os.makedirs(..., name=$PATH, ...)
+              - pattern: os.mkfifo($PATH, ...)
+              - pattern: os.mkfifo(..., path=$PATH, ...)
+              - pattern: $PATH.open(...)
+              - pattern: $PATH.write_text(...)
+              - pattern: $PATH.write_bytes(...)
+              - pattern: $PATH.mkdir(...)
+              - pattern: $PATH.touch(...)
               - patterns:
                   - pattern-either:
                       - pattern: shutil.$COPY($SRC, $PATH, ...)
                       - pattern: shutil.$COPY(..., dst=$PATH, ...)
                   - metavariable-regex:
                       metavariable: $COPY
-                      regex: ^(copy|copy2|copyfile|move)$
+                      regex: ^(copy|copy2|copyfile|copytree|move)$
+              # Writers (Pillow, Matplotlib, pandas) by position or by their real parameter name.
               - patterns:
                   - pattern: $OBJ.$SAVE($PATH, ...)
                   - metavariable-regex:
                       metavariable: $SAVE
                       regex: ^(save|savefig|to_csv|to_json|to_pickle|to_parquet|to_excel|to_hdf)$
-          # A literal (also an f-string, `.format()`, `%` or `+` built on one) or an
-          # `os.path.join()` starting in the shared temp directory; `/tmp` itself is not a file.
-          - metavariable-regex:
-              metavariable: $PATH
-              regex: ^(?:[rRbBuUfF]{0,2}["']/(?:var/)?tmp/[^"'\s]|os\.path\.join\(\s*[rRbBuUfF]{0,2}["']/(?:var/)?tmp/?["']\s*,)
-      - patterns:
-          - pattern-either:
-              - pattern: pathlib.Path("$DIR", $NAME, ...)
-              - pattern: pathlib.PurePath("$DIR", $NAME, ...)
-          - metavariable-regex:
-              metavariable: $DIR
-              regex: ^/(?:var/)?tmp/?$
+              - patterns:
+                  - pattern: $OBJ.$SAVE(..., $KW=$PATH, ...)
+                  - metavariable-regex:
+                      metavariable: $SAVE
+                      regex: ^(save|savefig|to_csv|to_json|to_pickle|to_parquet|to_excel|to_hdf)$
+                  - metavariable-regex:
+                      metavariable: $KW
+                      regex: ^(fp|fname|path|path_or_buf|excel_writer)$
+          - focus-metavariable: $PATH
 
   - id: aegis.python.sqlite.trace-callback-logs-queries
     languages: [python]
@@ -616,17 +660,56 @@ rules:
     metadata:
       cwe: "CWE-565: Reliance on Cookies without Validation and Integrity Checking"
       owasp: "A08:2021 - Software and Data Integrity Failures"
+    # Two taint labels: a request cookie (COOKIE) that is base64-decoded (DECODED) and then
+    # parsed as JSON, also through intermediate variables (`raw = b64decode(c); json.loads(raw)`).
     mode: taint
     pattern-sources:
       # Any request object (Flask, werkzeug, Django, aiohttp), also one passed in as a parameter.
-      - pattern: $REQUEST.cookies
-      - pattern: $REQUEST.COOKIES
-    pattern-sinks:
-      - patterns:
-          - pattern-either:
-              - pattern: json.loads(base64.$DECODE($DATA, ...), ...)
-              - pattern: json.loads(base64.$DECODE($DATA, ...).decode(...), ...)
+      - label: COOKIE
+        pattern-either:
+          - pattern: $REQUEST.cookies
+          - pattern: $REQUEST.COOKIES
+      - label: DECODED
+        requires: COOKIE
+        patterns:
+          - pattern: base64.$DECODE(...)
           - metavariable-regex:
               metavariable: $DECODE
               regex: ^(b64decode|urlsafe_b64decode|standard_b64decode|b32decode|b16decode|decodebytes)$
+    # The *result* of a signature check is trusted (not the raw cookie): itsdangerous
+    # `Serializer.loads()` / `Signer.unsign()`, or a function named verify*/unsign*/validate*.
+    pattern-sanitizers:
+      - patterns:
+          - pattern-either:
+              - pattern: $SIGNER.loads(...)
+              - pattern: $SIGNER.unsign(...)
+          - pattern-not: json.loads(...)
+          - pattern-not: pickle.loads(...)
+          - pattern-not: marshal.loads(...)
+      - patterns:
+          - pattern: $VERIFY(...)
+          - metavariable-regex:
+              metavariable: $VERIFY
+              regex: (?i)(?:^|[._])(?:verify|verified|unsign|validate)\w*$
+    pattern-sinks:
+      - requires: DECODED
+        patterns:
+          - pattern: json.loads($DATA, ...)
+          # Code guarded by an HMAC comparison (`if compare_digest(...):` or an early exit on
+          # `if not compare_digest(...)`) has verified the payload. Known gap: Semgrep's `if` range
+          # includes an `else:` branch, which is then excluded too.
+          - pattern-not-inside: |
+              if <... $HMAC.compare_digest(...) ...>:
+                ...
+          - pattern-not-inside: |
+              if <... compare_digest(...) ...>:
+                ...
+          - pattern-not-inside: |
+              if not $HMAC.compare_digest(...):
+                ...
+              ...
+          - pattern-not-inside: |
+              if not compare_digest(...):
+                ...
+              ...
           - focus-metavariable: $DATA

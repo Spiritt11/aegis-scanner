@@ -499,6 +499,10 @@ def make_cookie(**kwargs):
 
 # --- Vulpy benchmark gaps (Flask/werkzeug, stdlib) ---------------------------------------------
 import base64  # noqa: E402
+import codecs  # noqa: E402
+import heapq  # noqa: E402
+import hmac  # noqa: E402
+import io  # noqa: E402
 import json  # noqa: E402
 import logging  # noqa: E402
 import random  # noqa: E402,F811
@@ -510,6 +514,7 @@ from pathlib import Path  # noqa: E402
 from random import getrandbits, randint  # noqa: E402
 
 from flask import make_response  # noqa: E402
+from itsdangerous import URLSafeSerializer  # noqa: E402
 
 log = logging.getLogger(__name__)
 
@@ -537,6 +542,22 @@ def set_session(response, session, opts):
     response.set_cookie("sid", session, 3600, None, "/", None, True, True)
     # ok: aegis.python.flask.insecure-set-cookie
     response.set_cookie("sid", session, 3600, None, "/", None, True, httponly=True)
+    # ruleid: aegis.python.flask.insecure-set-cookie
+    response.set_cookie("sid", session, secure=False, httponly=True)
+    # ruleid: aegis.python.flask.insecure-set-cookie
+    response.set_cookie("sid", session, secure=True, httponly=0)
+    # ruleid: aegis.python.flask.insecure-set-cookie
+    response.set_cookie("sid", session, httponly=True, secure=None)
+    # A missing flag is reported even when the other one comes from configuration.
+    # ruleid: aegis.python.flask.insecure-set-cookie
+    response.set_cookie("sid", session, secure=opts["SESSION_COOKIE_SECURE"])
+    # Flags from configuration or the request cannot be judged statically.
+    # ok: aegis.python.flask.insecure-set-cookie
+    response.set_cookie("sid", session, secure=opts["SESSION_COOKIE_SECURE"], httponly=True)
+    # ok: aegis.python.flask.insecure-set-cookie
+    response.set_cookie("sid", session, secure=request.is_secure, httponly=True)
+    # ok: aegis.python.flask.insecure-set-cookie
+    response.set_cookie("sid", session, 3600, None, "/", None, request.is_secure, True)
     # Flags passed through **kwargs cannot be judged statically.
     # ok: aegis.python.flask.insecure-set-cookie
     response.set_cookie("sid", session, **opts)
@@ -588,7 +609,24 @@ def weak_tokens(alphabet, issue):
     session_id_hex = hex(random.getrandbits(64))
     # ruleid: aegis.python.security.weak-random-token
     issue(user="bob", nonce=random.randint(0, 2**32))
-    return key, api_key, API_KEY, userPassword, otp2, csrf_token, session_id_hex
+    # ruleid: aegis.python.security.weak-random-token
+    pin = random.randint(1000, 9999)
+    # ruleid: aegis.python.security.weak-random-token
+    card_pin = str(random.randint(0, 9999)).zfill(4)
+    # ruleid: aegis.python.security.weak-random-token
+    userPIN = random.randrange(10000)
+    return (
+        key,
+        api_key,
+        API_KEY,
+        userPassword,
+        otp2,
+        csrf_token,
+        session_id_hex,
+        pin,
+        card_pin,
+        userPIN,
+    )
 
 
 def strong_or_unrelated_random(alphabet, mapping, tokens, items):
@@ -614,6 +652,19 @@ def strong_or_unrelated_random(alphabet, mapping, tokens, items):
     monkey = random.randint(0, 3)
     # ok: aegis.python.security.weak-random-token
     retry_delay = random.random()
+    # ok: aegis.python.security.weak-random-token
+    spinner = random.choice(["|", "/"]) + random.choice(["-", "\\"])
+    # ok: aegis.python.security.weak-random-token
+    pinned_version = random.randint(1, 3)
+    # A random sort key is a callable, not a secret.
+    # ok: aegis.python.security.weak-random-token
+    shuffled = sorted(items, key=lambda _: random.random())
+    # ok: aegis.python.security.weak-random-token
+    winner = max(items, key=lambda x: random.random())
+    # ok: aegis.python.security.weak-random-token
+    items.sort(key=lambda _: random.random())
+    # ok: aegis.python.security.weak-random-token
+    top = heapq.nsmallest(3, items, key=lambda _: random.random())
     return (
         token,
         password,
@@ -625,6 +676,11 @@ def strong_or_unrelated_random(alphabet, mapping, tokens, items):
         tokenizer,
         monkey,
         retry_delay,
+        spinner,
+        pinned_version,
+        shuffled,
+        winner,
+        top,
     )
 
 
@@ -638,10 +694,18 @@ def shuffle_items(items):
     return random.sample(items, len(items))
 
 
-def temp_files(name, df, plot, src):
-    # Vulpy `api_post.py`: the API key is kept in a fixed, world-readable /tmp file.
+# Vulpy `api_post.py`: the API key is kept in a fixed, world-readable /tmp file. Building the
+# Path is harmless by itself; the open below (inside a function) is the finding.
+API_KEY_FILE = Path("/tmp/supersecret.txt")
+
+
+def read_key():
     # ruleid: aegis.python.security.hardcoded-tmp-path
-    key_file = Path("/tmp/supersecret.txt")
+    with API_KEY_FILE.open("w") as fh:
+        fh.write("k")
+
+
+def temp_files(name, df, plot, src, img):
     # ruleid: aegis.python.security.hardcoded-tmp-path
     with open("/tmp/app.lock", "w") as fh:
         fh.write("1")
@@ -653,18 +717,50 @@ def temp_files(name, df, plot, src):
     # ruleid: aegis.python.security.hardcoded-tmp-path
     open("/tmp/vulpy.apikey.{}".format(name), "w")
     # ruleid: aegis.python.security.hardcoded-tmp-path
+    open("/tmp/" + name, "w")
+    # ruleid: aegis.python.security.hardcoded-tmp-path
     open(os.path.join("/tmp", name), "w")
     # ruleid: aegis.python.security.hardcoded-tmp-path
-    out = Path("/tmp", name)
+    Path("/var/tmp/" + name).write_text("x")
+    # ruleid: aegis.python.security.hardcoded-tmp-path
+    Path("/tmp", name).touch()
+    # ruleid: aegis.python.security.hardcoded-tmp-path
+    (Path("/tmp") / name).write_text("x")
+    base = Path("/var/tmp")
+    # ruleid: aegis.python.security.hardcoded-tmp-path
+    base.joinpath(name).write_bytes(b"x")
+    # ruleid: aegis.python.security.hardcoded-tmp-path
+    Path("/tmp/app").mkdir(exist_ok=True)
     # ruleid: aegis.python.security.hardcoded-tmp-path
     os.makedirs("/tmp/app/cache", exist_ok=True)
     # ruleid: aegis.python.security.hardcoded-tmp-path
+    os.makedirs(name="/tmp/app/cache")
+    # ruleid: aegis.python.security.hardcoded-tmp-path
+    os.mkdir(path="/tmp/app")
+    # ruleid: aegis.python.security.hardcoded-tmp-path
+    os.open(path="/tmp/app.pid", flags=os.O_CREAT)
+    # ruleid: aegis.python.security.hardcoded-tmp-path
+    io.open(file="/tmp/a.txt")  # noqa: UP020
+    # ruleid: aegis.python.security.hardcoded-tmp-path
+    codecs.open(filename="/tmp/a.txt", mode="w")
+    # ruleid: aegis.python.security.hardcoded-tmp-path
     shutil.copy(src, "/tmp/backup.db")
+    # ruleid: aegis.python.security.hardcoded-tmp-path
+    shutil.move(src, dst="/tmp/backup.db")
     # ruleid: aegis.python.security.hardcoded-tmp-path
     df.to_csv("/tmp/report.csv")
     # ruleid: aegis.python.security.hardcoded-tmp-path
+    df.to_csv(path_or_buf="/tmp/r.csv")
+    # ruleid: aegis.python.security.hardcoded-tmp-path
+    df.to_pickle(path="/tmp/r.pkl")
+    # ruleid: aegis.python.security.hardcoded-tmp-path
+    df.to_excel(excel_writer="/tmp/r.xlsx")
+    # ruleid: aegis.python.security.hardcoded-tmp-path
     plot.savefig("/tmp/plot.png")
-    return key_file, out
+    # ruleid: aegis.python.security.hardcoded-tmp-path
+    plot.savefig(fname="/tmp/plot.png")
+    # ruleid: aegis.python.security.hardcoded-tmp-path
+    img.save(fp="/tmp/a.png")
 
 
 def safe_temp_files(name, df, src):
@@ -673,20 +769,29 @@ def safe_temp_files(name, df, src):
     # ok: aegis.python.security.hardcoded-tmp-path
     with tempfile.NamedTemporaryFile(dir="/tmp/") as fh:
         fh.write(b"x")
+    work = tempfile.mkdtemp(dir="/var/tmp")
+    # A file inside a private mkdtemp() directory is not predictable.
     # ok: aegis.python.security.hardcoded-tmp-path
-    work = Path(tempfile.mkdtemp())
-    # The directory itself is not a predictable file.
+    open(os.path.join(work, "x"), "w")
+    # Constructing a path is not a file system operation.
     # ok: aegis.python.security.hardcoded-tmp-path
-    tmp_root = Path("/tmp/")
+    key_file = Path("/tmp/supersecret.txt")
+    # ok: aegis.python.security.hardcoded-tmp-path
+    out = Path("/tmp", name)
+    # ok: aegis.python.security.hardcoded-tmp-path
+    exists = Path("/tmp/x").exists()
     # ok: aegis.python.security.hardcoded-tmp-path
     open("/tmpfiles/data.txt")
     # ok: aegis.python.security.hardcoded-tmp-path
+    Path("/tmpfiles/" + name).write_text("x")
+    # ok: aegis.python.security.hardcoded-tmp-path
     open("data/tmp/report.txt")
+    # Copying *from* /tmp is not a write to a predictable path.
     # ok: aegis.python.security.hardcoded-tmp-path
     shutil.copy("/tmp/in.db", src)
     # ok: aegis.python.security.hardcoded-tmp-path
     df.to_csv(name)
-    return fd, path, work, tmp_root
+    return fd, path, key_file, out, exists
 
 
 def traced_connection(counter):
@@ -726,4 +831,63 @@ def load_session(request, serializer, config):
     # Base64 JSON that does not come from a cookie.
     # ok: aegis.python.security.unsigned-cookie-session
     settings = json.loads(base64.b64decode(config["blob"]))
-    return session, prefs, data, signed, settings
+    raw = base64.b64decode(request.cookies["s"])
+    # ruleid: aegis.python.security.unsigned-cookie-session
+    state = json.loads(raw)
+    text = base64.urlsafe_b64decode(cookie).decode()
+    # ruleid: aegis.python.security.unsigned-cookie-session
+    state2 = json.loads(text)
+    return session, prefs, data, signed, settings, state, state2
+
+
+def load_verified_session(request, secret, verify_cookie, signer):
+    # Verified results are trusted: the signature check is the boundary.
+    verified = URLSafeSerializer(secret).loads(request.cookies.get("session"))
+    # ok: aegis.python.security.unsigned-cookie-session
+    a = json.loads(base64.b64decode(verified))
+    payload = verify_cookie(request.cookies["session"])
+    # ok: aegis.python.security.unsigned-cookie-session
+    b = json.loads(base64.b64decode(payload))
+    unsigned = signer.unsign(request.cookies["session"])
+    # ok: aegis.python.security.unsigned-cookie-session
+    c = json.loads(base64.b64decode(unsigned))
+    # The raw cookie is still untrusted next to a verified one.
+    # ruleid: aegis.python.security.unsigned-cookie-session
+    d = json.loads(base64.b64decode(request.cookies["other"]))
+    return a, b, c, d
+
+
+def load_hmac_session(request, key):
+    body, _, sig = request.cookies["session"].rpartition(".")
+    expected = hmac.new(key, body.encode(), "sha256").hexdigest()
+    if not hmac.compare_digest(sig, expected):
+        return {}
+    # ok: aegis.python.security.unsigned-cookie-session
+    return json.loads(base64.b64decode(body))
+
+
+def load_hmac_session_inline(request, key):
+    body, _, sig = request.cookies["session"].rpartition(".")
+    if hmac.compare_digest(sig, hmac.new(key, body.encode(), "sha256").hexdigest()):
+        # ok: aegis.python.security.unsigned-cookie-session
+        return json.loads(base64.b64decode(body))
+    return {}
+
+
+def load_unchecked_hmac_session(request, key):
+    body, _, sig = request.cookies["session"].rpartition(".")
+    expected = hmac.new(key, body.encode(), "sha256").hexdigest()
+    # Comparing with == and ignoring the result is no verification.
+    # ruleid: aegis.python.security.unsigned-cookie-session
+    return json.loads(base64.b64decode(body)), sig == expected
+
+
+def load_hmac_session_else(request, key, expected):
+    body, _, sig = request.cookies["session"].rpartition(".")
+    if hmac.compare_digest(sig, expected):
+        return {}
+    else:
+        # Known gap: Semgrep's `if` range includes `else:`, so the failed-check branch is
+        # excluded with the verified one (decoding exactly when the check fails is unrealistic).
+        # todoruleid: aegis.python.security.unsigned-cookie-session
+        return json.loads(base64.b64decode(body))

@@ -184,3 +184,8 @@ açıkları, `utils/` demo betikleri.
 PyGoat'taki 10 registry `secure-set-cookie` bulgusu yeni bundled kuralla aynı CWE ve aynı aralıkta → birleşti, kopya
 yok. Kaçanlar: API anahtarının glob deseni olarak kullanılması (CWE-155) ve kullanıcı adının glob/yola eklenmesi
 (istek → `authenticate(request)` parametresi, fonksiyonlar arası), seed betiklerindeki sabit parolalar (tuple listesi).
+
+Qodo tur 1 (PR #13, 9 bulgu) sonrası, her tarama iki kez ve aynı sonuç: `bad/` 11/14, 35 bulgu (`/tmp` bulgusu artık
+`Path(...)` kurulduğu satırda değil gerçek dosya işlemlerinde: `api_post.py` 26/29 ve `libapi.py` 22 — anahtardaki
+konumlar buna göre genişletildi); `good/` 23 (değişmedi); PyGoat 17/18, 105 (+1 gerçek: `auth_failure_lab` 189,
+ara değişken üzerinden imzasız base64 JSON oturum çerezi); DVPWA 5/5, 17.

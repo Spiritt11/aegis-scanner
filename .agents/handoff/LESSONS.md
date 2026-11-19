@@ -51,6 +51,23 @@ ruff/mypy/testler yakalamadı. Bu hatalardan çıkan *türler* kontrol listesi o
 - **Sayıyla sınırlamak boyutu sınırlamaz.** `max_context_lines=200` küçültülmüş bir dosyada tek satırda yüzlerce KB
   demekti; bütçe sessizce tükendi. LLM'e veya diske giden her girdiye karakter/bayt üst sınırı koy.
 
+## PR #13 (2026-11-19) — tur 1: 9 bulgu, hepsi düzeltildi (Vulpy kuralları)
+
+| # | Bulgu | Kök neden | Ders |
+|---|---|---|---|
+| 77 | `/tmp` kuralı `to_csv(path_or_buf=…)`, `os.makedirs(name=…)` gibi anahtar kelimeli hedefleri kaçırıyor | Sink'ler yalnızca konumsal (ve `open(file=)`) yazıldı | Madde 13 yine: her sink API'sinin **gerçek parametre adını** belgeden al (`name`, `path`, `fname`, `fp`, `excel_writer`) ve hedef dosyaya yaz |
+| 78 | `pin = random.randint(1000, 9999)` kaçıyor | Ad listesi yalnızca web token'larını düşündü | Gizli değer kelime listesine PIN/kod gibi sayısal sırları da ekle; her yeni kelimeye bir benzer `# ok:` (`spinner`, `pinned_version`) |
+| 79 | `sorted(xs, key=lambda _: random.random())` yanlış alarm | Anahtar kelime dalı `$TOKEN=key` bağladı; değerin çağrılabilir (lambda) olduğu düşünülmedi | Anahtar kelime **adı** değil değerin türü önemli: lambda değeri sır olamaz. `<... ...>` iç eşleşmesi `pattern-not` ile dışlanamaz; değerin metnine `metavariable-regex` (`^(?!lambda\b)`) uygula |
+| 80 | `open("/tmp/" + name)`, `Path("/var/tmp/" + f)` kaçıyor | Regex `/tmp/`'den sonra literal içinde karakter istedi | Yol birleştirme literal'i böler; desen metni yerine **taint** ile kaynak (`/tmp` dizesi) → sink (dosya işlemi) izle |
+| 81 | Ara değişken: `raw = b64decode(cookie); json.loads(raw)` kaçıyor | Sink tek iç içe ifadeydi | İki aşamalı akış için **taint etiketleri** (COOKIE → `requires` → DECODED → sink) Semgrep OSS'te çalışıyor |
+| 82 | itsdangerous `loads()` / HMAC kontrolü sonrası decode yanlış alarm | Doğrulama sınırı modellenmedi | Sanitizer'ı ham çerez için değil **doğrulanmış sonuç** için yaz (`$S.loads/unsign`, `verify*`); `if not compare_digest: return` sonrası sink `pattern-not-inside`. Bilinen sınır: `if` aralığı `else:`'i de kapsar (`todoruleid`) |
+| 83 | Yalnızca `Path("/tmp/x")` kurmak raporlanıyor | Kurucu sink sayıldı | Sink gerçek yan etki olmalı (aç/yaz/oluştur); nesne kurmak, `.exists()` değil. Bulgu kullanım satırına taşındı → anahtar konumları da güncellendi |
+| 84 | `Path("/tmp") / name` ve `.joinpath()` sonrası `write_text` kaçıyor | Desen kalıbı bileşimi göremez | Taint `/`, `.joinpath()`, f-string ve modül seviyesi sabitten fonksiyon içine akıyor; `tempfile.*` sanitizer |
+| 85 | `secure=app.config[...]` + `httponly=True` yanlış alarm | "İkisi de `True` değilse raporla" yazıldı | Ayar kuralında yalnızca **eksik** ya da **literal kapalı** (`False/0/None`) değeri raporla; yapılandırmadan gelen değer dağıtım kararıdır |
+
+Ek: Bir kuralı desen → taint'e çevirirken bulgu satırı değişebilir (kurulum → kullanım); benchmark anahtarının konumlarını
+gerçek işlem satırlarına göre güncelle ve skoru önce/sonra **aynı anahtarla** karşılaştır.
+
 ## PR #10 (2026-11-18) — tur 1 (`409767c`): 2 bulgu, ikisi de düzeltildi
 
 | # | Bulgu | Kök neden | Ders |
