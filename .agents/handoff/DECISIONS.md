@@ -37,9 +37,15 @@ ama bilinmesi gereken kararlar.
 ### D-P2 — (çözüldü 2026-11-17) Saha denemesi verisi ölçüm setine girsin mi?
 - Çözüm: üçüncü taraf kod **kullanılmadı**; aynı örüntülerle sentetik vakalar yazıldı.
 
-### D-P4 — Google faturalandırması açılsın mı / hangi model?
+### D-P4 — Google faturalandırması açılsın mı / hangi model? (**güncel, somut — 2026-11-18**)
 - Ücretsiz katmanda yalnızca `flash-lite` kullanılabiliyor. Daha güçlü modelleri ölçmek ve
   kullanmak için faturalandırma gerekir. Ölçüm: yeni prompt ile flash-lite zaten 12/13.
+- **2026-11-18 verisi:** ücretsiz katman **proje ve model başına günde 500 istek**
+  (`GenerateRequestsPerDayPerProjectPerModel-FreeTier`). Bir online PyGoat ölçümü ≈ **100 istek, ≈ $0.15**
+  (faturalı fiyatla tahmin). Aynı Google projesindeki **yeni bir API anahtarı aynı kotayı paylaşır** — kota dolunca
+  yeni anahtar da 429 alır. 2026-11-18'de iki ölçüm + saha taramaları sonrası kota doldu (ikinci ölçümde 9×429).
+- **Seçenekler:** (a) ücretsiz katmanda kal — günde en fazla ~1 online ölçüm, `--jobs 1`; (b) faturalandırmayı aç —
+  ölçüm başına ~$0.15, kota sorunu biter, daha güçlü modeller de ölçülebilir. **Sahibinin kararı bekleniyor.**
 
 ### (eski) D-P2 notu
 - Bulgular sahibinin arkadaşına ait üçüncü taraf repolardan geldi. Kod alıntısı **ancak repo sahibinin
