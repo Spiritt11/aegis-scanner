@@ -267,4 +267,10 @@ PR #1 (`full-review`) yalnızca Qodo'ya tüm kodu inceletmek için açılıp kap
   Takma ad düzeltmesinin bulguları değiştirmediğini doğrularken **Semgrep paralel modunun bulgu kaybettiği ve
   çalıştırmadan çalıştırmaya değiştiği** bulundu (DVPWA 15/16, `-j 1` ile hep 17) → `--jobs 1`. Bütün benchmark'lar iki
   çalıştırmada aynı. 3 yeni test eski halde FAIL; 244 test.
+- **PR #13** açıldı (`1b71d34`). Qodo tur 1: 9 bulgu (LESSONS 77–85), hepsi yeni kurallarda (eksik biçimler, yanlış
+  alarmlar). ajan_1 aynı worktree'de test önce düzeltti (`ec3b0ee`): `/tmp` ve imzasız oturum kuralları taint'e çevrildi.
+  `/tmp` bulgusu yol kurulan satırdan dosyanın gerçekten yazıldığı/okunduğu satırlara taşındığı için cevap anahtarındaki
+  `tmp-apikey-file` maddesine aynı açığın gerçek konumları eklendi (şef kodda doğruladı: satır 26 anahtarı yazıyor).
+  Şef bağımsız doğruladı: 244 test, `--test` 17/17 ve 2/2, `--validate` 0, dört benchmark iki çalıştırmada aynı;
+  vulpy 11/14, PyGoat 17/18 (+1 gerçek), DVPWA 5/5.
 
