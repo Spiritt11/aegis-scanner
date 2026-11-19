@@ -37,7 +37,9 @@ ruff/mypy/testler yakalamadı. Bu hatalardan çıkan *türler* kontrol listesi o
   taşınınca, zaten var olan iki süper-doğrusal desen (eşsiz PEM `BEGIN` için tembel `[\s\S]*?`, URL şemasında sınırsız
   `[A-Za-z0-9+.\-]*`) saldırgan dosyalarla saniyeler/dakikalar sürer hale geldi. Bir regex'i daha büyük, güvenilmeyen
   girdiye uygularken kötü girdiyle süresini ölç; tembel `.*?`/`[\s\S]*?` + sabit son ek ve kelime sınırında başlayan
-  sınırsız tekrarlar adaydır.
+  sınırsız tekrarlar adaydır. Ama **gereksiz sınır koyma**: PEM etiketine 40 karakter sınırı uzun etiketli gerçek
+  anahtarları maskelemez hale getirdi (Qodo tur 2). Önce darboğazı ölç; yalnızca karesel olan kısmı değiştir ve yeni
+  uygulamayı eskisiyle rastgele girdilerle karşılaştır.
 - **Sayıyla sınırlamak boyutu sınırlamaz.** `max_context_lines=200` küçültülmüş bir dosyada tek satırda yüzlerce KB
   demekti; bütçe sessizce tükendi. LLM'e veya diske giden her girdiye karakter/bayt üst sınırı koy.
 

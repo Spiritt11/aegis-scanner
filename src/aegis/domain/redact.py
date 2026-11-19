@@ -6,9 +6,10 @@ import re
 
 # PEM private keys are masked by `_mask_private_keys` (a linear pairing scan), not by a regex: the
 # lazy `BEGIN[\s\S]*?END` form re-scanned to EOF for every unmatched header, which made redaction
-# of a crafted file quadratic (Qodo, PR #12). Labels are bounded for the same reason.
-_PEM_BEGIN = re.compile(r"-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----")
-_PEM_END = re.compile(r"-----END [A-Z0-9 ]{0,40}PRIVATE KEY-----")
+# of a crafted file quadratic (Qodo, PR #12). Labels stay unbounded: a label run ends at the next
+# `-`, so runs never overlap and matching them is linear (a 40-char bound missed real keys).
+_PEM_BEGIN = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")
+_PEM_END = re.compile(r"-----END [A-Z0-9 ]*PRIVATE KEY-----")
 _PEM_REPLACEMENT = "[REDACTED:PRIVATE_KEY]"
 
 _SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (

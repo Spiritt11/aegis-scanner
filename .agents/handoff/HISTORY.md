@@ -251,4 +251,7 @@ PR #1 (`full-review`) yalnızca Qodo'ya tüm kodu inceletmek için açılıp kap
   100 KB; Qodo bulmamıştı). Düzeltme: PEM için tek geçişli BEGIN/END eşleştirme (eski regex ile 20.000 rastgele girdide
   aynı sonuç), URL şeması ≤ 32 karakter. 2 performans testi eski kodda FAIL (39 sn → 0.6 sn). 238 test. LESSONS +
   kontrol listesi madde 23.
+- Qodo tur 2 (`21914d4`): 1 bulgu (güvenlik) — PEM etiketine koyulan 40 karakter sınırı uzun etiketli anahtarları
+  maskelemiyordu (eski desen yakalıyordu). Sınır kaldırıldı: etiket koşuları bir sonraki `-`'de bittiği için örtüşmez,
+  doğrusal kalır (ölçüldü). Orijinal sınırsız regex ile 30.000 rastgele girdide 0 fark. 240 test.
 

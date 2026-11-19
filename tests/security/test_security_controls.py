@@ -557,3 +557,26 @@ def test_pem_masking_pairs_like_the_lazy_regex() -> None:
 def test_url_credentials_still_masked_with_long_scheme_runs() -> None:
     assert "hunter2" not in redact("postgresql+psycopg2://admin:hunter2@db:5432/app")
     assert "hunter2" not in redact("x" * 5_000 + " redis://u:hunter2@cache")
+
+
+def test_long_label_private_key_is_masked_by_both_redactions() -> None:
+    # Qodo PR #12 round 2: a 40-char label bound regressed on the old unbounded pattern.
+    from aegis.domain.redact import redact_preserving_lines
+
+    label = "VERY LONG VENDOR SPECIFIC LABEL FOR AN EXAMPLE " * 2
+    key = f"-----BEGIN {label}PRIVATE KEY-----\nSECRETBODY\n-----END {label}PRIVATE KEY-----"
+    assert "SECRETBODY" not in redact(key)
+    assert "SECRETBODY" not in redact_preserving_lines(key)
+    assert redact_preserving_lines(key).count("\n") == key.count("\n")
+
+
+def test_long_label_runs_stay_linear() -> None:
+    import time
+
+    from aegis.domain.redact import redact_preserving_lines
+
+    text = ("-----BEGIN " + "A" * 5_000 + "\n") * 40 + "-----BEGIN " + "B " * 50_000
+    t0 = time.perf_counter()
+    redact(text)
+    redact_preserving_lines(text)
+    assert time.perf_counter() - t0 < 1.0
