@@ -574,9 +574,19 @@ rules:
           - metavariable-regex:
               metavariable: $TMP
               regex: ^/(?:var/)?tmp(?:/.*)?$
+      # `mktemp()` only returns a free name (another user can create it first), and
+      # `gettempdir()` is the shared directory itself: both are as predictable as "/tmp/x".
+      - pattern: tempfile.mktemp(...)
+      - pattern: tempfile.gettempdir()
+      - pattern: tempfile.gettempdirb()
     pattern-sanitizers:
-      # `mkstemp(dir="/tmp")`, `mkdtemp(dir="/tmp")`: the result is unpredictable.
-      - pattern: tempfile.$ANY(...)
+      # Only APIs that atomically create a private file or directory make the result safe
+      # (`mkstemp(dir="/tmp")`); `mktemp` and `gettempdir` are deliberately not listed.
+      - patterns:
+          - pattern: tempfile.$SAFE(...)
+          - metavariable-regex:
+              metavariable: $SAFE
+              regex: ^(mkstemp|mkdtemp|NamedTemporaryFile|TemporaryFile|SpooledTemporaryFile|TemporaryDirectory)$
     pattern-sinks:
       - patterns:
           - pattern-either:
@@ -655,8 +665,9 @@ rules:
     message: >-
       A cookie value is base64-decoded and parsed as JSON without any signature check, so the
       client can write any session content it likes (e.g. another `username`) and is trusted on
-      the next request. Use the framework's signed session (`flask.session`, `itsdangerous`) or
-      verify an HMAC before decoding.
+      the next request. Use the framework's signed session (`flask.session`, `itsdangerous`).
+      Manual HMAC checks are not modelled; if one verifies this payload, mark the finding as an
+      analyst false positive.
     metadata:
       cwe: "CWE-565: Reliance on Cookies without Validation and Integrity Checking"
       owasp: "A08:2021 - Software and Data Integrity Failures"
@@ -676,40 +687,29 @@ rules:
           - metavariable-regex:
               metavariable: $DECODE
               regex: ^(b64decode|urlsafe_b64decode|standard_b64decode|b32decode|b16decode|decodebytes)$
-    # The *result* of a signature check is trusted (not the raw cookie): itsdangerous
-    # `Serializer.loads()` / `Signer.unsign()`, or a function named verify*/unsign*/validate*.
+    # Only the *result* of an explicitly modelled signature check is trusted: `loads()` /
+    # `unsign()` on an itsdangerous serializer or signer whose constructor the rule can see
+    # (chained, or assigned earlier in the same scope or module). Names prove nothing
+    # (`verify_cookie()` may return its input), and `loads_unsafe()` skips the check.
+    # Manual HMAC checks are not modelled; use itsdangerous or mark the finding as an analyst
+    # false positive.
     pattern-sanitizers:
       - patterns:
           - pattern-either:
-              - pattern: $SIGNER.loads(...)
-              - pattern: $SIGNER.unsign(...)
-          - pattern-not: json.loads(...)
-          - pattern-not: pickle.loads(...)
-          - pattern-not: marshal.loads(...)
-      - patterns:
-          - pattern: $VERIFY(...)
+              - pattern: itsdangerous.$CLS(...).$CHECK(...)
+              - patterns:
+                  - pattern-inside: |
+                      $SIGNER = itsdangerous.$CLS(...)
+                      ...
+                  - pattern: $SIGNER.$CHECK(...)
           - metavariable-regex:
-              metavariable: $VERIFY
-              regex: (?i)(?:^|[._])(?:verify|verified|unsign|validate)\w*$
+              metavariable: $CLS
+              regex: ^(URLSafeSerializer|URLSafeTimedSerializer|Serializer|TimedSerializer|Signer|TimestampSigner|JSONWebSignatureSerializer|TimedJSONWebSignatureSerializer)$
+          - metavariable-regex:
+              metavariable: $CHECK
+              regex: ^(loads|unsign)$
     pattern-sinks:
       - requires: DECODED
         patterns:
           - pattern: json.loads($DATA, ...)
-          # Code guarded by an HMAC comparison (`if compare_digest(...):` or an early exit on
-          # `if not compare_digest(...)`) has verified the payload. Known gap: Semgrep's `if` range
-          # includes an `else:` branch, which is then excluded too.
-          - pattern-not-inside: |
-              if <... $HMAC.compare_digest(...) ...>:
-                ...
-          - pattern-not-inside: |
-              if <... compare_digest(...) ...>:
-                ...
-          - pattern-not-inside: |
-              if not $HMAC.compare_digest(...):
-                ...
-              ...
-          - pattern-not-inside: |
-              if not compare_digest(...):
-                ...
-              ...
           - focus-metavariable: $DATA

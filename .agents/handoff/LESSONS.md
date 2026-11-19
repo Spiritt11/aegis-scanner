@@ -1,6 +1,6 @@
 # Dersler — harici incelemelerin bulduğu hatalar
 
-Qodo (`qodo-code-review[bot]`) şimdiye kadar **86 bulgu** verdi (PR #1: 28, PR #2: 7, PR #3: 17, PR #5: 5, PR #6: 7 — biri yanlış alarm, PR #7: 0, PR #8: 1, PR #9: 7 — biri push öncesi iç incelemede de bulunmuştu, PR #10: 3, PR #12: 2 — ikisi de redaction (karesel PEM taraması, 40 karakterlik etiket sınırı), PR #13: 9). Hiçbirini
+Qodo (`qodo-code-review[bot]`) şimdiye kadar **90 bulgu** verdi (PR #1: 28, PR #2: 7, PR #3: 17, PR #5: 5, PR #6: 7 — biri yanlış alarm, PR #7: 0, PR #8: 1, PR #9: 7 — biri push öncesi iç incelemede de bulunmuştu, PR #10: 3, PR #12: 2 — ikisi de redaction (karesel PEM taraması, 40 karakterlik etiket sınırı), PR #13: 13). Hiçbirini
 ruff/mypy/testler yakalamadı. Bu hatalardan çıkan *türler* kontrol listesi olarak
 [`.agents/skills/code-review/SKILL.md`](../skills/code-review/SKILL.md)'de; kod yazmadan ve push'tan
 önce o listeyle diff'i incele.
@@ -67,6 +67,18 @@ ruff/mypy/testler yakalamadı. Bu hatalardan çıkan *türler* kontrol listesi o
 
 Ek: Bir kuralı desen → taint'e çevirirken bulgu satırı değişebilir (kurulum → kullanım); benchmark anahtarının konumlarını
 gerçek işlem satırlarına göre güncelle ve skoru önce/sonra **aynı anahtarla** karşılaştır.
+
+### PR #13 — tur 2: 4 bulgu, hepsi düzeltildi (hepsi kaçırılan açık)
+
+Şef kararı: tarayıcıda kaçırılan açık, yanlış alarmdan kötüdür. Doğrulamayı ada ya da yakındaki bir kontrole
+bakarak çıkarma; yalnızca açıkça modellenmiş doğrulayan API'lere güven.
+
+| # | Bulgu | Kök neden | Ders |
+|---|---|---|---|
+| 86 | `codec.loads(raw)` ya da kimlik fonksiyonu `verify_cookie(x): return x` akışı gizliyor | Sanitizer **ada** göre yazıldı (`$S.loads`, `verify*`) | Sanitizer yalnızca kimliği kanıtlanmış API olmalı: `itsdangerous.$CLS(...)` kurucusuna bağlanan `.loads/.unsign` (zincir ya da aynı kapsamda atama). `loads_unsafe` doğrulamaz |
+| 87 | `tempfile.*` sanitizer'ı `mktemp()`'i de temiz sayıyor | Tüm modül tek desenle aklandı | Sanitizer listesini API API yaz (mkstemp, mkdtemp, *TemporaryFile, TemporaryDirectory); güvensiz kardeşi (`mktemp`, `gettempdir`) **kaynak** yap |
+| 88 | `if compare_digest(...)` istisnası `else:` dalını ve ilgisiz karşılaştırmaları da kapsıyor | Karşılaştırma payload'a bağlanamıyor; Semgrep `if` aralığı `else:`'i içeriyor | Bir kontrolü veriyle ilişkilendiremiyorsan istisna yazma; mesajda belgele ("analist yanlış alarmı olarak işaretle"). `todoruleid` ile kabul edilen sınır aslında kaçırılan açıktı |
+| 89 | `if not compare_digest(...): return` sonrası her şey güvenilir sayılıyor | Aynı kök neden: başka bir başlığı karşılaştırıp çerezi ayrıştırmak da muaf | Erken çıkış kalıbı yalnızca "bir kontrol vardı" der, "bu veri doğrulandı" demez; negatif hedef olarak ilgisiz başlık karşılaştırması yaz |
 
 ## PR #10 (2026-11-18) — tur 1 (`409767c`): 2 bulgu, ikisi de düzeltildi
 

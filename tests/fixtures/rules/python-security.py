@@ -513,8 +513,9 @@ from http.cookiejar import CookieJar  # noqa: E402
 from pathlib import Path  # noqa: E402
 from random import getrandbits, randint  # noqa: E402
 
+import itsdangerous  # noqa: E402
 from flask import make_response  # noqa: E402
-from itsdangerous import URLSafeSerializer  # noqa: E402
+from itsdangerous import TimestampSigner, URLSafeSerializer  # noqa: E402
 
 log = logging.getLogger(__name__)
 
@@ -763,6 +764,20 @@ def temp_files(name, df, plot, src, img):
     img.save(fp="/tmp/a.png")
 
 
+def racy_temp_files():
+    # `mktemp()` only returns a name; another user can create it first (same race as /tmp/x).
+    # ruleid: aegis.python.security.hardcoded-tmp-path
+    open(tempfile.mktemp(dir="/tmp"), "w")
+    # ruleid: aegis.python.security.hardcoded-tmp-path
+    open(tempfile.mktemp(), "w")
+    name = tempfile.mktemp(suffix=".lock")
+    # ruleid: aegis.python.security.hardcoded-tmp-path
+    Path(name).write_text("1")
+    # `gettempdir()` is just "/tmp": a fixed name below it is predictable.
+    # ruleid: aegis.python.security.hardcoded-tmp-path
+    open(os.path.join(tempfile.gettempdir(), "app.lock"), "w")
+
+
 def safe_temp_files(name, df, src):
     # ok: aegis.python.security.hardcoded-tmp-path
     fd, path = tempfile.mkstemp(dir="/tmp")
@@ -773,6 +788,15 @@ def safe_temp_files(name, df, src):
     # A file inside a private mkdtemp() directory is not predictable.
     # ok: aegis.python.security.hardcoded-tmp-path
     open(os.path.join(work, "x"), "w")
+    # ok: aegis.python.security.hardcoded-tmp-path
+    with tempfile.TemporaryFile(dir="/tmp") as fh:
+        fh.write(b"x")
+    # ok: aegis.python.security.hardcoded-tmp-path
+    with tempfile.SpooledTemporaryFile(dir="/tmp") as fh:
+        fh.write(b"x")
+    with tempfile.TemporaryDirectory(dir="/var/tmp") as tmpdir:
+        # ok: aegis.python.security.hardcoded-tmp-path
+        Path(tmpdir, "x").write_text("x")
     # Constructing a path is not a file system operation.
     # ok: aegis.python.security.hardcoded-tmp-path
     key_file = Path("/tmp/supersecret.txt")
@@ -840,36 +864,60 @@ def load_session(request, serializer, config):
     return session, prefs, data, signed, settings, state, state2
 
 
-def load_verified_session(request, secret, verify_cookie, signer):
-    # Verified results are trusted: the signature check is the boundary.
+def verify_cookie(value):
+    # Named like a check, but returns its input unchanged.
+    return value
+
+
+SESSION_SIGNER = TimestampSigner("module-secret")
+
+
+def load_verified_session(request, secret, codec, signer):
+    # Only itsdangerous serializers/signers tied to their constructor are trusted.
     verified = URLSafeSerializer(secret).loads(request.cookies.get("session"))
     # ok: aegis.python.security.unsigned-cookie-session
     a = json.loads(base64.b64decode(verified))
-    payload = verify_cookie(request.cookies["session"])
+    timed = itsdangerous.URLSafeTimedSerializer(secret)
+    checked = timed.loads(request.cookies["session"], max_age=3600)
     # ok: aegis.python.security.unsigned-cookie-session
-    b = json.loads(base64.b64decode(payload))
-    unsigned = signer.unsign(request.cookies["session"])
+    b = json.loads(base64.b64decode(checked))
+    unsigned = SESSION_SIGNER.unsign(request.cookies["session"])
     # ok: aegis.python.security.unsigned-cookie-session
     c = json.loads(base64.b64decode(unsigned))
     # The raw cookie is still untrusted next to a verified one.
     # ruleid: aegis.python.security.unsigned-cookie-session
     d = json.loads(base64.b64decode(request.cookies["other"]))
-    return a, b, c, d
+    # Names prove nothing: an identity "verify" function, an unknown codec or signer.
+    payload = verify_cookie(request.cookies["session"])
+    # ruleid: aegis.python.security.unsigned-cookie-session
+    e = json.loads(base64.b64decode(payload))
+    raw = request.cookies["session"]
+    # ruleid: aegis.python.security.unsigned-cookie-session
+    f = json.loads(base64.b64decode(codec.loads(raw)))
+    # ruleid: aegis.python.security.unsigned-cookie-session
+    g = json.loads(base64.b64decode(signer.unsign(raw)))
+    # `loads_unsafe()` returns the payload even when the signature is wrong.
+    _, unsafe = URLSafeSerializer(secret).loads_unsafe(raw)
+    # ruleid: aegis.python.security.unsigned-cookie-session
+    h = json.loads(base64.b64decode(unsafe))
+    return a, b, c, d, e, f, g, h
 
 
+# Manual HMAC checks are not modelled (the comparison cannot be tied to the payload): all of
+# these are reported, and a correct one is an analyst false positive.
 def load_hmac_session(request, key):
     body, _, sig = request.cookies["session"].rpartition(".")
     expected = hmac.new(key, body.encode(), "sha256").hexdigest()
     if not hmac.compare_digest(sig, expected):
         return {}
-    # ok: aegis.python.security.unsigned-cookie-session
+    # ruleid: aegis.python.security.unsigned-cookie-session
     return json.loads(base64.b64decode(body))
 
 
 def load_hmac_session_inline(request, key):
     body, _, sig = request.cookies["session"].rpartition(".")
     if hmac.compare_digest(sig, hmac.new(key, body.encode(), "sha256").hexdigest()):
-        # ok: aegis.python.security.unsigned-cookie-session
+        # ruleid: aegis.python.security.unsigned-cookie-session
         return json.loads(base64.b64decode(body))
     return {}
 
@@ -887,7 +935,13 @@ def load_hmac_session_else(request, key, expected):
     if hmac.compare_digest(sig, expected):
         return {}
     else:
-        # Known gap: Semgrep's `if` range includes `else:`, so the failed-check branch is
-        # excluded with the verified one (decoding exactly when the check fails is unrealistic).
-        # todoruleid: aegis.python.security.unsigned-cookie-session
+        # ruleid: aegis.python.security.unsigned-cookie-session
         return json.loads(base64.b64decode(body))
+
+
+def load_session_after_unrelated_check(request, key, expected):
+    # The comparison checks a header; the cookie is parsed unverified.
+    if not hmac.compare_digest(request.headers["X-Sig"], expected):
+        return {}
+    # ruleid: aegis.python.security.unsigned-cookie-session
+    return json.loads(base64.b64decode(request.cookies["session"]))

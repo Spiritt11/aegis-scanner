@@ -189,3 +189,6 @@ Qodo tur 1 (PR #13, 9 bulgu) sonrası, her tarama iki kez ve aynı sonuç: `bad/
 `Path(...)` kurulduğu satırda değil gerçek dosya işlemlerinde: `api_post.py` 26/29 ve `libapi.py` 22 — anahtardaki
 konumlar buna göre genişletildi); `good/` 23 (değişmedi); PyGoat 17/18, 105 (+1 gerçek: `auth_failure_lab` 189,
 ara değişken üzerinden imzasız base64 JSON oturum çerezi); DVPWA 5/5, 17.
+Qodo tur 2 (4 kaçırma): Vulpy 11/14 (35, değişmedi), `good/` 23, PyGoat 17/18, 106 (+1 gerçek, düşük etki:
+`challenge/views.py` 296, `gettempdir()` altında kullanıcı adıyla tahmin edilebilir kilit dosyası `"w"` ile açılıyor),
+DVPWA 5/5, 17; her tarama iki kez, aynı.
