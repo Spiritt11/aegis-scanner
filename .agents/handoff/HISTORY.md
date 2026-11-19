@@ -246,4 +246,9 @@ PR #1 (`full-review`) yalnızca Qodo'ya tüm kodu inceletmek için açılıp kap
 - ajan_1 yeniden inceleme (`23519a6`): yüksek/orta yok; 2 düşük bulgu düzeltildi — dosya sonunda satır sonu olmadan biten
   bir PEM bağlamı sessizce boşaltıyordu (satır sayısı kontrolü), UTF-8 olmayan dosyada sütun eşlemesi kayıyordu (artık
   ham baytlarda). 2 yeni test eski kodda FAIL; 234 test. Ardından Qodo `/review`.
+- Qodo tur 1 (`3767525`): 1 bulgu (güvenlik) — bütün dosya redaction'ı PEM deseninin eşsiz her `BEGIN` için dosya sonuna
+  taramasıyla karesel CPU (DoS). Şef kötü girdi ölçümüyle ikinci bir karesel desen de buldu (URL şeması `a.a.a…`, 3.4 sn /
+  100 KB; Qodo bulmamıştı). Düzeltme: PEM için tek geçişli BEGIN/END eşleştirme (eski regex ile 20.000 rastgele girdide
+  aynı sonuç), URL şeması ≤ 32 karakter. 2 performans testi eski kodda FAIL (39 sn → 0.6 sn). 238 test. LESSONS +
+  kontrol listesi madde 23.
 

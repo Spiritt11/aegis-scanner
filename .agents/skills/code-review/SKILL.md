@@ -76,5 +76,8 @@ Lint and tests did not catch any of these; each one shipped and was found in ext
 22. **Redact before you cut:** Does any truncation, clipping, windowing or summarizing of text that
     later goes to the LLM, logs or storage happen *after* `redact()`? Cutting first can remove the
     part a pattern needs (a token prefix, a PEM BEGIN line) and leak the rest.
+23. **Regex cost on bigger untrusted input:** When a regex starts running on larger or attacker-controlled
+    text (whole files instead of snippets), time it on crafted input. Lazy `[\s\S]*?` with a fixed
+    suffix, and unbounded runs that restart at every word boundary, can turn quadratic.
 
 For each new behavior, write at least one test for the edge case, not only the happy path.

@@ -521,3 +521,39 @@ def test_context_window_does_not_leak_a_split_pem_block(tmp_path: Path) -> None:
     ctx = redact(extract_context(tmp_path, loc))
     assert "B" * 60 not in ctx
     assert f"{flagged}: {flagged_text}" in ctx  # numbering unchanged by redaction
+
+
+# --- Redaction must stay linear on attacker-controlled input (Qodo PR #12) -------------------
+@pytest.mark.parametrize(
+    "text",
+    [
+        "-----BEGIN RSA PRIVATE KEY-----\n" * 8_000,  # unmatched PEM headers
+        "a." * 100_000 + "x",  # URL-credential scheme part over a dotted run
+    ],
+    ids=["pem-headers", "url-dots"],
+)
+def test_redaction_is_not_quadratic(text: str) -> None:
+    import time
+
+    from aegis.domain.redact import redact_preserving_lines
+
+    t0 = time.perf_counter()
+    redact(text)
+    redact_preserving_lines(text)
+    assert time.perf_counter() - t0 < 1.0  # was 6 s / 13 s before the fix
+
+
+def test_pem_masking_pairs_like_the_lazy_regex() -> None:
+    key = "-----BEGIN EC PRIVATE KEY-----\nAAA\n-----END EC PRIVATE KEY-----"
+    text = f"x\n-----BEGIN PRIVATE KEY-----\n{key}\ny\n{key}\n-----END PRIVATE KEY-----\n"
+    masked = redact(text)
+    assert "AAA" not in masked
+    assert masked.count("[REDACTED:PRIVATE_KEY]") == 2  # nearest END after each BEGIN
+    assert masked.endswith("-----END PRIVATE KEY-----\n")  # unpaired END is left as is
+    unpaired = "-----BEGIN RSA PRIVATE KEY-----\nno end"
+    assert redact(unpaired) == unpaired
+
+
+def test_url_credentials_still_masked_with_long_scheme_runs() -> None:
+    assert "hunter2" not in redact("postgresql+psycopg2://admin:hunter2@db:5432/app")
+    assert "hunter2" not in redact("x" * 5_000 + " redis://u:hunter2@cache")

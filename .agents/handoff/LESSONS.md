@@ -33,6 +33,11 @@ ruff/mypy/testler yakalamadı. Bu hatalardan çıkan *türler* kontrol listesi o
   **sonra** gelmeli; çok satırlı maskeler satır sayısını korumalı (`redact_preserving_lines`). Aynı incelemede: Semgrep
   sütunları **bayt**tır (ASCII dışı metinde karakter indeksi değil); "üst sınır" yazan doküman gerçekten sert sınır
   olmalı; satır numarası üreten kod Semgrep gibi yalnızca `\n`'e göre bölmeli (`splitlines()` form feed'de de böler).
+- **Girdi büyüyünce regex karmaşıklığı da önemli olur (PR #12, Qodo).** Redaction 200 satırlık bağlamdan bütün dosyaya
+  taşınınca, zaten var olan iki süper-doğrusal desen (eşsiz PEM `BEGIN` için tembel `[\s\S]*?`, URL şemasında sınırsız
+  `[A-Za-z0-9+.\-]*`) saldırgan dosyalarla saniyeler/dakikalar sürer hale geldi. Bir regex'i daha büyük, güvenilmeyen
+  girdiye uygularken kötü girdiyle süresini ölç; tembel `.*?`/`[\s\S]*?` + sabit son ek ve kelime sınırında başlayan
+  sınırsız tekrarlar adaydır.
 - **Sayıyla sınırlamak boyutu sınırlamaz.** `max_context_lines=200` küçültülmüş bir dosyada tek satırda yüzlerce KB
   demekti; bütçe sessizce tükendi. LLM'e veya diske giden her girdiye karakter/bayt üst sınırı koy.
 
