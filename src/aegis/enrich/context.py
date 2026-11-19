@@ -51,10 +51,13 @@ _MAX_CONTEXT_CHARS = 24_000
 _CONTEXT_TRUNCATED = "[context truncated]"
 
 
-def _char_index(text: str, byte_col: int) -> int:
-    """0-based character index in `text` for Semgrep's 1-based *byte* column."""
-    prefix = text.encode("utf-8", errors="replace")[: max(0, byte_col - 1)]
-    return len(prefix.decode("utf-8", errors="ignore"))
+def _char_index(raw_line: bytes, byte_col: int) -> int:
+    """0-based character index for Semgrep's 1-based *byte* column, mapped on the raw bytes.
+
+    Decoding the prefix with the same `errors="replace"` as the whole file keeps the index right
+    for non-UTF-8 input too (one invalid byte is one U+FFFD character).
+    """
+    return len(raw_line[: max(0, byte_col - 1)].decode("utf-8", errors="replace"))
 
 
 def _clip_line(text: str, center: int) -> str:
@@ -67,10 +70,14 @@ def _clip_line(text: str, center: int) -> str:
     return f"{window} [line truncated: {len(text)} chars]"
 
 
-def _split_lines(content: str) -> list[str]:
-    """Split on "\n" only, like Semgrep's line numbers (`str.splitlines` also splits on \x0c)."""
+def _split_lines(content: str, *, trailing_newline: bool) -> list[str]:
+    """Split on "\n" only, like Semgrep's line numbers (`str.splitlines` also splits on \x0c).
+
+    `trailing_newline` comes from the *raw* file, so a redaction that ends at EOF (and appends
+    the newlines it replaced) cannot shift the line count.
+    """
     lines = [line.removesuffix("\r") for line in content.split("\n")]
-    if lines and lines[-1] == "":
+    if trailing_newline and lines and lines[-1] == "":
         lines.pop()
     return lines
 
@@ -94,12 +101,17 @@ def extract_context(root: Path, location: Location, max_lines: int = 200) -> str
         return ""
 
     try:
-        content = target.read_text(encoding="utf-8", errors="replace")
+        data = target.read_bytes()
     except OSError:
         return ""
+    content = data.decode("utf-8", errors="replace")
 
-    raw_lines = _split_lines(content)
-    lines = _split_lines(redact_preserving_lines(content))
+    ends_with_newline = content.endswith("\n")
+    raw_lines = _split_lines(content, trailing_newline=ends_with_newline)
+    redacted = redact_preserving_lines(content)
+    lines = _split_lines(redacted, trailing_newline=ends_with_newline)
+    if lines and lines[-1] == "" and len(lines) == len(raw_lines) + 1:
+        lines.pop()  # a newline appended by a redaction that ended exactly at EOF
     if not lines or len(lines) != len(raw_lines):
         return ""
 
@@ -117,7 +129,8 @@ def extract_context(root: Path, location: Location, max_lines: int = 200) -> str
         center = 0
         if idx + 1 == location.start_line:
             # Map the byte column on the raw line, then measure that prefix after redaction.
-            raw_prefix = raw_lines[idx][: _char_index(raw_lines[idx], location.start_col)]
+            raw_bytes = data.split(b"\n")[idx] if idx < data.count(b"\n") + 1 else b""
+            raw_prefix = raw_lines[idx][: _char_index(raw_bytes, location.start_col)]
             center = len(redact_preserving_lines(raw_prefix))
         rows[idx] = f"{idx + 1}: " + _clip_line(lines[idx], center)
     return "\n".join(_fit_window(rows, location, start_idx, end_idx))

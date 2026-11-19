@@ -68,3 +68,23 @@ def test_line_numbers_follow_newlines_only(tmp_path: Path) -> None:
     (tmp_path / "f.py").write_text("a = 1\x0c\nb = eval(x)\r\nc = 3\n", encoding="utf-8")
     ctx = extract_context(tmp_path, _loc("f.py", 2))
     assert "2: b = eval(x)" in ctx.splitlines()
+
+
+def test_secret_at_eof_without_newline_keeps_the_context(tmp_path: Path) -> None:
+    # PR #12 re-review: a PEM block ending the file (no trailing "\n") made raw and redacted line
+    # counts differ, and the context silently became "".
+    text = (
+        "a = eval(x)\nK = '-----BEGIN RSA PRIVATE KEY-----\nMIIBxx\n-----END RSA PRIVATE KEY-----"
+    )
+    (tmp_path / "k.py").write_text(text, encoding="utf-8")
+    ctx = extract_context(tmp_path, _loc("k.py", 1))
+    assert ctx.startswith("1: a = eval(x)")
+    assert "MIIBxx" not in ctx
+
+
+def test_byte_column_in_non_utf8_file(tmp_path: Path) -> None:
+    # latin-1 bytes decode to U+FFFD (3 UTF-8 bytes); the column must be mapped on the raw bytes.
+    raw = b"var a='" + b"\xe9" * 600 + b"';eval(q);" + b"b" * 1_000 + b"\n"
+    (tmp_path / "l.js").write_bytes(raw)
+    col = raw.index(b"eval") + 1
+    assert "eval(q)" in extract_context(tmp_path, _loc("l.js", 1, col=col))

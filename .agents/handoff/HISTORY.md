@@ -243,4 +243,7 @@ PR #1 (`full-review`) yalnızca Qodo'ya tüm kodu inceletmek için açılıp kap
   (Semgrep bayt sütunu karakter sanılıyordu; çok satırlı bulguda 24k sınırı aşılıyordu), CWE-116 autoescape, `debug=1`,
   kırpma notu dili, `splitlines()` satır numarası kayması. Hepsi düzeltildi; 7 yeni test eski kodda FAIL. 232 test.
   DVPWA online yeniden: 5/5 TP, 0 unverified, 49k token. LESSONS + kontrol listesi madde 22.
+- ajan_1 yeniden inceleme (`23519a6`): yüksek/orta yok; 2 düşük bulgu düzeltildi — dosya sonunda satır sonu olmadan biten
+  bir PEM bağlamı sessizce boşaltıyordu (satır sayısı kontrolü), UTF-8 olmayan dosyada sütun eşlemesi kayıyordu (artık
+  ham baytlarda). 2 yeni test eski kodda FAIL; 234 test. Ardından Qodo `/review`.
 
