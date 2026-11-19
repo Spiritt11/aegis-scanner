@@ -478,6 +478,11 @@ _SETTING_RULES = [
         "CWE-79: Improper Neutralization of Input During Web Page Generation",
         "aegis.python.aiohttp.jinja2-autoescape-disabled",
     ),
+    # Registry Jinja2 autoescape rules may carry CWE-116 instead (PR #12 review).
+    (
+        "CWE-116: Improper Encoding or Escaping of Output",
+        "python.jinja2.security.audit.autoescape-disabled-false.incorrect-autoescape-disabled",
+    ),
 ]
 
 

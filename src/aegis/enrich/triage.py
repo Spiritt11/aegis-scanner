@@ -93,7 +93,11 @@ _SETTING_RULES: tuple[tuple[frozenset[str], re.Pattern[str]], ...] = (
         frozenset({"CWE-327", "CWE-328", "CWE-916"}),
         re.compile(r"(?:^|[-_])(?:password|passwd)(?:[-_]|$)", re.IGNORECASE),
     ),
-    (frozenset({"CWE-79"}), re.compile(r"(?:^|[-_])autoescape(?:[-_]|$)", re.IGNORECASE)),
+    # CWE-116: registry Jinja2 autoescape rules use it instead of CWE-79.
+    (
+        frozenset({"CWE-79", "CWE-116"}),
+        re.compile(r"(?:^|[-_])autoescape(?:[-_]|$)", re.IGNORECASE),
+    ),
 )
 
 _SEVERE_FP_NOTE = (

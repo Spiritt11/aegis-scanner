@@ -7,6 +7,7 @@ import tomllib
 from pathlib import Path
 
 from aegis.domain.models import Location
+from aegis.domain.redact import redact_preserving_lines
 
 
 def extract_project_runtime_info(root: Path) -> str:
@@ -42,25 +43,45 @@ def extract_project_runtime_info(root: Path) -> str:
 # 2026-11-19: 9 vendored-JS findings left 6 findings unverified). A long line is cut to a window
 # around the match column, so the flagged code stays visible; the window then shrinks around the
 # finding until the whole context fits `_MAX_CONTEXT_CHARS`.
+#
+# Secrets: the file is redacted *before* any line is cut. Cutting first can remove the part a
+# pattern needs (a token's `ghp_` prefix, a PEM `BEGIN` line) and leak the rest (PR #12 review).
 _MAX_LINE_CHARS = 400
 _MAX_CONTEXT_CHARS = 24_000
+_CONTEXT_TRUNCATED = "[context truncated]"
 
 
-def _clip_line(text: str, center_col: int) -> str:
-    """Return `text`, or a `_MAX_LINE_CHARS` window around `center_col` (1-based) with markers."""
+def _char_index(text: str, byte_col: int) -> int:
+    """0-based character index in `text` for Semgrep's 1-based *byte* column."""
+    prefix = text.encode("utf-8", errors="replace")[: max(0, byte_col - 1)]
+    return len(prefix.decode("utf-8", errors="ignore"))
+
+
+def _clip_line(text: str, center: int) -> str:
+    """Return `text`, or a `_MAX_LINE_CHARS` window around index `center` with a marker."""
     if len(text) <= _MAX_LINE_CHARS:
         return text
     half = _MAX_LINE_CHARS // 2
-    start = max(0, min(center_col - 1 - half, len(text) - _MAX_LINE_CHARS))
+    start = max(0, min(center - half, len(text) - _MAX_LINE_CHARS))
     window = text[start : start + _MAX_LINE_CHARS]
-    return f"{window} [satır kırpıldı: {len(text)} karakter]"
+    return f"{window} [line truncated: {len(text)} chars]"
+
+
+def _split_lines(content: str) -> list[str]:
+    """Split on "\n" only, like Semgrep's line numbers (`str.splitlines` also splits on \x0c)."""
+    lines = [line.removesuffix("\r") for line in content.split("\n")]
+    if lines and lines[-1] == "":
+        lines.pop()
+    return lines
 
 
 def extract_context(root: Path, location: Location, max_lines: int = 200) -> str:
-    """Extract up to `max_lines` of source code centered around `location`.
+    """Extract up to `max_lines` of redacted source code centered around `location`.
 
-    Long lines are clipped and the total is capped at `_MAX_CONTEXT_CHARS`; the flagged lines are
-    always kept. Returns an empty string if the file cannot be read or escapes `root`.
+    The text is secret-redacted (line numbers preserved), long lines are clipped around the
+    match, and the total is capped at `_MAX_CONTEXT_CHARS` (plus one truncation marker line).
+    The start line of the finding is always kept. Returns an empty string if the file cannot be
+    read or escapes `root`.
     """
     resolved_root = root.resolve()
     target = (resolved_root / location.file).resolve()
@@ -77,8 +98,9 @@ def extract_context(root: Path, location: Location, max_lines: int = 200) -> str
     except OSError:
         return ""
 
-    lines = content.splitlines()
-    if not lines:
+    raw_lines = _split_lines(content)
+    lines = _split_lines(redact_preserving_lines(content))
+    if not lines or len(lines) != len(raw_lines):
         return ""
 
     total = len(lines)
@@ -90,17 +112,26 @@ def extract_context(root: Path, location: Location, max_lines: int = 200) -> str
     if end_idx - start_idx < max_lines and start_idx > 0:
         start_idx = max(0, end_idx - max_lines)
 
-    rows = {
-        idx: f"{idx + 1}: "
-        + _clip_line(lines[idx], location.start_col if idx + 1 == location.start_line else 1)
-        for idx in range(start_idx, end_idx)
-    }
+    rows: dict[int, str] = {}
+    for idx in range(start_idx, end_idx):
+        center = 0
+        if idx + 1 == location.start_line:
+            # Map the byte column on the raw line, then measure that prefix after redaction.
+            raw_prefix = raw_lines[idx][: _char_index(raw_lines[idx], location.start_col)]
+            center = len(redact_preserving_lines(raw_prefix))
+        rows[idx] = f"{idx + 1}: " + _clip_line(lines[idx], center)
     return "\n".join(_fit_window(rows, location, start_idx, end_idx))
 
 
 def _fit_window(rows: dict[int, str], location: Location, start: int, end: int) -> list[str]:
-    """Drop lines farthest from the finding (alternating sides) until the text fits the cap."""
-    first = max(start, location.start_line - 1)
+    """Drop lines farthest from the finding (alternating sides) until the text fits the cap.
+
+    If the finding's own lines are still too large, keep them from its start line on until the
+    cap and end with a `_CONTEXT_TRUNCATED` marker line (no `N: ` prefix, so never evidence).
+    """
+    if start >= end:
+        return []
+    first = min(max(start, location.start_line - 1), end - 1)
     last = min(end - 1, max(first, location.end_line - 1))
     size = sum(len(rows[i]) + 1 for i in range(start, end))
     while size > _MAX_CONTEXT_CHARS and (start < first or end - 1 > last):
@@ -111,4 +142,13 @@ def _fit_window(rows: dict[int, str], location: Location, start: int, end: int) 
         else:
             size -= len(rows[end - 1]) + 1
             end -= 1
-    return [rows[i] for i in range(start, end)]
+    if size <= _MAX_CONTEXT_CHARS:
+        return [rows[i] for i in range(start, end)]
+    kept: list[str] = []
+    used = 0
+    for i in range(start, end):
+        if kept and used + len(rows[i]) + 1 > _MAX_CONTEXT_CHARS:
+            break
+        kept.append(rows[i])
+        used += len(rows[i]) + 1
+    return [*kept, _CONTEXT_TRUNCATED]

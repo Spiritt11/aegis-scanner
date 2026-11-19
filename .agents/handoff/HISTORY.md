@@ -238,4 +238,9 @@ PR #1 (`full-review`) yalnızca Qodo'ya tüm kodu inceletmek için açılıp kap
   cevap anahtarı taslağı + `--no-llm` skor 6/14 + good varyantı FP analizi (10 bulgu: 8 gerçek, 2 FP). Şef
   skoru ve örnek satırları ayrıca doğruladı. Sonraki PR adayı: Flask cookie bayrakları, `random` ile token, `/tmp`
   yolu, `set_trace_callback(print)`.
+- **PR #12** açıldı (`d9a562a`). Şef kodu kendisi yazdığı için bağımsız inceleme ajan_1 alt ajanına (salt okunur)
+  verildi: **1 HIGH** (kırpma redaction'dan önce → kısmi token / PEM gövdesi LLM'e sızıyordu, yeniden üretildi), 2 MEDIUM
+  (Semgrep bayt sütunu karakter sanılıyordu; çok satırlı bulguda 24k sınırı aşılıyordu), CWE-116 autoescape, `debug=1`,
+  kırpma notu dili, `splitlines()` satır numarası kayması. Hepsi düzeltildi; 7 yeni test eski kodda FAIL. 232 test.
+  DVPWA online yeniden: 5/5 TP, 0 unverified, 49k token. LESSONS + kontrol listesi madde 22.
 

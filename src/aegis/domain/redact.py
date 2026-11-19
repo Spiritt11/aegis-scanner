@@ -58,3 +58,23 @@ def redact(text: str) -> str:
     for pattern, replacement in _SECRET_PATTERNS:
         masked = pattern.sub(replacement, masked)
     return masked
+
+
+def redact_preserving_lines(text: str) -> str:
+    """Like `redact`, but every replacement keeps the newlines of what it replaced.
+
+    For multi-line secrets (PEM blocks) the line count and the numbers of all later lines stay
+    the same, so text can be redacted *before* it is split or clipped by line number.
+    """
+    if not text:
+        return text
+    masked = text
+    for pattern, replacement in _SECRET_PATTERNS:
+
+        def _keep_newlines(match: re.Match[str], repl: str = replacement) -> str:
+            new = match.expand(repl)
+            missing = match.group(0).count("\n") - new.count("\n")
+            return new + "\n" * missing if missing > 0 else new
+
+        masked = pattern.sub(_keep_newlines, masked)
+    return masked

@@ -371,7 +371,9 @@ rules:
     metadata:
       cwe: "CWE-489: Active Debug Code"
       owasp: "A05:2021 - Security Misconfiguration"
-    pattern: aiohttp.web.Application(..., debug=True, ...)
+    pattern-either:
+      - pattern: aiohttp.web.Application(..., debug=True, ...)
+      - pattern: aiohttp.web.Application(..., debug=1, ...)
 
   - id: aegis.python.aiohttp.jinja2-autoescape-disabled
     languages: [python]

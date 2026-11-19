@@ -466,6 +466,8 @@ from aiohttp_session.redis_storage import RedisStorage  # noqa: E402
 def make_aiohttp_app(redis, key, loader):
     # ruleid: aegis.python.aiohttp.debug-enabled
     app = web.Application(debug=True, middlewares=[])
+    # ruleid: aegis.python.aiohttp.debug-enabled
+    numeric = web.Application(debug=1)
     # ok: aegis.python.aiohttp.debug-enabled
     prod = web.Application(debug=False)
     # ok: aegis.python.aiohttp.debug-enabled
@@ -488,7 +490,7 @@ def make_aiohttp_app(redis, key, loader):
     explicit = EncryptedCookieStorage(key, httponly=True)
     # ok: aegis.python.aiohttp.session-cookie-not-httponly
     other = make_cookie(httponly=False)
-    return app, prod, plain, storage, cookies, simple, safe_storage, explicit, other
+    return app, numeric, prod, plain, storage, cookies, simple, safe_storage, explicit, other
 
 
 def make_cookie(**kwargs):

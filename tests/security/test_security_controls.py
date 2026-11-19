@@ -470,3 +470,54 @@ def test_malformed_report_raises_config_error_and_cache_keeps_severity_adjustmen
     assert verdict.severity_adjustment is SeverityAdjustment.RAISE
     assert verdict.remediation == "Use ast.literal_eval"
     assert len(verdict.evidence) == 1
+
+
+# --- Context clipping must never cut a secret out of redaction's reach (PR #12 review) --------
+def test_redact_preserving_lines_keeps_line_count() -> None:
+    from aegis.domain.redact import redact_preserving_lines
+
+    pem = "-----BEGIN RSA PRIVATE KEY-----\nMIIEow\nAAAA\n-----END RSA PRIVATE KEY-----"
+    text = f"a = 1\n{pem}\nb = 2\n"
+    masked = redact_preserving_lines(text)
+    assert masked.count("\n") == text.count("\n")
+    assert "MIIEow" not in masked
+    assert masked.splitlines()[-1] == "b = 2"  # later lines keep their numbers
+
+
+def test_clipped_line_does_not_leak_a_token_cut_by_the_window(tmp_path: Path) -> None:
+    from aegis.enrich.context import extract_context
+
+    token = "ghp_" + "Q" * 36
+    line = "x" * 1_000 + f'k="{token}";' + "y" * 1_000
+    (tmp_path / "a.js").write_text(line + "\n", encoding="utf-8")
+    # Window centred so that it would start inside the token, after its `ghp_` prefix.
+    loc = Location(file="a.js", start_line=1, end_line=1, start_col=1_000 + 8 + 200)
+    ctx = redact(extract_context(tmp_path, loc))
+    assert "Q" * 8 not in ctx
+
+
+def test_context_window_does_not_leak_a_split_pem_block(tmp_path: Path) -> None:
+    from aegis.enrich.context import extract_context
+
+    body = ["B" * 60 for _ in range(10)]
+    pem = ["-----BEGIN PRIVATE KEY-----", *body, "-----END PRIVATE KEY-----"]
+    flagged_text = "flagged = eval(user)"
+    # Size the filler so the 24,000-char cap trims 50-400 characters from the top: the BEGIN
+    # line and a few body lines go, the rest of the key would stay without its BEGIN marker.
+    # Filler lines stay under the 400-char clip so only the total cap trims.
+    filler = [f"v{i:03d} = '" + "x" * 370 + "'" for i in range(200)]
+    n = len(filler)
+    while n > 0:
+        cand = [*pem, *filler[:n], flagged_text]
+        size = sum(len(f"{i + 1}: {t}") + 1 for i, t in enumerate(cand))
+        if size <= 24_000 + 400:
+            break
+        n -= 1
+    lines = [*pem, *filler[:n], flagged_text]
+    assert sum(len(f"{i + 1}: {t}") + 1 for i, t in enumerate(lines)) > 24_000 + 50
+    (tmp_path / "k.py").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    flagged = len(lines)
+    loc = Location(file="k.py", start_line=flagged, end_line=flagged)
+    ctx = redact(extract_context(tmp_path, loc))
+    assert "B" * 60 not in ctx
+    assert f"{flagged}: {flagged_text}" in ctx  # numbering unchanged by redaction

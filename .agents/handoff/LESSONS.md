@@ -27,6 +27,12 @@ ruff/mypy/testler yakalamadı. Bu hatalardan çıkan *türler* kontrol listesi o
   CWE + ad segmenti ile dar tutuldu, ama liste büyüyor. Kalıcı çözüm adayı: Aegis kurallarında
   `metadata.aegis_exposure: flagged-line` gibi açık bir işaret (NEXT.md). Yeni bir yanlış yapılandırma kuralı eklerken
   kural 8 istisnasına girip girmediğini **online ölçümle** kontrol et; `--no-llm` skoru bunu göstermez.
+- **Önce maskele, sonra kes (PR #12, ajan_1 incelemesi, yayın öncesi yakalandı).** Bağlam kırpma `redact()`'tan
+  *önce* çalışıyordu: pencere bir token'ın `ghp_` önekini ya da PEM `BEGIN` satırını kesince kalan kısım (36 karakter
+  token, 10 satır anahtar gövdesi) LLM'e maskelenmeden gidiyordu. Metni kesen/kırpan/özetleyen her dönüşüm redaction'dan
+  **sonra** gelmeli; çok satırlı maskeler satır sayısını korumalı (`redact_preserving_lines`). Aynı incelemede: Semgrep
+  sütunları **bayt**tır (ASCII dışı metinde karakter indeksi değil); "üst sınır" yazan doküman gerçekten sert sınır
+  olmalı; satır numarası üreten kod Semgrep gibi yalnızca `\n`'e göre bölmeli (`splitlines()` form feed'de de böler).
 - **Sayıyla sınırlamak boyutu sınırlamaz.** `max_context_lines=200` küçültülmüş bir dosyada tek satırda yüzlerce KB
   demekti; bütçe sessizce tükendi. LLM'e veya diske giden her girdiye karakter/bayt üst sınırı koy.
 

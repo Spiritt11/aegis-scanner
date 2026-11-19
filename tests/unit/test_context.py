@@ -30,7 +30,7 @@ def test_minified_line_is_cut_around_the_match_column(tmp_path: Path) -> None:
     assert ctx.startswith("1: ")
     assert "new RegExp(MARK)" in ctx  # the matched code stays visible
     assert len(ctx) < 1_000
-    assert "kırpıldı" in ctx
+    assert "truncated" in ctx
 
 
 def test_total_context_is_capped_and_keeps_the_flagged_line(tmp_path: Path) -> None:
@@ -44,3 +44,27 @@ def test_total_context_is_capped_and_keeps_the_flagged_line(tmp_path: Path) -> N
     assert numbers == sorted(numbers)  # still a contiguous, ordered window
     assert numbers == list(range(numbers[0], numbers[-1] + 1))
     assert numbers[0] < 151 < numbers[-1]  # context on both sides of the finding
+
+
+def test_byte_column_from_semgrep_is_mapped_to_characters(tmp_path: Path) -> None:
+    # Semgrep columns are byte offsets: 600 two-byte characters put `eval` at byte col 1210.
+    line = 'var a="' + "ş" * 600 + '";eval(q);' + "z" * 2_000
+    (tmp_path / "u.js").write_text(line + "\n", encoding="utf-8")
+    col = len(line[: line.index("eval")].encode("utf-8")) + 1
+    assert "eval(q)" in extract_context(tmp_path, _loc("u.js", 1, col=col))
+
+
+def test_cap_holds_when_the_finding_itself_is_larger(tmp_path: Path) -> None:
+    lines = [f"v{i} = '{'x' * 1_000}'" for i in range(150)]
+    (tmp_path / "span.py").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    ctx = extract_context(tmp_path, _loc("span.py", 1, end_line=150))
+    assert len(ctx) <= 24_000 + 100  # cap plus one truncation marker line
+    assert ctx.startswith("1: ")
+    assert "truncated" in ctx.splitlines()[-1]
+
+
+def test_line_numbers_follow_newlines_only(tmp_path: Path) -> None:
+    # str.splitlines() also splits on \x0c / \x1c / \x85; Semgrep counts only "\n".
+    (tmp_path / "f.py").write_text("a = 1\x0c\nb = eval(x)\r\nc = 3\n", encoding="utf-8")
+    ctx = extract_context(tmp_path, _loc("f.py", 2))
+    assert "2: b = eval(x)" in ctx.splitlines()
