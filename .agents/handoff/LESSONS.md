@@ -21,6 +21,28 @@ ruff/mypy/testler yakalamadı. Bu hatalardan çıkan *türler* kontrol listesi o
    (kilit, event loop, iptal, sıralama) en çok hata çıkan alan; tasarımı baştan düşün.
 4. **Her yeni seçenek için dokümanları güncelle:** `aegis.toml.example`, `docs/API.md`, `CHANGELOG.md`.
 
+## Ölçümden çıkan dersler (2026-11-19, DVPWA)
+
+- **"İşaretli satır açığın kendisi" sınıfı üçüncü kez yamalandı** (debug → kimlik bilgisi → güvensiz ayar). Her biri
+  CWE + ad segmenti ile dar tutuldu, ama liste büyüyor. Kalıcı çözüm adayı: Aegis kurallarında
+  `metadata.aegis_exposure: flagged-line` gibi açık bir işaret (NEXT.md). Yeni bir yanlış yapılandırma kuralı eklerken
+  kural 8 istisnasına girip girmediğini **online ölçümle** kontrol et; `--no-llm` skoru bunu göstermez.
+- **Önce maskele, sonra kes (PR #12, ajan_1 incelemesi, yayın öncesi yakalandı).** Bağlam kırpma `redact()`'tan
+  *önce* çalışıyordu: pencere bir token'ın `ghp_` önekini ya da PEM `BEGIN` satırını kesince kalan kısım (36 karakter
+  token, 10 satır anahtar gövdesi) LLM'e maskelenmeden gidiyordu. Metni kesen/kırpan/özetleyen her dönüşüm redaction'dan
+  **sonra** gelmeli; çok satırlı maskeler satır sayısını korumalı (`redact_preserving_lines`). Aynı incelemede: Semgrep
+  sütunları **bayt**tır (ASCII dışı metinde karakter indeksi değil); "üst sınır" yazan doküman gerçekten sert sınır
+  olmalı; satır numarası üreten kod Semgrep gibi yalnızca `\n`'e göre bölmeli (`splitlines()` form feed'de de böler).
+- **Girdi büyüyünce regex karmaşıklığı da önemli olur (PR #12, Qodo).** Redaction 200 satırlık bağlamdan bütün dosyaya
+  taşınınca, zaten var olan iki süper-doğrusal desen (eşsiz PEM `BEGIN` için tembel `[\s\S]*?`, URL şemasında sınırsız
+  `[A-Za-z0-9+.\-]*`) saldırgan dosyalarla saniyeler/dakikalar sürer hale geldi. Bir regex'i daha büyük, güvenilmeyen
+  girdiye uygularken kötü girdiyle süresini ölç; tembel `.*?`/`[\s\S]*?` + sabit son ek ve kelime sınırında başlayan
+  sınırsız tekrarlar adaydır. Ama **gereksiz sınır koyma**: PEM etiketine 40 karakter sınırı uzun etiketli gerçek
+  anahtarları maskelemez hale getirdi (Qodo tur 2). Önce darboğazı ölç; yalnızca karesel olan kısmı değiştir ve yeni
+  uygulamayı eskisiyle rastgele girdilerle karşılaştır.
+- **Sayıyla sınırlamak boyutu sınırlamaz.** `max_context_lines=200` küçültülmüş bir dosyada tek satırda yüzlerce KB
+  demekti; bütçe sessizce tükendi. LLM'e veya diske giden her girdiye karakter/bayt üst sınırı koy.
+
 ## PR #10 (2026-11-18) — tur 1 (`409767c`): 2 bulgu, ikisi de düzeltildi
 
 | # | Bulgu | Kök neden | Ders |

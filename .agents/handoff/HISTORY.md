@@ -221,3 +221,37 @@ PR #1 (`full-review`) yalnızca Qodo'ya tüm kodu inceletmek için açılıp kap
 - Şef `68c80d6`'yı 3.15 ve 3.12'de doğruladı (211/211); Qodo 0 bulgu, 3/3 thread resolved, CI 6/6 → **PR #10 merge**
   (`085b8dc`, 2026-11-18, sahibinin onayıyla, şef GitHub üzerinden). Gemini ücretsiz günlük kotası doldu (500/gün/proje/
   model) → bugün online ölçüm yok; D-P4 somutlaştı. Sahibi günü bitirdi ("bu günlük bu kadar çalışma yeter").
+
+### 2026-11-19 — şef — DVPWA benchmark, aiohttp kuralları, güvensiz ayar istisnası, bağlam karakter sınırı
+- Sahibinin isteğiyle: PR #11 (ajan_1'in dünkü kapanış dokümanı, dal push edilmiş ama PR açılmamıştı) açıldı ve merge
+  edildi (`910148c`). API anahtarı: proje `.env`'indeki yeni anahtar `~/.config/aegis/.env`'e taşındı (yedek
+  `.env.bak-20261119`, anahtar ekrana yazılmadı); Aegis yeni anahtarla çalıştığı doğrulandı. ajan_1 kapalı; bu dalı
+  (`feat/dvpwa-benchmark`) şef tek yazar olarak yaptı.
+- DVPWA (FIELD_TESTS.md (6)): tespit 2/5 → 5/5 (3 aiohttp kuralı); online TP 2/5 → 5/5 (güvensiz ayar istisnası,
+  `policy-10`); `unverified` 6 → 0 ve token 101k → 57k (bağlam satır başına 400, toplam 24.000 karakter).
+- Doğrulama: lint temiz, 225 test (yeni testlerin 8'i eski kodda FAIL; dar kapsam ve kısa satır testleri eski
+  davranışı sabitliyor), `semgrep --test` 12/12 ve 2/2, dogfood 0, PyGoat tespit 17/18 (değişmedi).
+- PyGoat online kontrol (`policy-10`): anahtar maddeler 14 TP / 1 uncertain / 2 unverified (2'si 429 — cmdi, eval;
+  karar değişikliği değil) / 1 bulunamadı (SSTI). md5-token TP → uncertain: model bu kez kaynak satırı göstermedi
+  (kural 8 aynı; varyans). Tüm bulgularda TP 51 → 67, unverified 17 → 3; istisnaya giren 12 bulgunun 12'si TP.
+- Paralel: şef arka planda yeni bir **ajan_1** alt ajanı başlattı (proje ağacına yazmadan): vulpy (`5249cc8`, MIT)
+  cevap anahtarı taslağı + `--no-llm` skor 6/14 + good varyantı FP analizi (10 bulgu: 8 gerçek, 2 FP). Şef
+  skoru ve örnek satırları ayrıca doğruladı. Sonraki PR adayı: Flask cookie bayrakları, `random` ile token, `/tmp`
+  yolu, `set_trace_callback(print)`.
+- **PR #12** açıldı (`d9a562a`). Şef kodu kendisi yazdığı için bağımsız inceleme ajan_1 alt ajanına (salt okunur)
+  verildi: **1 HIGH** (kırpma redaction'dan önce → kısmi token / PEM gövdesi LLM'e sızıyordu, yeniden üretildi), 2 MEDIUM
+  (Semgrep bayt sütunu karakter sanılıyordu; çok satırlı bulguda 24k sınırı aşılıyordu), CWE-116 autoescape, `debug=1`,
+  kırpma notu dili, `splitlines()` satır numarası kayması. Hepsi düzeltildi; 7 yeni test eski kodda FAIL. 232 test.
+  DVPWA online yeniden: 5/5 TP, 0 unverified, 49k token. LESSONS + kontrol listesi madde 22.
+- ajan_1 yeniden inceleme (`23519a6`): yüksek/orta yok; 2 düşük bulgu düzeltildi — dosya sonunda satır sonu olmadan biten
+  bir PEM bağlamı sessizce boşaltıyordu (satır sayısı kontrolü), UTF-8 olmayan dosyada sütun eşlemesi kayıyordu (artık
+  ham baytlarda). 2 yeni test eski kodda FAIL; 234 test. Ardından Qodo `/review`.
+- Qodo tur 1 (`3767525`): 1 bulgu (güvenlik) — bütün dosya redaction'ı PEM deseninin eşsiz her `BEGIN` için dosya sonuna
+  taramasıyla karesel CPU (DoS). Şef kötü girdi ölçümüyle ikinci bir karesel desen de buldu (URL şeması `a.a.a…`, 3.4 sn /
+  100 KB; Qodo bulmamıştı). Düzeltme: PEM için tek geçişli BEGIN/END eşleştirme (eski regex ile 20.000 rastgele girdide
+  aynı sonuç), URL şeması ≤ 32 karakter. 2 performans testi eski kodda FAIL (39 sn → 0.6 sn). 238 test. LESSONS +
+  kontrol listesi madde 23.
+- Qodo tur 2 (`21914d4`): 1 bulgu (güvenlik) — PEM etiketine koyulan 40 karakter sınırı uzun etiketli anahtarları
+  maskelemiyordu (eski desen yakalıyordu). Sınır kaldırıldı: etiket koşuları bir sonraki `-`'de bittiği için örtüşmez,
+  doğrusal kalır (ölçüldü). Orijinal sınırsız regex ile 30.000 rastgele girdide 0 fark. 240 test.
+

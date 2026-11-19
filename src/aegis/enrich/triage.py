@@ -42,9 +42,10 @@ _SYSTEM_PROMPT = (
     "misconfiguration finding (no data flow), the source is the externally reachable entry point "
     "whose sensitive or authenticated data the misconfiguration actually exposes; cite that "
     'line as kind "source", or use uncertain if no such entry point is visible. Exception: when '
-    "the flagged line is itself the exposure (debug mode enabled, CWE-489 / CWE-215, or a "
-    'hardcoded credential or secret, CWE-798), cite the flagged line as kind "sink"; no '
-    "separate source is needed. In evidence, "
+    "the flagged line is itself the exposure (debug mode enabled, CWE-489 / CWE-215; a "
+    "hardcoded credential or secret, CWE-798; or an insecure security setting such as "
+    "autoescape=False, a session cookie without HttpOnly/Secure, or MD5/SHA-1 password hashing), "
+    'cite the flagged line as kind "sink"; no separate source is needed. In evidence, '
     "use the exact file path shown after `- file:`.\n"
     '9. If your rationale depends on an unverified condition ("if the file is untrusted", '
     '"if an attacker can write to this path", "if user input reaches this"), the verdict '
@@ -59,7 +60,7 @@ _SYSTEM_PROMPT = (
 # Bump when post-parse enforcement in `triage_finding` changes (code, not prompt text).
 # Prompt text, the user-prompt template, the response schema and the language are covered
 # automatically by `triage_prompt_version`, which hashes a full rendered prompt.
-_TRIAGE_POLICY_TAG = "policy-9"
+_TRIAGE_POLICY_TAG = "policy-10"
 
 # Debug-mode findings, where the flagged line is itself the exposure (no attacker data flow
 # exists), e.g. a Flask/Django app started with debug mode on. Both the CWE and a `debug` token in
@@ -79,6 +80,26 @@ _CREDENTIAL_CWES = frozenset({"CWE-259", "CWE-321", "CWE-798"})
 _CREDENTIAL_LABEL_CWES = frozenset({"CWE-489", "CWE-522"})
 _CREDENTIAL_RULE_NAME_RE = re.compile(r"(?:^|[-_])(?:hardcoded|secret)(?:[-_]|$)", re.IGNORECASE)
 
+# Insecure security settings: the flagged line *is* the weak setting (DVPWA online run, 2026-11-19).
+# Each CWE needs a matching whole segment in the rule name, because these CWEs also label data-flow
+# findings (CWE-79 reflected XSS) or non-security uses (an MD5 ETag under CWE-327) that still need a
+# visible source.
+_SETTING_RULES: tuple[tuple[frozenset[str], re.Pattern[str]], ...] = (
+    (
+        frozenset({"CWE-614", "CWE-1004"}),
+        re.compile(r"(?:^|[-_])(?:cookie|httponly)(?:[-_]|$)", re.IGNORECASE),
+    ),
+    (
+        frozenset({"CWE-327", "CWE-328", "CWE-916"}),
+        re.compile(r"(?:^|[-_])(?:password|passwd)(?:[-_]|$)", re.IGNORECASE),
+    ),
+    # CWE-116: registry Jinja2 autoescape rules use it instead of CWE-79.
+    (
+        frozenset({"CWE-79", "CWE-116"}),
+        re.compile(r"(?:^|[-_])autoescape(?:[-_]|$)", re.IGNORECASE),
+    ),
+)
+
 _SEVERE_FP_NOTE = (
     "[LLM false_positive önerdi; high/critical bulgular yalnızca analist onayıyla "
     "(`aegis triage --fingerprint ... --verdict false_positive`) bastırılabilir.]"
@@ -92,6 +113,10 @@ _NO_SOURCE_NOTE = (
 _NO_CREDENTIAL_LINE_NOTE = (
     "[LLM true_positive önerdi ancak kanıtlarda gömülü kimlik bilgisinin bulunduğu, bağlamda "
     "görünen işaretli satırı göstermedi; karar uncertain olarak işaretlendi.]"
+)
+_NO_SETTING_LINE_NOTE = (
+    "[LLM true_positive önerdi ancak kanıtlarda güvensiz ayarın bulunduğu, bağlamda görünen "
+    "işaretli satırı göstermedi; karar uncertain olarak işaretlendi.]"
 )
 _NO_FLAGGED_LINE_NOTE = (
     "[LLM true_positive önerdi ancak kanıtlarda bulgunun kendi dosyasındaki, bağlamda görünen "
@@ -158,8 +183,19 @@ def _is_hardcoded_credential_finding(finding: Finding) -> bool:
     return cwe in _CREDENTIAL_LABEL_CWES and _CREDENTIAL_RULE_NAME_RE.search(rule_name) is not None
 
 
+def _is_insecure_setting_finding(finding: Finding) -> bool:
+    """True for an insecure-setting rule (see `_SETTING_RULES`): CWE plus a rule-name segment."""
+    cwe = _cwe_id(finding)
+    rule_name = finding.rule_id.rsplit(".", 1)[-1]
+    return any(cwe in cwes and name_re.search(rule_name) for cwes, name_re in _SETTING_RULES)
+
+
 def _flagged_line_is_exposure(finding: Finding) -> bool:
-    return _is_debug_mode_finding(finding) or _is_hardcoded_credential_finding(finding)
+    return (
+        _is_debug_mode_finding(finding)
+        or _is_hardcoded_credential_finding(finding)
+        or _is_insecure_setting_finding(finding)
+    )
 
 
 def _cited_spans(lines: str) -> list[tuple[int, int]]:
@@ -389,6 +425,8 @@ async def triage_finding(
             note = _NO_FLAGGED_LINE_NOTE
         elif _is_hardcoded_credential_finding(finding):
             note = _NO_CREDENTIAL_LINE_NOTE
+        elif _is_insecure_setting_finding(finding):
+            note = _NO_SETTING_LINE_NOTE
         else:
             note = _NO_SOURCE_NOTE
         rationale = f"{note} {rationale}"

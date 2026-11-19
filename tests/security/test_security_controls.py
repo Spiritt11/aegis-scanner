@@ -470,3 +470,113 @@ def test_malformed_report_raises_config_error_and_cache_keeps_severity_adjustmen
     assert verdict.severity_adjustment is SeverityAdjustment.RAISE
     assert verdict.remediation == "Use ast.literal_eval"
     assert len(verdict.evidence) == 1
+
+
+# --- Context clipping must never cut a secret out of redaction's reach (PR #12 review) --------
+def test_redact_preserving_lines_keeps_line_count() -> None:
+    from aegis.domain.redact import redact_preserving_lines
+
+    pem = "-----BEGIN RSA PRIVATE KEY-----\nMIIEow\nAAAA\n-----END RSA PRIVATE KEY-----"
+    text = f"a = 1\n{pem}\nb = 2\n"
+    masked = redact_preserving_lines(text)
+    assert masked.count("\n") == text.count("\n")
+    assert "MIIEow" not in masked
+    assert masked.splitlines()[-1] == "b = 2"  # later lines keep their numbers
+
+
+def test_clipped_line_does_not_leak_a_token_cut_by_the_window(tmp_path: Path) -> None:
+    from aegis.enrich.context import extract_context
+
+    token = "ghp_" + "Q" * 36
+    line = "x" * 1_000 + f'k="{token}";' + "y" * 1_000
+    (tmp_path / "a.js").write_text(line + "\n", encoding="utf-8")
+    # Window centred so that it would start inside the token, after its `ghp_` prefix.
+    loc = Location(file="a.js", start_line=1, end_line=1, start_col=1_000 + 8 + 200)
+    ctx = redact(extract_context(tmp_path, loc))
+    assert "Q" * 8 not in ctx
+
+
+def test_context_window_does_not_leak_a_split_pem_block(tmp_path: Path) -> None:
+    from aegis.enrich.context import extract_context
+
+    body = ["B" * 60 for _ in range(10)]
+    pem = ["-----BEGIN PRIVATE KEY-----", *body, "-----END PRIVATE KEY-----"]
+    flagged_text = "flagged = eval(user)"
+    # Size the filler so the 24,000-char cap trims 50-400 characters from the top: the BEGIN
+    # line and a few body lines go, the rest of the key would stay without its BEGIN marker.
+    # Filler lines stay under the 400-char clip so only the total cap trims.
+    filler = [f"v{i:03d} = '" + "x" * 370 + "'" for i in range(200)]
+    n = len(filler)
+    while n > 0:
+        cand = [*pem, *filler[:n], flagged_text]
+        size = sum(len(f"{i + 1}: {t}") + 1 for i, t in enumerate(cand))
+        if size <= 24_000 + 400:
+            break
+        n -= 1
+    lines = [*pem, *filler[:n], flagged_text]
+    assert sum(len(f"{i + 1}: {t}") + 1 for i, t in enumerate(lines)) > 24_000 + 50
+    (tmp_path / "k.py").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    flagged = len(lines)
+    loc = Location(file="k.py", start_line=flagged, end_line=flagged)
+    ctx = redact(extract_context(tmp_path, loc))
+    assert "B" * 60 not in ctx
+    assert f"{flagged}: {flagged_text}" in ctx  # numbering unchanged by redaction
+
+
+# --- Redaction must stay linear on attacker-controlled input (Qodo PR #12) -------------------
+@pytest.mark.parametrize(
+    "text",
+    [
+        "-----BEGIN RSA PRIVATE KEY-----\n" * 8_000,  # unmatched PEM headers
+        "a." * 100_000 + "x",  # URL-credential scheme part over a dotted run
+    ],
+    ids=["pem-headers", "url-dots"],
+)
+def test_redaction_is_not_quadratic(text: str) -> None:
+    import time
+
+    from aegis.domain.redact import redact_preserving_lines
+
+    t0 = time.perf_counter()
+    redact(text)
+    redact_preserving_lines(text)
+    assert time.perf_counter() - t0 < 1.0  # was 6 s / 13 s before the fix
+
+
+def test_pem_masking_pairs_like_the_lazy_regex() -> None:
+    key = "-----BEGIN EC PRIVATE KEY-----\nAAA\n-----END EC PRIVATE KEY-----"
+    text = f"x\n-----BEGIN PRIVATE KEY-----\n{key}\ny\n{key}\n-----END PRIVATE KEY-----\n"
+    masked = redact(text)
+    assert "AAA" not in masked
+    assert masked.count("[REDACTED:PRIVATE_KEY]") == 2  # nearest END after each BEGIN
+    assert masked.endswith("-----END PRIVATE KEY-----\n")  # unpaired END is left as is
+    unpaired = "-----BEGIN RSA PRIVATE KEY-----\nno end"
+    assert redact(unpaired) == unpaired
+
+
+def test_url_credentials_still_masked_with_long_scheme_runs() -> None:
+    assert "hunter2" not in redact("postgresql+psycopg2://admin:hunter2@db:5432/app")
+    assert "hunter2" not in redact("x" * 5_000 + " redis://u:hunter2@cache")
+
+
+def test_long_label_private_key_is_masked_by_both_redactions() -> None:
+    # Qodo PR #12 round 2: a 40-char label bound regressed on the old unbounded pattern.
+    from aegis.domain.redact import redact_preserving_lines
+
+    label = "VERY LONG VENDOR SPECIFIC LABEL FOR AN EXAMPLE " * 2
+    key = f"-----BEGIN {label}PRIVATE KEY-----\nSECRETBODY\n-----END {label}PRIVATE KEY-----"
+    assert "SECRETBODY" not in redact(key)
+    assert "SECRETBODY" not in redact_preserving_lines(key)
+    assert redact_preserving_lines(key).count("\n") == key.count("\n")
+
+
+def test_long_label_runs_stay_linear() -> None:
+    import time
+
+    from aegis.domain.redact import redact_preserving_lines
+
+    text = ("-----BEGIN " + "A" * 5_000 + "\n") * 40 + "-----BEGIN " + "B " * 50_000
+    t0 = time.perf_counter()
+    redact(text)
+    redact_preserving_lines(text)
+    assert time.perf_counter() - t0 < 1.0

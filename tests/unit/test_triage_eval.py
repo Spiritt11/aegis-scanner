@@ -457,3 +457,63 @@ def test_hardcoded_credential_without_flagged_line_gets_its_own_note() -> None:
     assert result.verdict is Verdict.UNCERTAIN
     assert "kimlik bilgisi" in result.rationale
     assert "saldırgan kaynağı" not in result.rationale
+
+
+# --- Insecure settings: the flagged line is the exposure (DVPWA online run, 2026-11-19) ---
+_SETTING_RULES = [
+    (
+        "CWE-1004: Sensitive Cookie Without 'HttpOnly' Flag",
+        "aegis.python.aiohttp.session-cookie-not-httponly",
+    ),
+    (
+        "CWE-614: Sensitive Cookie in HTTPS Session Without 'Secure' Attribute",
+        "python.flask.security.audit.secure-set-cookie.secure-set-cookie",
+    ),
+    (
+        "CWE-327: Use of a Broken or Risky Cryptographic Algorithm",
+        "python.lang.security.audit.md5-used-as-password.md5-used-as-password",
+    ),
+    ("CWE-916", "python.lang.x.weak-password-hash"),
+    (
+        "CWE-79: Improper Neutralization of Input During Web Page Generation",
+        "aegis.python.aiohttp.jinja2-autoescape-disabled",
+    ),
+    # Registry Jinja2 autoescape rules may carry CWE-116 instead (PR #12 review).
+    (
+        "CWE-116: Improper Encoding or Escaping of Output",
+        "python.jinja2.security.audit.autoescape-disabled-false.incorrect-autoescape-disabled",
+    ),
+]
+
+
+@pytest.mark.parametrize(("cwe", "rule_id"), _SETTING_RULES)
+def test_insecure_setting_kept_when_flagged_line_is_cited(cwe: str, rule_id: str) -> None:
+    sink = [{"file": "web/server.py", "lines": "3", "kind": "sink"}]
+    assert _triage_verdict(_finding(cwe, rule_id=rule_id), sink) is Verdict.TRUE_POSITIVE
+
+
+@pytest.mark.parametrize(
+    ("cwe", "rule_id"),
+    [
+        # Data-flow XSS still needs a source: CWE-79 alone is not a setting.
+        ("CWE-79", "python.flask.security.injection.reflected-xss.reflected-xss"),
+        # A weak hash that is not about passwords (ETags, cache keys) still needs a source.
+        ("CWE-327", "python.lang.security.audit.insecure-hash-algorithm-md5"),
+        ("CWE-1004", "python.lang.x.cookiejar-load.cookiejar-load"),  # "cookie" inside a word
+        ("CWE-614", "python.lang.x.cookies.cookies"),  # not the exact segment
+        ("CWE-790", "python.lang.x.autoescape-off"),  # other CWE number
+    ],
+)
+def test_insecure_setting_exception_is_narrow(cwe: str, rule_id: str) -> None:
+    sink = [{"file": "web/server.py", "lines": "3", "kind": "sink"}]
+    result = _triage(_finding(cwe, rule_id=rule_id), sink)
+    assert result.verdict is Verdict.UNCERTAIN
+    assert "saldırgan kaynağı" in result.rationale
+
+
+def test_insecure_setting_without_flagged_line_gets_its_own_note() -> None:
+    rule = "aegis.python.aiohttp.jinja2-autoescape-disabled"
+    result = _triage(_finding("CWE-79", rule_id=rule), [])
+    assert result.verdict is Verdict.UNCERTAIN
+    assert "ayar" in result.rationale
+    assert "saldırgan kaynağı" not in result.rationale

@@ -452,3 +452,46 @@ def cache_keys(data):
     # ok: aegis.python.security.weak-hash-token
     tokenizer_cache = hashlib.md5(data).hexdigest()
     return inside_digest, footprint, considered, presets_hash, tokenizer_cache
+
+
+# --- aiohttp (DVPWA benchmark gaps) ------------------------------------------------------------
+import aiohttp_jinja2  # noqa: E402
+import jinja2  # noqa: E402,F811
+from aiohttp import web  # noqa: E402
+from aiohttp_session import SimpleCookieStorage  # noqa: E402
+from aiohttp_session.cookie_storage import EncryptedCookieStorage  # noqa: E402
+from aiohttp_session.redis_storage import RedisStorage  # noqa: E402
+
+
+def make_aiohttp_app(redis, key, loader):
+    # ruleid: aegis.python.aiohttp.debug-enabled
+    app = web.Application(debug=True, middlewares=[])
+    # ruleid: aegis.python.aiohttp.debug-enabled
+    numeric = web.Application(debug=1)
+    # ok: aegis.python.aiohttp.debug-enabled
+    prod = web.Application(debug=False)
+    # ok: aegis.python.aiohttp.debug-enabled
+    plain = web.Application()
+    # ruleid: aegis.python.aiohttp.jinja2-autoescape-disabled
+    aiohttp_jinja2.setup(app, loader=loader, autoescape=False)
+    # ok: aegis.python.aiohttp.jinja2-autoescape-disabled
+    aiohttp_jinja2.setup(prod, loader=loader)
+    # ok: aegis.python.aiohttp.jinja2-autoescape-disabled
+    aiohttp_jinja2.setup(plain, loader=jinja2.FileSystemLoader("t"), autoescape=True)
+    # ruleid: aegis.python.aiohttp.session-cookie-not-httponly
+    storage = RedisStorage(redis, httponly=False)
+    # ruleid: aegis.python.aiohttp.session-cookie-not-httponly
+    cookies = EncryptedCookieStorage(key, max_age=3600, httponly=False)
+    # ruleid: aegis.python.aiohttp.session-cookie-not-httponly
+    simple = SimpleCookieStorage(httponly=False)
+    # ok: aegis.python.aiohttp.session-cookie-not-httponly
+    safe_storage = RedisStorage(redis)
+    # ok: aegis.python.aiohttp.session-cookie-not-httponly
+    explicit = EncryptedCookieStorage(key, httponly=True)
+    # ok: aegis.python.aiohttp.session-cookie-not-httponly
+    other = make_cookie(httponly=False)
+    return app, numeric, prod, plain, storage, cookies, simple, safe_storage, explicit, other
+
+
+def make_cookie(**kwargs):
+    return kwargs

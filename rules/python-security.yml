@@ -359,3 +359,48 @@ rules:
       - metavariable-regex:
           metavariable: $TOKEN
           regex: ^(?:.*[._])?(?i:tokens?|sess|session|sid|nonce|otp|reset|secret|api_?key|csrf)\d*(?:_.*)?$|^(?:.*\.)?(?i:tokens?|sess|session|sid|nonce|otp|reset|secret|apikey|csrf)[0-9A-Z].*$|^.*[a-z0-9](?:Tokens?|Sess|Session|Sid|Nonce|Otp|Reset|Secret|ApiKey|Csrf|APIKey|APIKEY|API_KEY|OTP|CSRF|SID|TOKEN|SECRET|NONCE)(?:[0-9A-Z_].*)?$
+
+  # --- aiohttp (DVPWA benchmark gaps; the registry covers these settings for Flask/Django only) ---
+  - id: aegis.python.aiohttp.debug-enabled
+    languages: [python]
+    severity: WARNING
+    message: >-
+      `aiohttp.web.Application(debug=True)` enables debug mode: unhandled errors return full Python
+      tracebacks to the client and asyncio debug checks slow the server. Keep it off in deployed
+      code (e.g. read it from the environment).
+    metadata:
+      cwe: "CWE-489: Active Debug Code"
+      owasp: "A05:2021 - Security Misconfiguration"
+    pattern-either:
+      - pattern: aiohttp.web.Application(..., debug=True, ...)
+      - pattern: aiohttp.web.Application(..., debug=1, ...)
+
+  - id: aegis.python.aiohttp.jinja2-autoescape-disabled
+    languages: [python]
+    severity: WARNING
+    message: >-
+      `aiohttp_jinja2.setup(..., autoescape=False)` turns off HTML escaping for every template, so
+      any user-controlled value rendered with `{{ ... }}` becomes stored or reflected XSS. Keep the
+      default (`autoescape=True`) and mark trusted HTML explicitly with `|safe` / `Markup`.
+    metadata:
+      cwe: "CWE-79: Improper Neutralization of Input During Web Page Generation ('Cross-site Scripting')"
+      owasp: "A03:2021 - Injection"
+    pattern: aiohttp_jinja2.setup(..., autoescape=False, ...)
+
+  - id: aegis.python.aiohttp.session-cookie-not-httponly
+    languages: [python]
+    severity: WARNING
+    message: >-
+      An `aiohttp_session` storage is created with `httponly=False`, so the session cookie is
+      readable from JavaScript and any XSS can steal sessions. Keep the default (`httponly=True`)
+      and also set `secure=True` and `samesite` when served over HTTPS.
+    metadata:
+      cwe: "CWE-1004: Sensitive Cookie Without 'HttpOnly' Flag"
+      owasp: "A05:2021 - Security Misconfiguration"
+    patterns:
+      - pattern-either:
+          - pattern: aiohttp_session.$STORAGE(..., httponly=False, ...)
+          - pattern: aiohttp_session.$MODULE.$STORAGE(..., httponly=False, ...)
+      - metavariable-regex:
+          metavariable: $STORAGE
+          regex: ^\w*Storage$

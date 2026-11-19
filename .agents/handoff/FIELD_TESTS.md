@@ -154,3 +154,17 @@ Tüm bulgular: TP 42→51, uncertain 48→33, FP 2→1 (kalan FP `pickle.dumps` 
 (8×503 + 9×429): 429'lar yeni ve backoff ile açıklanmıyor — aynı gün ücretsiz katmanda ikinci ~100 istekli çalıştırma,
 büyük olasılıkla kota. Backoff değişikliği birim testli ama bu ölçüm `unverified` azalttığını **göstermiyor**.
 Tekrarlamak için: farklı bir günde / faturalı kotada, `--jobs 1`.
+
+## 2026-11-19 (6) — DVPWA benchmark (aiohttp, kasıtlı açıklı; cevap anahtarı `benchmarks/dvpwa.json`)
+
+Commit `4a8f4a4`, `~/aegis-bench/dvpwa`, kod çalıştırılmadı. Kodda bulunabilir 5 madde (SQLi, MD5 parola,
+`autoescape=False`, `Application(debug=True)`, `httponly=False` cookie); kapsam dışı: şablonlardaki XSS sink'leri,
+CSRF (ara katman yorum satırında), oturum sabitleme / yetkilendirme / doğrulama (mantık), SQL/YAML dosyaları.
+
+| Ölçüm | Önce | Sonra |
+|---|---|---|
+| Tespit (`--no-llm`) | 2/5 — kaçanların üçü de aiohttp'ye özgü (registry yalnızca Flask/Django) | **5/5** (3 aiohttp kuralı) |
+| Online triage (`flash-lite`), anahtar maddelerde TP | 2/5 — MD5 parola, autoescape, cookie kural 8 ile `uncertain` | **5/5** (güvensiz ayar istisnası) |
+| `unverified` / token | 6 / 101k (bütçe aşıldı): 9 vendor JS bulgusu, satır sayısıyla sınırlı bağlam → küçültülmüş tek satır yüzlerce KB | **0 / 57k** (bağlam karakter sınırı) |
+
+PyGoat aynı kurallarla değişmedi (tespit 17/18, 102 bulgu). Vendor JS bulgularının 9'u da artık doğru FP.
