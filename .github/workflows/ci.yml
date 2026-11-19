@@ -59,6 +59,9 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e . semgrep
 
+      - name: Bundled rule validation
+        run: semgrep scan --validate --config rules/python-security.yml
+
       - name: Bundled rule tests
         run: |
           semgrep --test --config rules/python-security.yml tests/fixtures/rules/python-security.py

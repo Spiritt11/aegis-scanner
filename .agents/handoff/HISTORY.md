@@ -254,4 +254,17 @@ PR #1 (`full-review`) yalnızca Qodo'ya tüm kodu inceletmek için açılıp kap
 - Qodo tur 2 (`21914d4`): 1 bulgu (güvenlik) — PEM etiketine koyulan 40 karakter sınırı uzun etiketli anahtarları
   maskelemiyordu (eski desen yakalıyordu). Sınır kaldırıldı: etiket koşuları bir sonraki `-`'de bittiği için örtüşmez,
   doğrusal kalır (ölçüldü). Orijinal sınırsız regex ile 30.000 rastgele girdide 0 fark. 240 test.
+- Qodo tur 3 (`70eb88a`): 0 bulgu, 6/6 thread, CI 6/6 → sahibinin onayıyla **PR #12 merge** (`7f87d4e`).
+
+### 2026-11-19 — şef + ajan_1 (alt ajan) — vulpy benchmark ve 5 kural (`feat/vulpy-rules`, ayrı worktree)
+- PR #12 Qodo'dayken ajan_1 ayrı worktree'de (`~/aegis-bench/wt-vulpy`, proje ağacına yazmadan) vulpy kurallarını
+  yazdı (`d53500a`): `flask.insecure-set-cookie` (CWE-614), `security.weak-random-token` (CWE-338),
+  `security.hardcoded-tmp-path` (CWE-377), `sqlite.trace-callback-logs-queries` (CWE-532),
+  `security.unsigned-cookie-session` (CWE-565). vulpy bad 6/14 → 11/14; good: +13 bulgu, hepsi gerçek (FP yok);
+  PyGoat 17/18 (+2 gerçek), DVPWA 5/5.
+- ajan_1'in iki yan bulgusunu şef doğruladı ve düzeltti: `redact.py` docstring'inde geçersiz `\s` kaçışı (PR #12'den);
+  `aegis rules validate --strict` YAML takma adları yüzünden bozuktu (PR #6/#9'dan) → açık yazıldı, CI'a `--validate`.
+  Takma ad düzeltmesinin bulguları değiştirmediğini doğrularken **Semgrep paralel modunun bulgu kaybettiği ve
+  çalıştırmadan çalıştırmaya değiştiği** bulundu (DVPWA 15/16, `-j 1` ile hep 17) → `--jobs 1`. Bütün benchmark'lar iki
+  çalıştırmada aynı. 3 yeni test eski halde FAIL; 244 test.
 

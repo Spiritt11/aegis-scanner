@@ -70,3 +70,31 @@ def test_django_settings_rules_only_apply_to_settings_modules(tmp_path: Path) ->
         ("settings/prod.py", "hardcoded-secret-key"),
         ("settings/prod.py", "debug-enabled"),
     }
+
+
+def test_bundled_rules_pass_semgrep_validate() -> None:
+    # `aegis rules validate --strict` failed on main: Semgrep's validator rejects YAML aliases
+    # (`*anchor`) that its scanner accepts, and no check ran `--validate` (2026-11-19).
+    exe = shutil.which("semgrep")
+    if exe is None:
+        pytest.skip("semgrep is not installed")
+    proc = subprocess.run(
+        [exe, "scan", "--validate", "--config", str(ROOT / "rules" / "python-security.yml")],
+        shell=False,
+        capture_output=True,
+        text=True,
+        timeout=300,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
+def test_source_compiles_without_warnings() -> None:
+    # An invalid escape (`"\s"`) in a docstring is a SyntaxWarning today and a SyntaxError in a
+    # future Python; .pyc caches hide it, so compile every module from source.
+    import warnings
+
+    for path in sorted((ROOT / "src").rglob("*.py")):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            compile(path.read_text(encoding="utf-8"), str(path), "exec")

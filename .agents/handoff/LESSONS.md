@@ -40,6 +40,14 @@ ruff/mypy/testler yakalamadı. Bu hatalardan çıkan *türler* kontrol listesi o
   sınırsız tekrarlar adaydır. Ama **gereksiz sınır koyma**: PEM etiketine 40 karakter sınırı uzun etiketli gerçek
   anahtarları maskelemez hale getirdi (Qodo tur 2). Önce darboğazı ölç; yalnızca karesel olan kısmı değiştir ve yeni
   uygulamayı eskisiyle rastgele girdilerle karşılaştır.
+- **Dış aracın paralelliği determinizmi bozabilir (2026-11-19, alias düzeltmesinin sonucu karşılaştırılırken bulundu).**
+  Aynı kod, aynı kurallar: DVPWA'da Semgrep 15 ya da 16 bulgu, tek iş parçacığıyla her seferinde 17. Hata mesajı yok.
+  "Önce/sonra aynı mı?" karşılaştırmasını yaparken **önce aynı girdiyi iki kez çalıştır**; fark yoksa değişikliğe bak.
+- **Bir aracın iki yolu farklı davranabilir.** Semgrep tarayıcısı YAML takma adlarını kabul ediyor, doğrulayıcısı
+  (`--validate`) etmiyor; `aegis rules validate --strict` aylarca (PR #6/#9'dan beri) bozuk kaldı çünkü hiçbir test
+  çalıştırmıyordu. Kullanıcıya sunulan her komutun en az bir testi olmalı.
+- **`.pyc` önbelleği uyarıları gizler.** `\s` kaçış uyarısı yalnızca kaynak derlenirken çıkar; test, modülleri
+  kaynaktan `warnings=error` ile derlemeli.
 - **Sayıyla sınırlamak boyutu sınırlamaz.** `max_context_lines=200` küçültülmüş bir dosyada tek satırda yüzlerce KB
   demekti; bütçe sessizce tükendi. LLM'e veya diske giden her girdiye karakter/bayt üst sınırı koy.
 

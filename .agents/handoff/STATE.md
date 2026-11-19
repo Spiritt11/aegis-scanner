@@ -15,8 +15,8 @@ birleştirme) ve PR #9 (PyGoat benchmark, 6 kural, `paths:` filtresi) **`main`'d
 skoru 17/18 (%94). PR #10 (kimlik bilgisi istisnası, 5xx/`Retry-After` dayanıklılığı) de **`main`'de** (`085b8dc`);
 online PyGoat triage: anahtar maddelerde 16/17 `true_positive`. 2026-11-19: PR #11 (handoff) `main`'de; DVPWA benchmark
 (`benchmarks/dvpwa.json`), 3 aiohttp kuralı, güvensiz ayar istisnası (`policy-10`) ve bağlam karakter sınırı
-`feat/dvpwa-benchmark` dalında / PR'da (kontrol: `gh pr list`). DVPWA tespit 5/5, online TP 5/5. Hazırlık: vulpy
-benchmark taslağı (tespit 6/14, good varyantında 10 bulgudan 2 FP) — sonraki PR. Bekleyen karar: D-P4.
+**`main`'de** (PR #12, `7f87d4e`). DVPWA tespit 5/5, online TP 5/5. vulpy benchmark + 5 kural + `--jobs 1`
+(determinizm) + `rules validate --strict` düzeltmesi `feat/vulpy-rules` dalında / PR'da. vulpy 11/14. Bekleyen karar: D-P4.
 Oturumlar: **ajan_1** (uygulayıcı, tek yazar), **şef** (koordinatör/doğrulayıcı, ayrı klon). Henüz yeni sürüm (tag) yok;
 değişiklikler CHANGELOG `[Unreleased]` altında.
 
@@ -28,7 +28,7 @@ değişiklikler CHANGELOG `[Unreleased]` altında.
 
 ## Kalite durumu (v0.1.0)
 - `scripts/lint.sh`: ruff + `mypy --strict` + import-linter → temiz.
-- `scripts/test.sh`: 240 test (`feat/dvpwa-benchmark`, 2026-11-19); CI 3.11–3.15 + dogfood yeşil. CI (3.11–3.15 + dogfood) PR #6'da yeşil.
+- `scripts/test.sh`: 244 test (`feat/vulpy-rules`, 2026-11-19); CI 3.11–3.15 + dogfood yeşil. CI (3.11–3.15 + dogfood) PR #6'da yeşil.
 - Qodo: PR #3'teki 17 bulgunun hepsi resolved. PR #5 tur 1: 5 bulgu düzeltildi. PR #6 tur 1: 4 düzeltildi + 1 yanlış alarm; tur 2: 2 düzeltildi; son commit `7795b41` 0 bulgu, 7/7 thread resolved. PR #7: ilk turda 0 bulgu. PR #8 tur 1: 1 bulgu düzeltildi; `2a4b506` 0 bulgu. PR #9: iç inceleme 1 + Qodo 7 bulgu düzeltildi; `a4645d4` 0 bulgu → merge. PR #10: şef 1 + Qodo 3 bulgu düzeltildi; `68c80d6` 0 bulgu → merge.
 - Triage ölçümü (`scripts/triage_eval.py`, `gemini-3.5-flash-lite`): 14/14 (2026-11-18).
 

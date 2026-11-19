@@ -60,6 +60,9 @@ Onaylanırsa sıra: ADR-0003 → benchmark (PR #1 + PR #2'deki Qodo bulguların�
 commit'lerinde recall/yanlış alarm ölçümü) → küçük adımlarla `aegis review --staged|--base`.
 
 ## Küçük işler
+- (2026-11-19) `python -m aegis.cli` hiçbir şey yapmıyor (`__main__` koruması yok; `aegis` giriş noktası çalışıyor).
+- (2026-11-19) vulpy'de kalan 3 madde: header → `glob` deseni (CWE-155) ve kullanıcı adı → yol (CWE-22) iki modül
+  arasında akıyor (Semgrep sınırı); örnek verideki gömülü parolalar (tartışmalı).
 - (2026-11-19, şef) Kural 8 istisnaları (debug / kimlik bilgisi / güvensiz ayar) CWE + kural adı sezgisine dayanıyor;
   Aegis kurallarında açık bir `metadata.aegis_exposure: flagged-line` işareti daha sağlam olur (domain + normalize
   değişikliği; ölçerek). Vendor/küçültülmüş JS varsayılan olarak hariç tutulsun mu (`--exclude-vendor` şu an kapalı)?

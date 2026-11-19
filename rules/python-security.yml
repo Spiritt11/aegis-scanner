@@ -125,8 +125,7 @@ rules:
       # (positional or `rule=`) has a `<...>` variable *and* contains the parameter's name.
       # Limitation: Semgrep cannot match `$PARAM` against the variable name exactly, so a name
       # that also appears elsewhere in the rule (`id` in `/id/<uid>`) is still treated as a source.
-      - &flask-view-required-param
-        patterns:
+      - patterns:
           - pattern-inside: |
               @$APP.$ROUTE(...)
               def $VIEW(..., $PARAM, ...):
@@ -138,8 +137,7 @@ rules:
               metavariable: $ROUTE
               regex: ^(route|get|post|put|patch|delete)$
           - pattern: $PARAM
-      - &flask-view-defaulted-url-param
-        patterns:
+      - patterns:
           - pattern-either:
               - pattern-inside: |
                   @$APP.$ROUTE($URL, ...)
@@ -187,8 +185,37 @@ rules:
           - pattern: flask.request.view_args
           - pattern: flask.request.get_json(...)
           - pattern: flask.request.get_data(...)
-      - *flask-view-required-param
-      - *flask-view-defaulted-url-param
+      - patterns:
+          - pattern-inside: |
+              @$APP.$ROUTE(...)
+              def $VIEW(..., $PARAM, ...):
+                  ...
+          - pattern-not-inside: |
+              def $VIEW(..., $PARAM=$DEFAULT, ...):
+                  ...
+          - metavariable-regex:
+              metavariable: $ROUTE
+              regex: ^(route|get|post|put|patch|delete)$
+          - pattern: $PARAM
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  @$APP.$ROUTE($URL, ...)
+                  def $VIEW(..., $PARAM=$DEFAULT, ...):
+                      ...
+              - pattern-inside: |
+                  @$APP.$ROUTE(..., rule=$URL, ...)
+                  def $VIEW(..., $PARAM=$DEFAULT, ...):
+                      ...
+          - metavariable-regex:
+              metavariable: $ROUTE
+              regex: ^(route|get|post|put|patch|delete)$
+          - metavariable-regex:
+              metavariable: $URL
+              regex: .*<[^>]+>
+          - metavariable-comparison:
+              comparison: str($PARAM) in str($URL)
+          - pattern: $PARAM
     pattern-sanitizers:
       - pattern: werkzeug.utils.secure_filename(...)
       - pattern: secure_filename(...)
@@ -321,8 +348,37 @@ rules:
     mode: taint
     pattern-sources:
       - pattern: flask.request
-      - *flask-view-required-param
-      - *flask-view-defaulted-url-param
+      - patterns:
+          - pattern-inside: |
+              @$APP.$ROUTE(...)
+              def $VIEW(..., $PARAM, ...):
+                  ...
+          - pattern-not-inside: |
+              def $VIEW(..., $PARAM=$DEFAULT, ...):
+                  ...
+          - metavariable-regex:
+              metavariable: $ROUTE
+              regex: ^(route|get|post|put|patch|delete)$
+          - pattern: $PARAM
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  @$APP.$ROUTE($URL, ...)
+                  def $VIEW(..., $PARAM=$DEFAULT, ...):
+                      ...
+              - pattern-inside: |
+                  @$APP.$ROUTE(..., rule=$URL, ...)
+                  def $VIEW(..., $PARAM=$DEFAULT, ...):
+                      ...
+          - metavariable-regex:
+              metavariable: $ROUTE
+              regex: ^(route|get|post|put|patch|delete)$
+          - metavariable-regex:
+              metavariable: $URL
+              regex: .*<[^>]+>
+          - metavariable-comparison:
+              comparison: str($PARAM) in str($URL)
+          - pattern: $PARAM
     pattern-sinks:
       - patterns:
           - pattern-either:

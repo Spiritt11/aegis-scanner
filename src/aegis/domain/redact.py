@@ -56,7 +56,7 @@ _SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
 def _mask_private_keys(text: str, *, keep_newlines: bool) -> str:
     """Replace each PEM private-key block (a BEGIN and the nearest END after it) in one pass.
 
-    Same pairing as a lazy `BEGIN[\s\S]*?END` regex applied left to right, but linear: BEGIN and
+    Same pairing as a lazy `BEGIN[\\s\\S]*?END` regex applied left to right, but linear: BEGIN and
     END markers are found once and paired with a forward-only pointer.
     """
     ends = list(_PEM_END.finditer(text))
