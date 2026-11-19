@@ -168,3 +168,19 @@ CSRF (ara katman yorum satırında), oturum sabitleme / yetkilendirme / doğrula
 | `unverified` / token | 6 / 101k (bütçe aşıldı): 9 vendor JS bulgusu, satır sayısıyla sınırlı bağlam → küçültülmüş tek satır yüzlerce KB | **0 / 57k** (bağlam karakter sınırı) |
 
 PyGoat aynı kurallarla değişmedi (tespit 17/18, 102 bulgu). Vendor JS bulgularının 9'u da artık doğru FP.
+
+## 2026-11-19 (7) — Vulpy benchmark (Flask, kasıtlı açıklı; cevap anahtarı `benchmarks/vulpy.json`)
+
+Commit `5249cc8`, `~/aegis-bench/vulpy`, kod çalıştırılmadı, `--no-llm`. Anahtar yalnızca `bad/` (14 madde);
+`good/` düzeltilmiş sürüm, yanlış alarm kontrolü için tarandı. Kapsam dışı: şablon XSS (`|safe`), CSRF, mantık
+açıkları, `utils/` demo betikleri.
+
+| Ölçüm | Önce | Sonra |
+|---|---|---|
+| `bad/` tespit | 6/14 (%43), 19 bulgu | **11/14 (%79)**, 33 bulgu (5 yeni kural) |
+| `good/` bulgu | 10 | 23: +11 `set_trace_callback(print)` (kod `bad/` ile aynı, gerçek), +1 `set_cookie` Secure/HttpOnly yok (Fernet sahteciliği önler, çalınmayı değil; gerçek), +1 `cutpasswd.py` sabit `/tmp` kelime listesi (yardımcı betik, düşük etki) |
+| PyGoat / DVPWA | 17/18 (102) / 5/5 (14) | 17/18 (104: +2 gerçek zayıf `random` OTP/API anahtarı) / 5/5 (14) |
+
+PyGoat'taki 10 registry `secure-set-cookie` bulgusu yeni bundled kuralla aynı CWE ve aynı aralıkta → birleşti, kopya
+yok. Kaçanlar: API anahtarının glob deseni olarak kullanılması (CWE-155) ve kullanıcı adının glob/yola eklenmesi
+(istek → `authenticate(request)` parametresi, fonksiyonlar arası), seed betiklerindeki sabit parolalar (tuple listesi).

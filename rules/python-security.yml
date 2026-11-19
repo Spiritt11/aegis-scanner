@@ -404,3 +404,173 @@ rules:
       - metavariable-regex:
           metavariable: $STORAGE
           regex: ^\w*Storage$
+
+  # --- Vulpy benchmark gaps (Flask/werkzeug, stdlib) -------------------------------------------
+  # The registry's `secure-set-cookie` only fires when the response comes from a local
+  # `make_response()`; Vulpy sets the session cookie on a response passed in as a parameter.
+  # Same CWE as the registry rule, so a call both rules flag is merged into one finding.
+  - id: aegis.python.flask.insecure-set-cookie
+    languages: [python]
+    severity: WARNING
+    message: >-
+      A cookie is set without both `secure=True` and `httponly=True`: it is sent over plain HTTP
+      and readable from JavaScript, so a network observer or any XSS can steal it (for a session
+      cookie, the whole account). Pass `secure=True, httponly=True` and a `samesite` value.
+    metadata:
+      cwe: "CWE-614: Sensitive Cookie in HTTPS Session Without 'Secure' Attribute"
+      owasp: "A05:2021 - Security Misconfiguration"
+    patterns:
+      # At least a key and a value: `CookieJar.set_cookie(cookie)` takes one Cookie object.
+      - pattern-either:
+          - pattern: $RESP.set_cookie($KEY, $VALUE, ...)
+          - pattern: $RESP.set_cookie($KEY, ..., value=$VALUE, ...)
+          - pattern: $RESP.set_cookie(..., key=$KEY, value=$VALUE, ...)
+      # Keyword order does not matter to Semgrep; positional `secure`/`httponly` are the 7th/8th
+      # werkzeug (and Django) parameters.
+      - pattern-not: $RESP.set_cookie(..., secure=True, httponly=True, ...)
+      - pattern-not: $RESP.set_cookie($K, $V, $MA, $EXP, $PATH, $DOM, True, True, ...)
+      - pattern-not: $RESP.set_cookie($K, $V, $MA, $EXP, $PATH, $DOM, True, ..., httponly=True, ...)
+      # Flags hidden in `**kwargs` cannot be judged here.
+      - pattern-not: $RESP.set_cookie(..., **$KWARGS)
+      # Clearing a cookie (empty value) exposes nothing.
+      - pattern-not: $RESP.set_cookie($K, "", ...)
+      - pattern-not: $RESP.set_cookie(..., value="", ...)
+
+  - id: aegis.python.security.weak-random-token
+    languages: [python]
+    severity: WARNING
+    message: >-
+      A token, key, password or session id is generated with the `random` module. Its Mersenne
+      Twister output is predictable: after observing enough values an attacker can reproduce
+      future tokens. Use `secrets.token_urlsafe()` / `secrets.token_hex()` /
+      `secrets.choice()` (or `random.SystemRandom()`).
+    metadata:
+      cwe: "CWE-338: Use of Cryptographically Weak Pseudo-Random Number Generator (PRNG)"
+      owasp: "A02:2021 - Cryptographic Failures"
+    patterns:
+      - pattern-either:
+          - pattern: $TOKEN = <... random.$FN(...) ...>
+          - pattern: "$TOKEN: $TYPE = <... random.$FN(...) ...>"
+          - pattern: $CALL(..., $TOKEN=<... random.$FN(...) ...>, ...)
+          - patterns:
+              - pattern-inside: |
+                  def $TOKEN(...):
+                    ...
+              - pattern: return <... random.$FN(...) ...>
+      # Picking one element of a collection is selection, not generation
+      # (`key = random.choice(list(mapping))`); joined or repeated picks still match.
+      - pattern-not: $TOKEN = random.choice(...)
+      - pattern-not: $TOKEN = random.sample(...)
+      - pattern-not: return random.choice(...)
+      - pattern-not: return random.sample(...)
+      - metavariable-regex:
+          metavariable: $FN
+          regex: ^(random|randint|randrange|getrandbits|randbytes|choice|choices|sample|uniform)$
+      # The *last* name segment (snake_case, UPPER_CASE or camelCase, optionally followed by an
+      # id/hex/... suffix and digits) must be a secret word, so `api_key`, `reset_token`,
+      # `sessionId`, `make_token` and `OTP2` match while `key_count`, `session_timeout`,
+      # `tokenizer` or `monkey` do not.
+      - metavariable-regex:
+          metavariable: $TOKEN
+          regex: ^(?:.*[._])?(?i:tokens?|keys?|apikey|secret|password|passwd|pwd|otp|nonce|salt|csrf|sid|sessid|session|sessionid)(?:_(?i:id|hex|str|string|bytes|value|code))*\d*$|^.*[a-z0-9](?:Tokens?|TOKENS?|Keys?|KEYS?|ApiKey|APIKey|Secret|SECRET|Password|PASSWORD|Passwd|Pwd|Otp|OTP|Nonce|NONCE|Salt|SALT|Csrf|CSRF|Sid|SID|Session|SESSION)(?:Id|ID|Hex|Str|String|Bytes|Value|Code)*\d*$
+
+  - id: aegis.python.security.hardcoded-tmp-path
+    languages: [python]
+    severity: WARNING
+    message: >-
+      A fixed path under `/tmp` (or `/var/tmp`) is opened or created. Every local user can predict
+      it: they can read the file if it is world-readable, or create it (or a symlink) first to
+      redirect the write. Use `tempfile.mkstemp()` / `tempfile.NamedTemporaryFile()` /
+      `tempfile.mkdtemp()`, or a private application directory.
+    metadata:
+      cwe: "CWE-377: Insecure Temporary File"
+      owasp: "A01:2021 - Broken Access Control"
+    pattern-either:
+      - patterns:
+          - pattern-either:
+              - pattern: open($PATH, ...)
+              - pattern: open(..., file=$PATH, ...)
+              - pattern: io.open($PATH, ...)
+              - pattern: codecs.open($PATH, ...)
+              - pattern: os.open($PATH, ...)
+              - pattern: os.mkdir($PATH, ...)
+              - pattern: os.makedirs($PATH, ...)
+              - pattern: pathlib.Path($PATH, ...)
+              - pattern: pathlib.PurePath($PATH, ...)
+              - patterns:
+                  - pattern-either:
+                      - pattern: shutil.$COPY($SRC, $PATH, ...)
+                      - pattern: shutil.$COPY(..., dst=$PATH, ...)
+                  - metavariable-regex:
+                      metavariable: $COPY
+                      regex: ^(copy|copy2|copyfile|move)$
+              - patterns:
+                  - pattern: $OBJ.$SAVE($PATH, ...)
+                  - metavariable-regex:
+                      metavariable: $SAVE
+                      regex: ^(save|savefig|to_csv|to_json|to_pickle|to_parquet|to_excel|to_hdf)$
+          # A literal (also an f-string, `.format()`, `%` or `+` built on one) or an
+          # `os.path.join()` starting in the shared temp directory; `/tmp` itself is not a file.
+          - metavariable-regex:
+              metavariable: $PATH
+              regex: ^(?:[rRbBuUfF]{0,2}["']/(?:var/)?tmp/[^"'\s]|os\.path\.join\(\s*[rRbBuUfF]{0,2}["']/(?:var/)?tmp/?["']\s*,)
+      - patterns:
+          - pattern-either:
+              - pattern: pathlib.Path("$DIR", $NAME, ...)
+              - pattern: pathlib.PurePath("$DIR", $NAME, ...)
+          - metavariable-regex:
+              metavariable: $DIR
+              regex: ^/(?:var/)?tmp/?$
+
+  - id: aegis.python.sqlite.trace-callback-logs-queries
+    languages: [python]
+    severity: WARNING
+    message: >-
+      `set_trace_callback()` sends every executed SQL statement to stdout or a log, with its
+      bound values expanded: passwords, tokens and personal data end up in log files. Remove the
+      trace callback outside local debugging, or log only statement types.
+    metadata:
+      cwe: "CWE-532: Insertion of Sensitive Information into Log File"
+      owasp: "A09:2021 - Security Logging and Monitoring Failures"
+    patterns:
+      - pattern-either:
+          - pattern: $CONN.set_trace_callback($CB)
+          - pattern: $CONN.set_trace_callback(trace_callback=$CB)
+      - metavariable-pattern:
+          metavariable: $CB
+          pattern-either:
+            - pattern: print
+            - pattern: "lambda $Q: print(...)"
+            - patterns:
+                - pattern-either:
+                    - pattern: $LOG.$LEVEL
+                    - pattern: "lambda $Q: $LOG.$LEVEL(...)"
+                - metavariable-regex:
+                    metavariable: $LEVEL
+                    regex: ^(debug|info|warning|warn|error|critical|exception|log)$
+
+  - id: aegis.python.security.unsigned-cookie-session
+    languages: [python]
+    severity: ERROR
+    message: >-
+      A cookie value is base64-decoded and parsed as JSON without any signature check, so the
+      client can write any session content it likes (e.g. another `username`) and is trusted on
+      the next request. Use the framework's signed session (`flask.session`, `itsdangerous`) or
+      verify an HMAC before decoding.
+    metadata:
+      cwe: "CWE-565: Reliance on Cookies without Validation and Integrity Checking"
+      owasp: "A08:2021 - Software and Data Integrity Failures"
+    mode: taint
+    pattern-sources:
+      # Any request object (Flask, werkzeug, Django, aiohttp), also one passed in as a parameter.
+      - pattern: $REQUEST.cookies
+      - pattern: $REQUEST.COOKIES
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: json.loads(base64.$DECODE($DATA, ...), ...)
+              - pattern: json.loads(base64.$DECODE($DATA, ...).decode(...), ...)
+          - metavariable-regex:
+              metavariable: $DECODE
+              regex: ^(b64decode|urlsafe_b64decode|standard_b64decode|b32decode|b16decode|decodebytes)$
+          - focus-metavariable: $DATA

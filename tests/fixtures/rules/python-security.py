@@ -495,3 +495,235 @@ def make_aiohttp_app(redis, key, loader):
 
 def make_cookie(**kwargs):
     return kwargs
+
+
+# --- Vulpy benchmark gaps (Flask/werkzeug, stdlib) ---------------------------------------------
+import base64  # noqa: E402
+import json  # noqa: E402
+import logging  # noqa: E402
+import random  # noqa: E402,F811
+import random as rnd  # noqa: E402
+import sqlite3  # noqa: E402
+import tempfile  # noqa: E402
+from http.cookiejar import CookieJar  # noqa: E402
+from pathlib import Path  # noqa: E402
+from random import getrandbits, randint  # noqa: E402
+
+from flask import make_response  # noqa: E402
+
+log = logging.getLogger(__name__)
+
+
+def set_session(response, session, opts):
+    # The response is a parameter (Vulpy `libsession.create`), not a local make_response().
+    # ruleid: aegis.python.flask.insecure-set-cookie
+    response.set_cookie("vulpy_session", session)
+    # ruleid: aegis.python.flask.insecure-set-cookie
+    response.set_cookie("sid", value=session, secure=True)
+    # ruleid: aegis.python.flask.insecure-set-cookie
+    response.set_cookie(key="sid", value=session, httponly=True, samesite="Lax")
+    # ruleid: aegis.python.flask.insecure-set-cookie
+    response.set_cookie("sid", session, 3600, None, "/", None, True, False)
+    local = make_response("ok")
+    # ruleid: aegis.python.flask.insecure-set-cookie
+    local.set_cookie("sid", session, secure=False, httponly=True)
+    # ok: aegis.python.flask.insecure-set-cookie
+    response.set_cookie("sid", session, secure=True, httponly=True)
+    # ok: aegis.python.flask.insecure-set-cookie
+    response.set_cookie("sid", session, samesite="Strict", httponly=True, secure=True)
+    # ok: aegis.python.flask.insecure-set-cookie
+    response.set_cookie(key="sid", value=session, httponly=True, secure=True)
+    # ok: aegis.python.flask.insecure-set-cookie
+    response.set_cookie("sid", session, 3600, None, "/", None, True, True)
+    # ok: aegis.python.flask.insecure-set-cookie
+    response.set_cookie("sid", session, 3600, None, "/", None, True, httponly=True)
+    # Flags passed through **kwargs cannot be judged statically.
+    # ok: aegis.python.flask.insecure-set-cookie
+    response.set_cookie("sid", session, **opts)
+    # Clearing the cookie exposes nothing.
+    # ok: aegis.python.flask.insecure-set-cookie
+    response.set_cookie("vulpy_session", "", expires=0)
+    # ok: aegis.python.flask.insecure-set-cookie
+    response.set_cookie("vulpy_session", value="", expires=0)
+    # http.cookiejar takes one Cookie object, not key/value flags.
+    jar = CookieJar()
+    # ok: aegis.python.flask.insecure-set-cookie
+    jar.set_cookie(opts)
+    return response, local, jar
+
+
+class Account:
+    def reset(self, alphabet):
+        # ruleid: aegis.python.security.weak-random-token
+        self.reset_token = "".join(random.choice(alphabet) for _ in range(32))
+        # ruleid: aegis.python.security.weak-random-token
+        self.sessionId = random.getrandbits(128)
+
+
+def make_token(alphabet):
+    # ruleid: aegis.python.security.weak-random-token
+    return "".join(random.choices(alphabet, k=32))
+
+
+def make_otp_code():
+    # ruleid: aegis.python.security.weak-random-token
+    return str(randint(100000, 999999))
+
+
+def weak_tokens(alphabet, issue):
+    # Vulpy `libapi.keygen`: the random value is hashed, which does not make it unpredictable.
+    # ruleid: aegis.python.security.weak-random-token
+    key = hashlib.sha256(str(random.getrandbits(2048)).encode()).hexdigest()
+    # ruleid: aegis.python.security.weak-random-token
+    api_key = "%032x" % getrandbits(128)
+    # ruleid: aegis.python.security.weak-random-token
+    API_KEY = rnd.randbytes(16).hex()
+    # ruleid: aegis.python.security.weak-random-token
+    userPassword = "".join(rnd.sample(alphabet, 12))
+    # ruleid: aegis.python.security.weak-random-token
+    otp2 = random.randint(0, 999999)
+    # ruleid: aegis.python.security.weak-random-token
+    csrf_token: str = str(random.random())
+    # ruleid: aegis.python.security.weak-random-token
+    session_id_hex = hex(random.getrandbits(64))
+    # ruleid: aegis.python.security.weak-random-token
+    issue(user="bob", nonce=random.randint(0, 2**32))
+    return key, api_key, API_KEY, userPassword, otp2, csrf_token, session_id_hex
+
+
+def strong_or_unrelated_random(alphabet, mapping, tokens, items):
+    # ok: aegis.python.security.weak-random-token
+    token = secrets.token_urlsafe(32)
+    # ok: aegis.python.security.weak-random-token
+    password = "".join(secrets.choice(alphabet) for _ in range(16))
+    # ok: aegis.python.security.weak-random-token
+    secret_key = "".join(random.SystemRandom().choice(alphabet) for _ in range(32))
+    # Picking an existing element is selection, not token generation.
+    # ok: aegis.python.security.weak-random-token
+    key = random.choice(list(mapping))
+    # ok: aegis.python.security.weak-random-token
+    sample_tokens = random.sample(tokens, 3)
+    # Look-alike names: the secret word is not the last segment, or only part of a word.
+    # ok: aegis.python.security.weak-random-token
+    key_count = random.randint(1, 5)
+    # ok: aegis.python.security.weak-random-token
+    session_timeout = random.uniform(10, 20)
+    # ok: aegis.python.security.weak-random-token
+    tokenizer = random.choice(items)
+    # ok: aegis.python.security.weak-random-token
+    monkey = random.randint(0, 3)
+    # ok: aegis.python.security.weak-random-token
+    retry_delay = random.random()
+    return (
+        token,
+        password,
+        secret_key,
+        key,
+        sample_tokens,
+        key_count,
+        session_timeout,
+        tokenizer,
+        monkey,
+        retry_delay,
+    )
+
+
+def pick_key(mapping):
+    # ok: aegis.python.security.weak-random-token
+    return random.choice(list(mapping))
+
+
+def shuffle_items(items):
+    # ok: aegis.python.security.weak-random-token
+    return random.sample(items, len(items))
+
+
+def temp_files(name, df, plot, src):
+    # Vulpy `api_post.py`: the API key is kept in a fixed, world-readable /tmp file.
+    # ruleid: aegis.python.security.hardcoded-tmp-path
+    key_file = Path("/tmp/supersecret.txt")
+    # ruleid: aegis.python.security.hardcoded-tmp-path
+    with open("/tmp/app.lock", "w") as fh:
+        fh.write("1")
+    # ruleid: aegis.python.security.hardcoded-tmp-path
+    with open(file="/var/tmp/cache.json") as fh:
+        fh.read()
+    # ruleid: aegis.python.security.hardcoded-tmp-path
+    open(f"/tmp/upload-{name}", "wb")
+    # ruleid: aegis.python.security.hardcoded-tmp-path
+    open("/tmp/vulpy.apikey.{}".format(name), "w")
+    # ruleid: aegis.python.security.hardcoded-tmp-path
+    open(os.path.join("/tmp", name), "w")
+    # ruleid: aegis.python.security.hardcoded-tmp-path
+    out = Path("/tmp", name)
+    # ruleid: aegis.python.security.hardcoded-tmp-path
+    os.makedirs("/tmp/app/cache", exist_ok=True)
+    # ruleid: aegis.python.security.hardcoded-tmp-path
+    shutil.copy(src, "/tmp/backup.db")
+    # ruleid: aegis.python.security.hardcoded-tmp-path
+    df.to_csv("/tmp/report.csv")
+    # ruleid: aegis.python.security.hardcoded-tmp-path
+    plot.savefig("/tmp/plot.png")
+    return key_file, out
+
+
+def safe_temp_files(name, df, src):
+    # ok: aegis.python.security.hardcoded-tmp-path
+    fd, path = tempfile.mkstemp(dir="/tmp")
+    # ok: aegis.python.security.hardcoded-tmp-path
+    with tempfile.NamedTemporaryFile(dir="/tmp/") as fh:
+        fh.write(b"x")
+    # ok: aegis.python.security.hardcoded-tmp-path
+    work = Path(tempfile.mkdtemp())
+    # The directory itself is not a predictable file.
+    # ok: aegis.python.security.hardcoded-tmp-path
+    tmp_root = Path("/tmp/")
+    # ok: aegis.python.security.hardcoded-tmp-path
+    open("/tmpfiles/data.txt")
+    # ok: aegis.python.security.hardcoded-tmp-path
+    open("data/tmp/report.txt")
+    # ok: aegis.python.security.hardcoded-tmp-path
+    shutil.copy("/tmp/in.db", src)
+    # ok: aegis.python.security.hardcoded-tmp-path
+    df.to_csv(name)
+    return fd, path, work, tmp_root
+
+
+def traced_connection(counter):
+    conn = sqlite3.connect("users.sqlite")
+    # ruleid: aegis.python.sqlite.trace-callback-logs-queries
+    conn.set_trace_callback(print)
+    # ruleid: aegis.python.sqlite.trace-callback-logs-queries
+    conn.set_trace_callback(log.debug)
+    # ruleid: aegis.python.sqlite.trace-callback-logs-queries
+    conn.set_trace_callback(logging.info)
+    # ruleid: aegis.python.sqlite.trace-callback-logs-queries
+    conn.set_trace_callback(trace_callback=print)
+    # ruleid: aegis.python.sqlite.trace-callback-logs-queries
+    conn.set_trace_callback(lambda sql: log.info(sql))
+    # ok: aegis.python.sqlite.trace-callback-logs-queries
+    conn.set_trace_callback(None)
+    # ok: aegis.python.sqlite.trace-callback-logs-queries
+    conn.set_trace_callback(counter.add)
+    # ok: aegis.python.sqlite.trace-callback-logs-queries
+    log.debug("trace off")
+    return conn
+
+
+def load_session(request, serializer, config):
+    # Vulpy `libsession.load`: the request is a parameter and the cookie is only base64 JSON.
+    cookie = request.cookies.get("vulpy_session")
+    # ruleid: aegis.python.security.unsigned-cookie-session
+    session = json.loads(base64.b64decode(cookie))
+    # ruleid: aegis.python.security.unsigned-cookie-session
+    prefs = json.loads(base64.urlsafe_b64decode(request.cookies["prefs"]).decode("utf-8"))
+    django_cookie = request.COOKIES.get("session")
+    # ruleid: aegis.python.security.unsigned-cookie-session
+    data = json.loads(base64.b64decode(django_cookie.encode()))
+    # A signed serializer verifies the cookie before decoding it.
+    # ok: aegis.python.security.unsigned-cookie-session
+    signed = serializer.loads(request.cookies.get("session"))
+    # Base64 JSON that does not come from a cookie.
+    # ok: aegis.python.security.unsigned-cookie-session
+    settings = json.loads(base64.b64decode(config["blob"]))
+    return session, prefs, data, signed, settings

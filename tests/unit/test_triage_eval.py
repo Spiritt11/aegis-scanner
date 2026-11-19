@@ -469,6 +469,11 @@ _SETTING_RULES = [
         "CWE-614: Sensitive Cookie in HTTPS Session Without 'Secure' Attribute",
         "python.flask.security.audit.secure-set-cookie.secure-set-cookie",
     ),
+    # Bundled Flask/werkzeug rule (Vulpy benchmark): same CWE as the registry rule.
+    (
+        "CWE-614: Sensitive Cookie in HTTPS Session Without 'Secure' Attribute",
+        "aegis.python.flask.insecure-set-cookie",
+    ),
     (
         "CWE-327: Use of a Broken or Risky Cryptographic Algorithm",
         "python.lang.security.audit.md5-used-as-password.md5-used-as-password",
