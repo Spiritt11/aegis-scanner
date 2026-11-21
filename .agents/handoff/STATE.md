@@ -9,7 +9,8 @@
 ## Tek cümlede
 **v0.2.0 (2026-11-21): tespit üç kasıtlı açıklı uygulamayla ölçülüyor — PyGoat 17/18, DVPWA 5/5, vulpy 11/14
 (`--no-llm`); online triage PyGoat 16/17, DVPWA 5/5 anahtar maddede `true_positive`.** v0.1.0'dan beri PR #5–#13
-`main`'de (ayrıntı: CHANGELOG `[0.2.0]`, HISTORY). Açık PR yok; tek dal `main` (eski dallar ve worktree'ler temizlendi).
+`main`'de (ayrıntı: CHANGELOG `[0.2.0]`, HISTORY). Sürüm `release/v0.2.0` PR'ı ile çıkarıldı (merge sonrası tag +
+GitHub release). Güncel PR/dal/tag durumu için `gh pr list`, `git branch -a`, `git tag` (bu metin o PR açıkken yazıldı).
 Bekleyen karar: D-P4 (Google faturalandırması). Sıradaki işler: NEXT.md (vulpy online triage, JS/TS benchmark).
 Oturum adları: **şef** (koordinatör/doğrulayıcı); uygulayıcı gerektiğinde **ajan_1** (ayrı worktree'de alt ajan).
 
