@@ -279,4 +279,7 @@ PR #1 (`full-review`) yalnızca Qodo'ya tüm kodu inceletmek için açılıp kap
   imzalayıcı, istemcinin seçtiği anahtar) → şef: imzasız oturum kuralından sanitizer **tamamen** kaldırıldı (sahibinin
   onayıyla önerilen yaklaşım; doğru imzalı akış analist yanlış alarmı). 5 hedef eski kuralda kaçıyordu. Benchmark'lar
   değişmedi (itsdangerous akışı yok), iki çalıştırmada aynı. 244 test.
+- Qodo tur 4 (`bb49a7e`): 1 doğruluk bulgusu — `good/` yanlış alarm iddiası sanitizer kaldırılmadan önce ölçülmüştü.
+  Yeniden ölçüldü (eski commit geçici worktree'de): `good/` bulgu kümesi önce/sonra birebir aynı (23), bu kuraldan 0
+  bulgu (Fernet). CHANGELOG ve PR açıklamasına açıkça yazıldı.
 
