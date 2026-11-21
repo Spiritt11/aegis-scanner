@@ -620,10 +620,11 @@ rules:
               - pattern: os.open($PATH, ..., flags=$FLAGS, ...)
               - pattern: os.open(..., path=$PATH, ..., flags=$FLAGS, ...)
               - pattern: os.open(..., flags=$FLAGS, ..., path=$PATH, ...)
-          # A write flag, or no visible `O_RDONLY` (unknown flags count as a write).
+          # Anything but a known read-only combination; an unknown part (`O_RDONLY | flags`) may add
+          # `O_CREAT` at runtime, so it counts as a write (Qodo PR #15).
           - metavariable-regex:
               metavariable: $FLAGS
-              regex: ^(?:.*\bO_(?:WRONLY|RDWR|CREAT|APPEND|TRUNC|EXCL)\b.*|(?!.*\bO_RDONLY\b).*)$
+              regex: ^(?!(?=.*\bO_RDONLY\b)\s*(?:os\.)?O_(?:RDONLY|CLOEXEC|NOFOLLOW|NONBLOCK|NDELAY|BINARY|TEXT|DIRECTORY|NOCTTY|NOATIME|NOINHERIT|SEQUENTIAL|RANDOM)\s*(?:\|\s*(?:os\.)?O_(?:RDONLY|CLOEXEC|NOFOLLOW|NONBLOCK|NDELAY|BINARY|TEXT|DIRECTORY|NOCTTY|NOATIME|NOINHERIT|SEQUENTIAL|RANDOM)\s*)*$).*$
           - focus-metavariable: $PATH
       - patterns:
           - pattern-either:
@@ -750,10 +751,10 @@ rules:
               - pattern: os.open($PATH, ..., flags=$FLAGS, ...)
               - pattern: os.open(..., path=$PATH, ..., flags=$FLAGS, ...)
               - pattern: os.open(..., flags=$FLAGS, ..., path=$PATH, ...)
-          # `O_RDONLY` and no write flag (`O_RDONLY | O_CLOEXEC` is still a read).
+          # Only `O_RDONLY` with known non-writing modifiers (`O_CLOEXEC`, `O_NOFOLLOW`, ...).
           - metavariable-regex:
               metavariable: $FLAGS
-              regex: ^(?!.*\bO_(?:WRONLY|RDWR|CREAT|APPEND|TRUNC|EXCL)\b)(?=.*\bO_RDONLY\b).*$
+              regex: ^(?=.*\bO_RDONLY\b)\s*(?:os\.)?O_(?:RDONLY|CLOEXEC|NOFOLLOW|NONBLOCK|NDELAY|BINARY|TEXT|DIRECTORY|NOCTTY|NOATIME|NOINHERIT|SEQUENTIAL|RANDOM)\s*(?:\|\s*(?:os\.)?O_(?:RDONLY|CLOEXEC|NOFOLLOW|NONBLOCK|NDELAY|BINARY|TEXT|DIRECTORY|NOCTTY|NOATIME|NOINHERIT|SEQUENTIAL|RANDOM)\s*)*$
           - focus-metavariable: $PATH
 
   - id: aegis.python.sqlite.trace-callback-logs-queries

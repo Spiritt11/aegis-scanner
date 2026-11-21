@@ -1,6 +1,6 @@
 # Dersler — harici incelemelerin bulduğu hatalar
 
-Qodo (`qodo-code-review[bot]`) şimdiye kadar **100 bulgu** verdi (PR #1: 28, PR #2: 7, PR #3: 17, PR #5: 5, PR #6: 7 — biri yanlış alarm, PR #7: 0, PR #8: 1, PR #9: 7 — biri push öncesi iç incelemede de bulunmuştu, PR #10: 3, PR #12: 2 — ikisi de redaction (karesel PEM taraması, 40 karakterlik etiket sınırı), PR #13: 15, PR #15: 8). Hiçbirini
+Qodo (`qodo-code-review[bot]`) şimdiye kadar **101 bulgu** verdi (PR #1: 28, PR #2: 7, PR #3: 17, PR #5: 5, PR #6: 7 — biri yanlış alarm, PR #7: 0, PR #8: 1, PR #9: 7 — biri push öncesi iç incelemede de bulunmuştu, PR #10: 3, PR #12: 2 — ikisi de redaction (karesel PEM taraması, 40 karakterlik etiket sınırı), PR #13: 15, PR #15: 9). Hiçbirini
 ruff/mypy/testler yakalamadı. Bu hatalardan çıkan *türler* kontrol listesi olarak
 [`.agents/skills/code-review/SKILL.md`](../skills/code-review/SKILL.md)'de; kod yazmadan ve push'tan
 önce o listeyle diff'i incele.
@@ -38,6 +38,12 @@ ruff/mypy/testler yakalamadı. Bu hatalardan çıkan *türler* kontrol listesi o
 | 97 | `Path.open(encoding="utf-8")` kaçıyor | Varsayılan mod yalnızca argümansız çağrıda varsayıldı | "Mod yok" = başka argüman olabilir; `pattern-not` ile yalnızca mod argümanını dışla |
 | 98 | Anahtar kelimeli `trace_callback=None` istisnayı atlıyor | İstisna yalnızca konumsal biçimde yazıldı | Madde 13 istisnalar için de geçerli |
 | 99 | Kayıt satırı tek başına loglama kanıtı değil (tur 1 itirazı tekrar) | İki tur boyunca etiketi savunduk | Bir etiket/istisna **her** eşleşmede açığı kanıtlamıyorsa kaldır; daraltma yamaları yeni boşluklar açtı (98). Sonuç: kural etiketsiz, istisna da kaldırıldı |
+
+### PR #15 — tur 3: 1 bulgu, düzeltildi
+
+| # | Bulgu | Kök neden | Ders |
+|---|---|---|---|
+| 100 | `O_RDONLY \| flags` okuma sayılıyor; `flags` çalışma anında `O_CREAT` ekleyebilir | Okuma "görünür yazma bayrağı yok" diye tanımlandı (yasak listesi) | Güvenli tarafı **izin listesiyle** tanımla (bilinen salt-okunur birleşimler); bilinmeyen her parça riskli tarafa düşsün |
 
 ## Ölçümden çıkan dersler (2026-11-21, vulpy online)
 

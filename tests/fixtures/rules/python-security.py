@@ -1004,10 +1004,14 @@ def read_and_write_tmp(name, mode, flags):
     fd3 = os.open("/tmp/input", os.O_RDONLY | os.O_CLOEXEC)
     # ruleid: aegis.python.security.hardcoded-tmp-path-read
     fd4 = os.open("/tmp/input", flags=os.O_RDONLY)
+    # ruleid: aegis.python.security.hardcoded-tmp-path
+    os.open("/tmp/out", os.O_RDONLY | flags)  # flags may add O_CREAT at runtime (Qodo PR #15)
+    # ruleid: aegis.python.security.hardcoded-tmp-path-read
+    fd5 = os.open("/tmp/input", os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
     # ruleid: aegis.python.security.hardcoded-tmp-path-read
     with Path("/tmp/input").open(encoding="utf-8") as fh:
         fh.read()
-    return data, raw, text, blob, fd, fd2, fd3, fd4
+    return data, raw, text, blob, fd, fd2, fd3, fd4, fd5
 
 
 def install_then_disable_trace(conn):

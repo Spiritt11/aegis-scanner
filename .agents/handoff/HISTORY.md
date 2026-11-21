@@ -315,4 +315,6 @@ PR #1 (`full-review`) yalnızca Qodo'ya tüm kodu inceletmek için açılıp kap
   tekrar itiraz. `os.open`/`Path.open` biçimleri tamamlandı (yazma ∪ okuma = eski kapsam); iz geri çağrısı etiketi ve
   "hemen kaldırma" istisnası kaldırıldı (8 etiketli kural). LLM'siz skorlar aynı ve deterministik; vulpy `bad/` online 7/11
   (tek çalıştırma, ±2 varyans). 265 test, `--test` 18/18.
+- Qodo tur 3 (`06e285a`): 1 bulgu (LESSONS 100) — `O_RDONLY | flags` okuma sayılıyordu → okuma bayrakları izin listesi,
+  geri kalan her şey yazma. LLM'siz skorlar aynı ve deterministik; `--test` 18/18.
 
