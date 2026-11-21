@@ -666,8 +666,8 @@ rules:
       A cookie value is base64-decoded and parsed as JSON without any signature check, so the
       client can write any session content it likes (e.g. another `username`) and is trusted on
       the next request. Use the framework's signed session (`flask.session`, `itsdangerous`).
-      Manual HMAC checks are not modelled; if one verifies this payload, mark the finding as an
-      analyst false positive.
+      Signature checks are not modelled (manual HMAC, itsdangerous); if one verifies this payload
+      with a server-side key, mark the finding as an analyst false positive.
     metadata:
       cwe: "CWE-565: Reliance on Cookies without Validation and Integrity Checking"
       owasp: "A08:2021 - Software and Data Integrity Failures"
@@ -687,27 +687,10 @@ rules:
           - metavariable-regex:
               metavariable: $DECODE
               regex: ^(b64decode|urlsafe_b64decode|standard_b64decode|b32decode|b16decode|decodebytes)$
-    # Only the *result* of an explicitly modelled signature check is trusted: `loads()` /
-    # `unsign()` on an itsdangerous serializer or signer whose constructor the rule can see
-    # (chained, or assigned earlier in the same scope or module). Names prove nothing
-    # (`verify_cookie()` may return its input), and `loads_unsafe()` skips the check.
-    # Manual HMAC checks are not modelled; use itsdangerous or mark the finding as an analyst
-    # false positive.
-    pattern-sanitizers:
-      - patterns:
-          - pattern-either:
-              - pattern: itsdangerous.$CLS(...).$CHECK(...)
-              - patterns:
-                  - pattern-inside: |
-                      $SIGNER = itsdangerous.$CLS(...)
-                      ...
-                  - pattern: $SIGNER.$CHECK(...)
-          - metavariable-regex:
-              metavariable: $CLS
-              regex: ^(URLSafeSerializer|URLSafeTimedSerializer|Serializer|TimedSerializer|Signer|TimestampSigner|JSONWebSignatureSerializer|TimedJSONWebSignatureSerializer)$
-          - metavariable-regex:
-              metavariable: $CHECK
-              regex: ^(loads|unsign)$
+    # No sanitizer on purpose (Qodo PR #13, rounds 2-3): names (`verify_cookie()`), nearby
+    # `compare_digest` checks and even itsdangerous calls cannot be proven to verify *this*
+    # payload with a server key (a reassigned signer or a client-supplied key defeats them).
+    # Correctly signed flows are therefore reported too and are analyst false positives.
     pattern-sinks:
       - requires: DECODED
         patterns:

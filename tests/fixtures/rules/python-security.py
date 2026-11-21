@@ -873,16 +873,18 @@ SESSION_SIGNER = TimestampSigner("module-secret")
 
 
 def load_verified_session(request, secret, codec, signer):
-    # Only itsdangerous serializers/signers tied to their constructor are trusted.
+    # No signature check is trusted (Qodo PR #13 round 3): whether a signer verifies depends on its
+    # key source and on the variable not being reassigned, which a pattern cannot prove. A
+    # correct itsdangerous flow is reported too and is an analyst false positive.
     verified = URLSafeSerializer(secret).loads(request.cookies.get("session"))
-    # ok: aegis.python.security.unsigned-cookie-session
+    # ruleid: aegis.python.security.unsigned-cookie-session
     a = json.loads(base64.b64decode(verified))
     timed = itsdangerous.URLSafeTimedSerializer(secret)
     checked = timed.loads(request.cookies["session"], max_age=3600)
-    # ok: aegis.python.security.unsigned-cookie-session
+    # ruleid: aegis.python.security.unsigned-cookie-session
     b = json.loads(base64.b64decode(checked))
     unsigned = SESSION_SIGNER.unsign(request.cookies["session"])
-    # ok: aegis.python.security.unsigned-cookie-session
+    # ruleid: aegis.python.security.unsigned-cookie-session
     c = json.loads(base64.b64decode(unsigned))
     # The raw cookie is still untrusted next to a verified one.
     # ruleid: aegis.python.security.unsigned-cookie-session
@@ -937,6 +939,23 @@ def load_hmac_session_else(request, key, expected):
     else:
         # ruleid: aegis.python.security.unsigned-cookie-session
         return json.loads(base64.b64decode(body))
+
+
+def load_session_reassigned_signer(request, secret, passthrough):
+    # Qodo PR #13 round 3: the constructed serializer is replaced before use.
+    signer = URLSafeSerializer(secret)
+    signer = passthrough
+    payload = signer.loads(request.cookies["session"])
+    # ruleid: aegis.python.security.unsigned-cookie-session
+    return json.loads(base64.b64decode(payload))
+
+
+def load_session_client_chosen_key(request):
+    # Qodo PR #13 round 3: the signing key comes from the client, so it can sign its own session.
+    signer = URLSafeSerializer(request.cookies["key"])
+    payload = signer.loads(request.cookies["session"])
+    # ruleid: aegis.python.security.unsigned-cookie-session
+    return json.loads(base64.b64decode(payload))
 
 
 def load_session_after_unrelated_check(request, key, expected):

@@ -1,6 +1,6 @@
 # Dersler — harici incelemelerin bulduğu hatalar
 
-Qodo (`qodo-code-review[bot]`) şimdiye kadar **90 bulgu** verdi (PR #1: 28, PR #2: 7, PR #3: 17, PR #5: 5, PR #6: 7 — biri yanlış alarm, PR #7: 0, PR #8: 1, PR #9: 7 — biri push öncesi iç incelemede de bulunmuştu, PR #10: 3, PR #12: 2 — ikisi de redaction (karesel PEM taraması, 40 karakterlik etiket sınırı), PR #13: 13). Hiçbirini
+Qodo (`qodo-code-review[bot]`) şimdiye kadar **92 bulgu** verdi (PR #1: 28, PR #2: 7, PR #3: 17, PR #5: 5, PR #6: 7 — biri yanlış alarm, PR #7: 0, PR #8: 1, PR #9: 7 — biri push öncesi iç incelemede de bulunmuştu, PR #10: 3, PR #12: 2 — ikisi de redaction (karesel PEM taraması, 40 karakterlik etiket sınırı), PR #13: 15). Hiçbirini
 ruff/mypy/testler yakalamadı. Bu hatalardan çıkan *türler* kontrol listesi olarak
 [`.agents/skills/code-review/SKILL.md`](../skills/code-review/SKILL.md)'de; kod yazmadan ve push'tan
 önce o listeyle diff'i incele.
@@ -79,6 +79,13 @@ bakarak çıkarma; yalnızca açıkça modellenmiş doğrulayan API'lere güven.
 | 87 | `tempfile.*` sanitizer'ı `mktemp()`'i de temiz sayıyor | Tüm modül tek desenle aklandı | Sanitizer listesini API API yaz (mkstemp, mkdtemp, *TemporaryFile, TemporaryDirectory); güvensiz kardeşi (`mktemp`, `gettempdir`) **kaynak** yap |
 | 88 | `if compare_digest(...)` istisnası `else:` dalını ve ilgisiz karşılaştırmaları da kapsıyor | Karşılaştırma payload'a bağlanamıyor; Semgrep `if` aralığı `else:`'i içeriyor | Bir kontrolü veriyle ilişkilendiremiyorsan istisna yazma; mesajda belgele ("analist yanlış alarmı olarak işaretle"). `todoruleid` ile kabul edilen sınır aslında kaçırılan açıktı |
 | 89 | `if not compare_digest(...): return` sonrası her şey güvenilir sayılıyor | Aynı kök neden: başka bir başlığı karşılaştırıp çerezi ayrıştırmak da muaf | Erken çıkış kalıbı yalnızca "bir kontrol vardı" der, "bu veri doğrulandı" demez; negatif hedef olarak ilgisiz başlık karşılaştırması yaz |
+
+### PR #13 — tur 3: 2 bulgu, ikisi de düzeltildi (hepsi kaçırılan açık)
+
+| # | Bulgu | Kök neden | Ders |
+|---|---|---|---|
+| 90 | itsdangerous nesnesi kurulan değişken sonra başka nesneyle değiştirilince `.loads()` hâlâ doğrulanmış sayılıyor | `pattern-inside: $S = itsdangerous.$CLS(...) ...` yeniden atamayı görmüyor | Bir sanitizer'ı "daha önce şu atama vardı" kalıbına bağlama; değişkenin hâlâ o nesneyi gösterdiği kanıtlanamaz |
+| 91 | İmza anahtarı `request.cookies`'ten gelince istemci kendi oturumunu imzalayabiliyor, kural yine güvenli sayıyor | Doğrulamanın *anahtar kaynağı* modellenmedi | Üç tur aynı sınıf (ad → `compare_digest` → itsdangerous): **doğrulamayı desenle kanıtlayamıyorsan sanitizer yazma.** Kural sanitizer'sız; doğru imzalı akış analist yanlış alarmı (mesajda yazıyor) |
 
 ## PR #10 (2026-11-18) — tur 1 (`409767c`): 2 bulgu, ikisi de düzeltildi
 

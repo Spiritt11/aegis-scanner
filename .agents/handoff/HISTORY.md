@@ -273,4 +273,10 @@ PR #1 (`full-review`) yalnızca Qodo'ya tüm kodu inceletmek için açılıp kap
   `tmp-apikey-file` maddesine aynı açığın gerçek konumları eklendi (şef kodda doğruladı: satır 26 anahtarı yazıyor).
   Şef bağımsız doğruladı: 244 test, `--test` 17/17 ve 2/2, `--validate` 0, dört benchmark iki çalıştırmada aynı;
   vulpy 11/14, PyGoat 17/18 (+1 gerçek), DVPWA 5/5.
+- Qodo tur 2 (`f97f9d3`): 4 bulgu, hepsi kaçırılan açık (ada dayalı sanitizer, `compare_digest` istisnaları, `mktemp`) →
+  ajan_1 (`7b70925`): yalnızca görünür itsdangerous kurucusu güvenilir; `compare_digest` istisnaları kaldırıldı;
+  `tempfile` yalnızca güvenli API'ler, `mktemp`/`gettempdir` kaynak. Qodo tur 3 (`7b70925`): 2 bulgu (yeniden atanan
+  imzalayıcı, istemcinin seçtiği anahtar) → şef: imzasız oturum kuralından sanitizer **tamamen** kaldırıldı (sahibinin
+  onayıyla önerilen yaklaşım; doğru imzalı akış analist yanlış alarmı). 5 hedef eski kuralda kaçıyordu. Benchmark'lar
+  değişmedi (itsdangerous akışı yok), iki çalıştırmada aynı. 244 test.
 
