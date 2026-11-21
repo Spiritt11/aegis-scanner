@@ -302,4 +302,10 @@ PR #1 (`full-review`) yalnızca Qodo'ya tüm kodu inceletmek için açılıp kap
   güvenilir başlığında + kural 8 istisnası; 10 Aegis kuralında; CWE-319 HTTP registry sezgisine eklendi; `policy-11`.
 - Sonuç: `bad/` 9/11 TP, DVPWA 5/5; `good/` 2 FP hâlâ TP (bağlam tek dosya — NEXT.md, onay gerekir). LLM'siz skorlar
   aynı ve deterministik. 254 test (9 yeni test eski kodda FAIL).
+- Bağımsız inceleme (ajan_1 alt ajanı, salt okunur): yüksek/kritik yok; etiket bastıramıyor/düşüremiyor (doğrulandı).
+  Düzeltilen: önbellek `exposure`'a bağlı değildi (kuraldan etiket kalkınca eski TP yeniden kullanılırdı → `AuditRecord.exposure`
+  + eşitlik şartı); 6 kuralda özel düşürme notu genel nota dönmüştü (sıra); `weak-hash-token` etiketten çıkarıldı (risk
+  girdinin kaynağına bağlı); sağ kalan iki mutasyon için testler (yükleyici doğrulaması, sürüm örneği) ve Semgrep çıktısında
+  metadata testi. 265 test. Önceden var olan not (NEXT.md): `.aegis/audit` taranan repoda; commit edilmiş sahte LLM FP
+  kayıtları medium/low bulguları önbellekten bastırabilir.
 

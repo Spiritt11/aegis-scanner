@@ -398,3 +398,57 @@ def test_client_failure_keeps_informational_findings_skipped(
         "python36-compatibility-Popen1": TriageStatus.SKIPPED,
         "sqli": TriageStatus.UNVERIFIED,
     }
+
+
+def test_audit_cache_is_not_reused_when_the_rule_exposure_changes(tmp_path: Path) -> None:
+    # Review of feat/exposure-metadata: a true_positive accepted only because the rule declared
+    # `aegis_exposure: flagged-line` must not be reused once the rule no longer declares it
+    # (a YAML-only change keeps the fingerprint and the prompt version).
+    root = _setup_sample_workspace(tmp_path)
+    raw = json.loads(
+        Path("tests/fixtures/semgrep/sample_findings.json").read_text(encoding="utf-8")
+    )
+    flagged = json.loads(json.dumps(raw))
+    for item in flagged["results"]:
+        item["extra"].setdefault("metadata", {})["aegis_exposure"] = "flagged-line"
+    verdict = json.dumps(
+        {
+            "verdict": "true_positive",
+            "confidence": 0.9,
+            "severity_adjustment": "keep",
+            "rationale": "Fresh triage",
+            "evidence": [{"file": "app/db.py", "lines": "1", "kind": "source"}],
+        }
+    )
+    audit = AuditLog(root / ".aegis" / "audit")
+    store = DecisionStore(root / ".aegis" / "chroma", enabled=False)
+    common = {"store": store, "audit_log": audit}
+    run_scan(
+        AegisConfig(),
+        ScanRequest(targets=["app"], workspace_root=root),
+        backend=_FakeSemgrep(flagged),
+        llm_client=_FakeLLM([verdict, verdict]),
+        **common,
+    )
+    progress: list[str] = []
+    res = run_scan(
+        AegisConfig(),
+        ScanRequest(targets=["app"], workspace_root=root),
+        backend=_FakeSemgrep(raw),  # same findings, rule no longer declares the exposure
+        llm_client=_FakeLLM([verdict, verdict]),
+        on_progress=progress.append,
+        **common,
+    )
+    assert res.run.budget.tokens_used > 0
+    assert not any("Önbellekten" in m for m in progress)
+    # With unchanged exposure the cache is used as before.
+    progress2: list[str] = []
+    run_scan(
+        AegisConfig(),
+        ScanRequest(targets=["app"], workspace_root=root),
+        backend=_FakeSemgrep(raw),
+        llm_client=_FakeLLM([]),
+        on_progress=progress2.append,
+        **common,
+    )
+    assert any("Önbellekten" in m for m in progress2)

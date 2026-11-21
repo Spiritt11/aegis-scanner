@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
 from pathlib import Path
@@ -104,7 +105,6 @@ _FLAGGED_LINE_RULES = (
     "aegis.python.sqlite.trace-callback-logs-queries",
     "aegis.python.security.hardcoded-tmp-path",
     "aegis.python.security.weak-random-token",
-    "aegis.python.security.weak-hash-token",
     "aegis.python.flask.insecure-set-cookie",
     "aegis.python.aiohttp.debug-enabled",
     "aegis.python.aiohttp.jinja2-autoescape-disabled",
@@ -130,5 +130,36 @@ def test_flagged_line_rules_declare_their_exposure() -> None:
         "aegis.python.xml.external-entities-enabled",
         "aegis.python.security.unsigned-cookie-session",
         "aegis.python.flask.request-data-file-path",
+        # Risk depends on how predictable the hashed input is: a data-flow property.
+        "aegis.python.security.weak-hash-token",
     ):
         assert "aegis_exposure" not in blocks[rule_id], rule_id
+
+
+def test_semgrep_passes_exposure_metadata_through() -> None:
+    # The key must sit inside `metadata`, where Semgrep reports it under `extra.metadata`.
+    exe = shutil.which("semgrep")
+    if exe is None:
+        pytest.skip("semgrep is not installed")
+    proc = subprocess.run(
+        [
+            exe,
+            "scan",
+            "--json",
+            "--quiet",
+            "--metrics",
+            "off",
+            "--config",
+            str(ROOT / "rules" / "python-security.yml"),
+            str(ROOT / "tests" / "fixtures" / "rules" / "python-security.py"),
+        ],
+        shell=False,
+        capture_output=True,
+        text=True,
+        timeout=300,
+        check=False,
+    )
+    results = json.loads(proc.stdout)["results"]
+    by_rule = {r["check_id"].rsplit(".", 1)[-1]: r["extra"].get("metadata", {}) for r in results}
+    assert by_rule["trace-callback-logs-queries"].get("aegis_exposure") == "flagged-line"
+    assert "aegis_exposure" not in by_rule["os-system-non-literal"]

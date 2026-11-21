@@ -574,3 +574,28 @@ def test_cleartext_http_is_an_insecure_setting() -> None:
     rule = "python.lang.security.audit.insecure-transport.requests.request-with-http"
     finding = _finding("CWE-319: Cleartext Transmission of Sensitive Information", rule_id=rule)
     assert _triage_verdict(finding, sink) is Verdict.TRUE_POSITIVE
+
+
+def test_version_probe_renders_the_exposure_line() -> None:
+    # The prompt version hashes a probe rendering; it must include the conditional exposure line,
+    # or a change to that line's template would not invalidate cached verdicts.
+    from aegis.enrich.triage import _VERSION_PROBE, build_triage_prompts
+
+    _, user = build_triage_prompts(_VERSION_PROBE, "1: probe", ["probe"], runtime_info="probe")
+    assert "- exposure: flagged-line" in user
+
+
+@pytest.mark.parametrize(
+    ("cwe", "rule_id", "note"),
+    [
+        ("CWE-798", "aegis.python.django.hardcoded-secret-key", "kimlik bilgisi"),
+        ("CWE-614", "aegis.python.flask.insecure-set-cookie", "güvensiz ayar"),
+        ("CWE-532", _TRACE_RULE, "işaretli satırı"),
+    ],
+)
+def test_flagged_rules_keep_their_specific_downgrade_note(
+    cwe: str, rule_id: str, note: str
+) -> None:
+    result = _triage(_exposed(cwe, rule_id, "flagged-line"), [])
+    assert result.verdict is Verdict.UNCERTAIN
+    assert note in result.rationale

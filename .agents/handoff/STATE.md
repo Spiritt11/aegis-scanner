@@ -23,7 +23,7 @@ Oturum adları: **şef** (koordinatör/doğrulayıcı); uygulayıcı gerektiğin
 
 ## Kalite durumu (v0.2.0)
 - `scripts/lint.sh`: ruff + `mypy --strict` + import-linter → temiz.
-- `scripts/test.sh`: 254 test (`feat/exposure-metadata`, 2026-11-21); CI 3.11–3.15 + dogfood yeşil. CI (3.11–3.15 + dogfood) PR #6'da yeşil.
+- `scripts/test.sh`: 265 test (`feat/exposure-metadata`, 2026-11-21); CI 3.11–3.15 + dogfood yeşil. CI (3.11–3.15 + dogfood) PR #6'da yeşil.
 - Qodo: PR #3'teki 17 bulgunun hepsi resolved. PR #5 tur 1: 5 bulgu düzeltildi. PR #6 tur 1: 4 düzeltildi + 1 yanlış alarm; tur 2: 2 düzeltildi; son commit `7795b41` 0 bulgu, 7/7 thread resolved. PR #7: ilk turda 0 bulgu. PR #8 tur 1: 1 bulgu düzeltildi; `2a4b506` 0 bulgu. PR #9: iç inceleme 1 + Qodo 7 bulgu düzeltildi; `a4645d4` 0 bulgu → merge. PR #10: şef 1 + Qodo 3 bulgu düzeltildi; `68c80d6` 0 bulgu → merge.
 - Triage ölçümü (`scripts/triage_eval.py`, `gemini-3.5-flash-lite`): 14/14 (2026-11-18).
 

@@ -324,6 +324,7 @@ def run_triage(
                         semgrep_version=finding.metadata.semgrep_version,
                         rationale=outcome.verdict.rationale,
                         prompt_version=prompt_version,
+                        exposure=finding.exposure,
                     )
                 )
 

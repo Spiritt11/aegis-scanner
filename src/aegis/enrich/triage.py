@@ -246,7 +246,7 @@ def _has_required_evidence(
     evidence: list[TriageEvidenceSchema], code_context: str, finding: Finding
 ) -> bool:
     """Rule 8: a true_positive needs a visible source, or the flagged line when that line is the
-    exposure itself (debug mode, hardcoded credential)."""
+    exposure itself (debug mode, credential, insecure setting, or rule `aegis_exposure`)."""
     if _has_visible_source_evidence(evidence, code_context, finding.location.file):
         return True
     return _flagged_line_is_exposure(finding) and _cites_visible_flagged_line(
@@ -446,12 +446,16 @@ async def triage_finding(
         # in its (rejected) true_positive claim, so cap it below the confirmation threshold.
         verdict = Verdict.UNCERTAIN
         confidence = min(confidence, min_confidence)
-        if _is_debug_mode_finding(finding) or finding.exposure == EXPOSURE_FLAGGED_LINE:
+        # Most specific reason first; the generic flagged-line note only for rules that declare
+        # `aegis_exposure` without matching a more specific class.
+        if _is_debug_mode_finding(finding):
             note = _NO_FLAGGED_LINE_NOTE
         elif _is_hardcoded_credential_finding(finding):
             note = _NO_CREDENTIAL_LINE_NOTE
         elif _is_insecure_setting_finding(finding):
             note = _NO_SETTING_LINE_NOTE
+        elif finding.exposure == EXPOSURE_FLAGGED_LINE:
+            note = _NO_FLAGGED_LINE_NOTE
         else:
             note = _NO_SOURCE_NOTE
         rationale = f"{note} {rationale}"
