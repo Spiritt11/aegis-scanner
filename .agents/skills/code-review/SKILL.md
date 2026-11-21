@@ -79,5 +79,8 @@ Lint and tests did not catch any of these; each one shipped and was found in ext
 23. **Regex cost on bigger untrusted input:** When a regex starts running on larger or attacker-controlled
     text (whole files instead of snippets), time it on crafted input. Lazy `[\s\S]*?` with a fixed
     suffix, and unbounded runs that restart at every word boundary, can turn quadratic.
+24. **Determinism of external tools:** Does a subprocess (Semgrep, git) produce the same output on identical
+    input? Parallelism, timeouts or network-fetched configs can make results flap; run it twice before
+    comparing "before vs after". Every user-facing command (e.g. `rules validate --strict`) needs a test.
 
 For each new behavior, write at least one test for the edge case, not only the happy path.

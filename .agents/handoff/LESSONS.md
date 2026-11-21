@@ -1,6 +1,6 @@
 # Dersler — harici incelemelerin bulduğu hatalar
 
-Qodo (`qodo-code-review[bot]`) şimdiye kadar **75 bulgu** verdi (PR #1: 28, PR #2: 7, PR #3: 17, PR #5: 5, PR #6: 7 — biri yanlış alarm, PR #7: 0, PR #8: 1, PR #9: 7 — biri push öncesi iç incelemede de bulunmuştu, PR #10: 3). Hiçbirini
+Qodo (`qodo-code-review[bot]`) şimdiye kadar **92 bulgu** verdi (PR #1: 28, PR #2: 7, PR #3: 17, PR #5: 5, PR #6: 7 — biri yanlış alarm, PR #7: 0, PR #8: 1, PR #9: 7 — biri push öncesi iç incelemede de bulunmuştu, PR #10: 3, PR #12: 2 — ikisi de redaction (karesel PEM taraması, 40 karakterlik etiket sınırı), PR #13: 15). Hiçbirini
 ruff/mypy/testler yakalamadı. Bu hatalardan çıkan *türler* kontrol listesi olarak
 [`.agents/skills/code-review/SKILL.md`](../skills/code-review/SKILL.md)'de; kod yazmadan ve push'tan
 önce o listeyle diff'i incele.
@@ -40,8 +40,52 @@ ruff/mypy/testler yakalamadı. Bu hatalardan çıkan *türler* kontrol listesi o
   sınırsız tekrarlar adaydır. Ama **gereksiz sınır koyma**: PEM etiketine 40 karakter sınırı uzun etiketli gerçek
   anahtarları maskelemez hale getirdi (Qodo tur 2). Önce darboğazı ölç; yalnızca karesel olan kısmı değiştir ve yeni
   uygulamayı eskisiyle rastgele girdilerle karşılaştır.
+- **Dış aracın paralelliği determinizmi bozabilir (2026-11-19, alias düzeltmesinin sonucu karşılaştırılırken bulundu).**
+  Aynı kod, aynı kurallar: DVPWA'da Semgrep 15 ya da 16 bulgu, tek iş parçacığıyla her seferinde 17. Hata mesajı yok.
+  "Önce/sonra aynı mı?" karşılaştırmasını yaparken **önce aynı girdiyi iki kez çalıştır**; fark yoksa değişikliğe bak.
+- **Bir aracın iki yolu farklı davranabilir.** Semgrep tarayıcısı YAML takma adlarını kabul ediyor, doğrulayıcısı
+  (`--validate`) etmiyor; `aegis rules validate --strict` aylarca (PR #6/#9'dan beri) bozuk kaldı çünkü hiçbir test
+  çalıştırmıyordu. Kullanıcıya sunulan her komutun en az bir testi olmalı.
+- **`.pyc` önbelleği uyarıları gizler.** `\s` kaçış uyarısı yalnızca kaynak derlenirken çıkar; test, modülleri
+  kaynaktan `warnings=error` ile derlemeli.
 - **Sayıyla sınırlamak boyutu sınırlamaz.** `max_context_lines=200` küçültülmüş bir dosyada tek satırda yüzlerce KB
   demekti; bütçe sessizce tükendi. LLM'e veya diske giden her girdiye karakter/bayt üst sınırı koy.
+
+## PR #13 (2026-11-19) — tur 1: 9 bulgu, hepsi düzeltildi (Vulpy kuralları)
+
+| # | Bulgu | Kök neden | Ders |
+|---|---|---|---|
+| 77 | `/tmp` kuralı `to_csv(path_or_buf=…)`, `os.makedirs(name=…)` gibi anahtar kelimeli hedefleri kaçırıyor | Sink'ler yalnızca konumsal (ve `open(file=)`) yazıldı | Madde 13 yine: her sink API'sinin **gerçek parametre adını** belgeden al (`name`, `path`, `fname`, `fp`, `excel_writer`) ve hedef dosyaya yaz |
+| 78 | `pin = random.randint(1000, 9999)` kaçıyor | Ad listesi yalnızca web token'larını düşündü | Gizli değer kelime listesine PIN/kod gibi sayısal sırları da ekle; her yeni kelimeye bir benzer `# ok:` (`spinner`, `pinned_version`) |
+| 79 | `sorted(xs, key=lambda _: random.random())` yanlış alarm | Anahtar kelime dalı `$TOKEN=key` bağladı; değerin çağrılabilir (lambda) olduğu düşünülmedi | Anahtar kelime **adı** değil değerin türü önemli: lambda değeri sır olamaz. `<... ...>` iç eşleşmesi `pattern-not` ile dışlanamaz; değerin metnine `metavariable-regex` (`^(?!lambda\b)`) uygula |
+| 80 | `open("/tmp/" + name)`, `Path("/var/tmp/" + f)` kaçıyor | Regex `/tmp/`'den sonra literal içinde karakter istedi | Yol birleştirme literal'i böler; desen metni yerine **taint** ile kaynak (`/tmp` dizesi) → sink (dosya işlemi) izle |
+| 81 | Ara değişken: `raw = b64decode(cookie); json.loads(raw)` kaçıyor | Sink tek iç içe ifadeydi | İki aşamalı akış için **taint etiketleri** (COOKIE → `requires` → DECODED → sink) Semgrep OSS'te çalışıyor |
+| 82 | itsdangerous `loads()` / HMAC kontrolü sonrası decode yanlış alarm | Doğrulama sınırı modellenmedi | Sanitizer'ı ham çerez için değil **doğrulanmış sonuç** için yaz (`$S.loads/unsign`, `verify*`); `if not compare_digest: return` sonrası sink `pattern-not-inside`. Bilinen sınır: `if` aralığı `else:`'i de kapsar (`todoruleid`) |
+| 83 | Yalnızca `Path("/tmp/x")` kurmak raporlanıyor | Kurucu sink sayıldı | Sink gerçek yan etki olmalı (aç/yaz/oluştur); nesne kurmak, `.exists()` değil. Bulgu kullanım satırına taşındı → anahtar konumları da güncellendi |
+| 84 | `Path("/tmp") / name` ve `.joinpath()` sonrası `write_text` kaçıyor | Desen kalıbı bileşimi göremez | Taint `/`, `.joinpath()`, f-string ve modül seviyesi sabitten fonksiyon içine akıyor; `tempfile.*` sanitizer |
+| 85 | `secure=app.config[...]` + `httponly=True` yanlış alarm | "İkisi de `True` değilse raporla" yazıldı | Ayar kuralında yalnızca **eksik** ya da **literal kapalı** (`False/0/None`) değeri raporla; yapılandırmadan gelen değer dağıtım kararıdır |
+
+Ek: Bir kuralı desen → taint'e çevirirken bulgu satırı değişebilir (kurulum → kullanım); benchmark anahtarının konumlarını
+gerçek işlem satırlarına göre güncelle ve skoru önce/sonra **aynı anahtarla** karşılaştır.
+
+### PR #13 — tur 2: 4 bulgu, hepsi düzeltildi (hepsi kaçırılan açık)
+
+Şef kararı: tarayıcıda kaçırılan açık, yanlış alarmdan kötüdür. Doğrulamayı ada ya da yakındaki bir kontrole
+bakarak çıkarma; yalnızca açıkça modellenmiş doğrulayan API'lere güven.
+
+| # | Bulgu | Kök neden | Ders |
+|---|---|---|---|
+| 86 | `codec.loads(raw)` ya da kimlik fonksiyonu `verify_cookie(x): return x` akışı gizliyor | Sanitizer **ada** göre yazıldı (`$S.loads`, `verify*`) | Sanitizer yalnızca kimliği kanıtlanmış API olmalı: `itsdangerous.$CLS(...)` kurucusuna bağlanan `.loads/.unsign` (zincir ya da aynı kapsamda atama). `loads_unsafe` doğrulamaz |
+| 87 | `tempfile.*` sanitizer'ı `mktemp()`'i de temiz sayıyor | Tüm modül tek desenle aklandı | Sanitizer listesini API API yaz (mkstemp, mkdtemp, *TemporaryFile, TemporaryDirectory); güvensiz kardeşi (`mktemp`, `gettempdir`) **kaynak** yap |
+| 88 | `if compare_digest(...)` istisnası `else:` dalını ve ilgisiz karşılaştırmaları da kapsıyor | Karşılaştırma payload'a bağlanamıyor; Semgrep `if` aralığı `else:`'i içeriyor | Bir kontrolü veriyle ilişkilendiremiyorsan istisna yazma; mesajda belgele ("analist yanlış alarmı olarak işaretle"). `todoruleid` ile kabul edilen sınır aslında kaçırılan açıktı |
+| 89 | `if not compare_digest(...): return` sonrası her şey güvenilir sayılıyor | Aynı kök neden: başka bir başlığı karşılaştırıp çerezi ayrıştırmak da muaf | Erken çıkış kalıbı yalnızca "bir kontrol vardı" der, "bu veri doğrulandı" demez; negatif hedef olarak ilgisiz başlık karşılaştırması yaz |
+
+### PR #13 — tur 3: 2 bulgu, ikisi de düzeltildi (hepsi kaçırılan açık)
+
+| # | Bulgu | Kök neden | Ders |
+|---|---|---|---|
+| 90 | itsdangerous nesnesi kurulan değişken sonra başka nesneyle değiştirilince `.loads()` hâlâ doğrulanmış sayılıyor | `pattern-inside: $S = itsdangerous.$CLS(...) ...` yeniden atamayı görmüyor | Bir sanitizer'ı "daha önce şu atama vardı" kalıbına bağlama; değişkenin hâlâ o nesneyi gösterdiği kanıtlanamaz |
+| 91 | İmza anahtarı `request.cookies`'ten gelince istemci kendi oturumunu imzalayabiliyor, kural yine güvenli sayıyor | Doğrulamanın *anahtar kaynağı* modellenmedi | Üç tur aynı sınıf (ad → `compare_digest` → itsdangerous): **doğrulamayı desenle kanıtlayamıyorsan sanitizer yazma.** Kural sanitizer'sız; doğru imzalı akış analist yanlış alarmı (mesajda yazıyor) |
 
 ## PR #10 (2026-11-18) — tur 1 (`409767c`): 2 bulgu, ikisi de düzeltildi
 

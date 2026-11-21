@@ -147,7 +147,10 @@ class SemgrepRunner:
         timeout_sec: int,
         root: Path | None,
     ) -> dict[str, Any]:
-        args: list[str] = [exe, "scan", "--json", "--quiet"]
+        # `--jobs 1`: Semgrep's parallel mode silently dropped findings on large files and made the
+        # result set differ between identical runs (DVPWA, 2026-11-19), breaking `--no-llm`
+        # determinism. Single-job runs were complete and stable (~40% slower on PyGoat).
+        args: list[str] = [exe, "scan", "--json", "--quiet", "--jobs", "1"]
         for config in configs:
             args.extend(["--config", config])
         if not self._allow_network:

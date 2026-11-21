@@ -700,3 +700,26 @@ def test_retry_after_date_overflow_falls_back(monkeypatch: pytest.MonkeyPatch) -
     resp = httpx.Response(503, headers={"Retry-After": huge_offset}, request=req)
     exc = httpx.HTTPStatusError("503", request=req, response=resp)
     assert _retry_delay_seconds(0, exc) == 2.0
+
+
+def test_semgrep_runs_single_job_for_deterministic_results(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Semgrep's parallel mode silently dropped a finding on a large vendored file and made the
+    # finding count flap between runs (DVPWA, 2026-11-19); `--jobs 1` was stable and complete.
+    monkeypatch.setattr("shutil.which", lambda _: "/usr/bin/semgrep")
+    calls: list[list[str]] = []
+
+    def _fake_run(args: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        calls.append(args)
+        return subprocess.CompletedProcess(
+            args, 0, stdout=json.dumps({"results": [], "errors": []}), stderr=""
+        )
+
+    monkeypatch.setattr("subprocess.run", _fake_run)
+    target = tmp_path / "a.py"
+    target.write_text("x = 1\n", encoding="utf-8")
+    SemgrepRunner(allow_network=True).scan([target])
+    args = calls[-1]
+    assert args[args.index("--jobs") + 1] == "1"
+    assert args.index("--jobs") < args.index("--")  # an option, not a target

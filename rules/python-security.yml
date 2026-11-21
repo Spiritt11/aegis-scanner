@@ -125,8 +125,7 @@ rules:
       # (positional or `rule=`) has a `<...>` variable *and* contains the parameter's name.
       # Limitation: Semgrep cannot match `$PARAM` against the variable name exactly, so a name
       # that also appears elsewhere in the rule (`id` in `/id/<uid>`) is still treated as a source.
-      - &flask-view-required-param
-        patterns:
+      - patterns:
           - pattern-inside: |
               @$APP.$ROUTE(...)
               def $VIEW(..., $PARAM, ...):
@@ -138,8 +137,7 @@ rules:
               metavariable: $ROUTE
               regex: ^(route|get|post|put|patch|delete)$
           - pattern: $PARAM
-      - &flask-view-defaulted-url-param
-        patterns:
+      - patterns:
           - pattern-either:
               - pattern-inside: |
                   @$APP.$ROUTE($URL, ...)
@@ -187,8 +185,37 @@ rules:
           - pattern: flask.request.view_args
           - pattern: flask.request.get_json(...)
           - pattern: flask.request.get_data(...)
-      - *flask-view-required-param
-      - *flask-view-defaulted-url-param
+      - patterns:
+          - pattern-inside: |
+              @$APP.$ROUTE(...)
+              def $VIEW(..., $PARAM, ...):
+                  ...
+          - pattern-not-inside: |
+              def $VIEW(..., $PARAM=$DEFAULT, ...):
+                  ...
+          - metavariable-regex:
+              metavariable: $ROUTE
+              regex: ^(route|get|post|put|patch|delete)$
+          - pattern: $PARAM
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  @$APP.$ROUTE($URL, ...)
+                  def $VIEW(..., $PARAM=$DEFAULT, ...):
+                      ...
+              - pattern-inside: |
+                  @$APP.$ROUTE(..., rule=$URL, ...)
+                  def $VIEW(..., $PARAM=$DEFAULT, ...):
+                      ...
+          - metavariable-regex:
+              metavariable: $ROUTE
+              regex: ^(route|get|post|put|patch|delete)$
+          - metavariable-regex:
+              metavariable: $URL
+              regex: .*<[^>]+>
+          - metavariable-comparison:
+              comparison: str($PARAM) in str($URL)
+          - pattern: $PARAM
     pattern-sanitizers:
       - pattern: werkzeug.utils.secure_filename(...)
       - pattern: secure_filename(...)
@@ -321,8 +348,37 @@ rules:
     mode: taint
     pattern-sources:
       - pattern: flask.request
-      - *flask-view-required-param
-      - *flask-view-defaulted-url-param
+      - patterns:
+          - pattern-inside: |
+              @$APP.$ROUTE(...)
+              def $VIEW(..., $PARAM, ...):
+                  ...
+          - pattern-not-inside: |
+              def $VIEW(..., $PARAM=$DEFAULT, ...):
+                  ...
+          - metavariable-regex:
+              metavariable: $ROUTE
+              regex: ^(route|get|post|put|patch|delete)$
+          - pattern: $PARAM
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  @$APP.$ROUTE($URL, ...)
+                  def $VIEW(..., $PARAM=$DEFAULT, ...):
+                      ...
+              - pattern-inside: |
+                  @$APP.$ROUTE(..., rule=$URL, ...)
+                  def $VIEW(..., $PARAM=$DEFAULT, ...):
+                      ...
+          - metavariable-regex:
+              metavariable: $ROUTE
+              regex: ^(route|get|post|put|patch|delete)$
+          - metavariable-regex:
+              metavariable: $URL
+              regex: .*<[^>]+>
+          - metavariable-comparison:
+              comparison: str($PARAM) in str($URL)
+          - pattern: $PARAM
     pattern-sinks:
       - patterns:
           - pattern-either:
@@ -404,3 +460,239 @@ rules:
       - metavariable-regex:
           metavariable: $STORAGE
           regex: ^\w*Storage$
+
+  # --- Vulpy benchmark gaps (Flask/werkzeug, stdlib) -------------------------------------------
+  # The registry's `secure-set-cookie` only fires when the response comes from a local
+  # `make_response()`; Vulpy sets the session cookie on a response passed in as a parameter.
+  # Same CWE as the registry rule, so a call both rules flag is merged into one finding.
+  - id: aegis.python.flask.insecure-set-cookie
+    languages: [python]
+    severity: WARNING
+    message: >-
+      A cookie is set without both `secure=True` and `httponly=True`: it is sent over plain HTTP
+      and readable from JavaScript, so a network observer or any XSS can steal it (for a session
+      cookie, the whole account). Pass `secure=True, httponly=True` and a `samesite` value.
+    metadata:
+      cwe: "CWE-614: Sensitive Cookie in HTTPS Session Without 'Secure' Attribute"
+      owasp: "A05:2021 - Security Misconfiguration"
+    patterns:
+      # At least a key and a value: `CookieJar.set_cookie(cookie)` takes one Cookie object.
+      - pattern-either:
+          - pattern: $RESP.set_cookie($KEY, $VALUE, ...)
+          - pattern: $RESP.set_cookie($KEY, ..., value=$VALUE, ...)
+          - pattern: $RESP.set_cookie(..., key=$KEY, value=$VALUE, ...)
+      # Flags hidden in `**kwargs` cannot be judged here.
+      - pattern-not: $RESP.set_cookie(..., **$KWARGS)
+      # Clearing a cookie (empty value) exposes nothing.
+      - pattern-not: $RESP.set_cookie($K, "", ...)
+      - pattern-not: $RESP.set_cookie(..., value="", ...)
+      # Report only a flag that is missing or a literal false value. A non-literal flag
+      # (`secure=app.config[...]`, `secure=request.is_secure`) is a deployment decision.
+      # Positional `secure`/`httponly` are the 7th/8th werkzeug (and Django) parameters.
+      - pattern-either:
+          - patterns:
+              - pattern: $RESP.set_cookie(...)
+              - pattern-not: $RESP.set_cookie(..., secure=$S, ...)
+              - pattern-not: $RESP.set_cookie($K, $V, $MA, $EXP, $PATH, $DOM, $S, ...)
+          - patterns:
+              - pattern: $RESP.set_cookie(...)
+              - pattern-not: $RESP.set_cookie(..., httponly=$H, ...)
+              - pattern-not: $RESP.set_cookie($K, $V, $MA, $EXP, $PATH, $DOM, $S, $H, ...)
+          - patterns:
+              - pattern-either:
+                  - pattern: $RESP.set_cookie(..., secure=$OFF, ...)
+                  - pattern: $RESP.set_cookie(..., httponly=$OFF, ...)
+                  - pattern: $RESP.set_cookie($K, $V, $MA, $EXP, $PATH, $DOM, $OFF, ...)
+                  - pattern: $RESP.set_cookie($K, $V, $MA, $EXP, $PATH, $DOM, $S, $OFF, ...)
+              - metavariable-regex:
+                  metavariable: $OFF
+                  regex: ^(False|0|None)$
+
+  - id: aegis.python.security.weak-random-token
+    languages: [python]
+    severity: WARNING
+    message: >-
+      A token, key, password or session id is generated with the `random` module. Its Mersenne
+      Twister output is predictable: after observing enough values an attacker can reproduce
+      future tokens. Use `secrets.token_urlsafe()` / `secrets.token_hex()` /
+      `secrets.choice()` (or `random.SystemRandom()`).
+    metadata:
+      cwe: "CWE-338: Use of Cryptographically Weak Pseudo-Random Number Generator (PRNG)"
+      owasp: "A02:2021 - Cryptographic Failures"
+    patterns:
+      - pattern-either:
+          - pattern: $TOKEN = <... random.$FN(...) ...>
+          - pattern: "$TOKEN: $TYPE = <... random.$FN(...) ...>"
+          # A lambda is a callable (`sorted(xs, key=lambda _: random.random())`), not a secret.
+          - patterns:
+              - pattern: $CALL(..., $TOKEN=<... random.$FN(...) ...>, ...)
+              - pattern: $CALL(..., $TOKEN=$ARG, ...)
+              - metavariable-regex:
+                  metavariable: $ARG
+                  regex: ^(?!lambda\b)
+          - patterns:
+              - pattern-inside: |
+                  def $TOKEN(...):
+                    ...
+              - pattern: return <... random.$FN(...) ...>
+      # Picking one element of a collection is selection, not generation
+      # (`key = random.choice(list(mapping))`); joined or repeated picks still match.
+      - pattern-not: $TOKEN = random.choice(...)
+      - pattern-not: $TOKEN = random.sample(...)
+      - pattern-not: return random.choice(...)
+      - pattern-not: return random.sample(...)
+      - metavariable-regex:
+          metavariable: $FN
+          regex: ^(random|randint|randrange|getrandbits|randbytes|choice|choices|sample|uniform)$
+      # The *last* name segment (snake_case, UPPER_CASE or camelCase, optionally followed by an
+      # id/hex/... suffix and digits) must be a secret word, so `api_key`, `reset_token`,
+      # `sessionId`, `make_token`, `pin` and `OTP2` match while `key_count`, `session_timeout`,
+      # `tokenizer`, `spinner`, `pinned_version` or `monkey` do not.
+      - metavariable-regex:
+          metavariable: $TOKEN
+          regex: ^(?:.*[._])?(?i:tokens?|keys?|apikey|secret|password|passwd|pwd|otp|pins?|nonce|salt|csrf|sid|sessid|session|sessionid)(?:_(?i:id|hex|str|string|bytes|value|code))*\d*$|^.*[a-z0-9](?:Tokens?|TOKENS?|Keys?|KEYS?|ApiKey|APIKey|Secret|SECRET|Password|PASSWORD|Passwd|Pwd|Otp|OTP|Pins?|PINS?|Nonce|NONCE|Salt|SALT|Csrf|CSRF|Sid|SID|Session|SESSION)(?:Id|ID|Hex|Str|String|Bytes|Value|Code)*\d*$
+
+  - id: aegis.python.security.hardcoded-tmp-path
+    languages: [python]
+    severity: WARNING
+    message: >-
+      A fixed path under `/tmp` (or `/var/tmp`) is opened or created. Every local user can predict
+      it: they can read the file if it is world-readable, or create it (or a symlink) first to
+      redirect the write. Use `tempfile.mkstemp()` / `tempfile.NamedTemporaryFile()` /
+      `tempfile.mkdtemp()`, or a private application directory.
+    metadata:
+      cwe: "CWE-377: Insecure Temporary File"
+      owasp: "A01:2021 - Broken Access Control"
+    # Taint, so composed paths are followed: `"/tmp/" + name`, f-strings, `os.path.join("/tmp", x)`,
+    # `Path("/tmp") / name`, `.joinpath()`, a module-level `Path("/tmp/x")` opened in a function.
+    # Only real file system operations are sinks; building a path or `.exists()` is not reported.
+    mode: taint
+    pattern-sources:
+      # `/tmp`, `/var/tmp` or anything below them, but not `/tmpfiles` or `data/tmp`.
+      - patterns:
+          - pattern: '"$TMP"'
+          - metavariable-regex:
+              metavariable: $TMP
+              regex: ^/(?:var/)?tmp(?:/.*)?$
+      # `mktemp()` only returns a free name (another user can create it first), and
+      # `gettempdir()` is the shared directory itself: both are as predictable as "/tmp/x".
+      - pattern: tempfile.mktemp(...)
+      - pattern: tempfile.gettempdir()
+      - pattern: tempfile.gettempdirb()
+    pattern-sanitizers:
+      # Only APIs that atomically create a private file or directory make the result safe
+      # (`mkstemp(dir="/tmp")`); `mktemp` and `gettempdir` are deliberately not listed.
+      - patterns:
+          - pattern: tempfile.$SAFE(...)
+          - metavariable-regex:
+              metavariable: $SAFE
+              regex: ^(mkstemp|mkdtemp|NamedTemporaryFile|TemporaryFile|SpooledTemporaryFile|TemporaryDirectory)$
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: open($PATH, ...)
+              - pattern: open(..., file=$PATH, ...)
+              - pattern: io.open($PATH, ...)
+              - pattern: io.open(..., file=$PATH, ...)
+              - pattern: codecs.open($PATH, ...)
+              - pattern: codecs.open(..., filename=$PATH, ...)
+              - pattern: os.open($PATH, ...)
+              - pattern: os.open(..., path=$PATH, ...)
+              - pattern: os.mkdir($PATH, ...)
+              - pattern: os.mkdir(..., path=$PATH, ...)
+              - pattern: os.makedirs($PATH, ...)
+              - pattern: os.makedirs(..., name=$PATH, ...)
+              - pattern: os.mkfifo($PATH, ...)
+              - pattern: os.mkfifo(..., path=$PATH, ...)
+              - pattern: $PATH.open(...)
+              - pattern: $PATH.write_text(...)
+              - pattern: $PATH.write_bytes(...)
+              - pattern: $PATH.mkdir(...)
+              - pattern: $PATH.touch(...)
+              - patterns:
+                  - pattern-either:
+                      - pattern: shutil.$COPY($SRC, $PATH, ...)
+                      - pattern: shutil.$COPY(..., dst=$PATH, ...)
+                  - metavariable-regex:
+                      metavariable: $COPY
+                      regex: ^(copy|copy2|copyfile|copytree|move)$
+              # Writers (Pillow, Matplotlib, pandas) by position or by their real parameter name.
+              - patterns:
+                  - pattern: $OBJ.$SAVE($PATH, ...)
+                  - metavariable-regex:
+                      metavariable: $SAVE
+                      regex: ^(save|savefig|to_csv|to_json|to_pickle|to_parquet|to_excel|to_hdf)$
+              - patterns:
+                  - pattern: $OBJ.$SAVE(..., $KW=$PATH, ...)
+                  - metavariable-regex:
+                      metavariable: $SAVE
+                      regex: ^(save|savefig|to_csv|to_json|to_pickle|to_parquet|to_excel|to_hdf)$
+                  - metavariable-regex:
+                      metavariable: $KW
+                      regex: ^(fp|fname|path|path_or_buf|excel_writer)$
+          - focus-metavariable: $PATH
+
+  - id: aegis.python.sqlite.trace-callback-logs-queries
+    languages: [python]
+    severity: WARNING
+    message: >-
+      `set_trace_callback()` sends every executed SQL statement to stdout or a log, with its
+      bound values expanded: passwords, tokens and personal data end up in log files. Remove the
+      trace callback outside local debugging, or log only statement types.
+    metadata:
+      cwe: "CWE-532: Insertion of Sensitive Information into Log File"
+      owasp: "A09:2021 - Security Logging and Monitoring Failures"
+    patterns:
+      - pattern-either:
+          - pattern: $CONN.set_trace_callback($CB)
+          - pattern: $CONN.set_trace_callback(trace_callback=$CB)
+      - metavariable-pattern:
+          metavariable: $CB
+          pattern-either:
+            - pattern: print
+            - pattern: "lambda $Q: print(...)"
+            - patterns:
+                - pattern-either:
+                    - pattern: $LOG.$LEVEL
+                    - pattern: "lambda $Q: $LOG.$LEVEL(...)"
+                - metavariable-regex:
+                    metavariable: $LEVEL
+                    regex: ^(debug|info|warning|warn|error|critical|exception|log)$
+
+  - id: aegis.python.security.unsigned-cookie-session
+    languages: [python]
+    severity: ERROR
+    message: >-
+      A cookie value is base64-decoded and parsed as JSON without any signature check, so the
+      client can write any session content it likes (e.g. another `username`) and is trusted on
+      the next request. Use the framework's signed session (`flask.session`, `itsdangerous`).
+      Signature checks are not modelled (manual HMAC, itsdangerous); if one verifies this payload
+      with a server-side key, mark the finding as an analyst false positive.
+    metadata:
+      cwe: "CWE-565: Reliance on Cookies without Validation and Integrity Checking"
+      owasp: "A08:2021 - Software and Data Integrity Failures"
+    # Two taint labels: a request cookie (COOKIE) that is base64-decoded (DECODED) and then
+    # parsed as JSON, also through intermediate variables (`raw = b64decode(c); json.loads(raw)`).
+    mode: taint
+    pattern-sources:
+      # Any request object (Flask, werkzeug, Django, aiohttp), also one passed in as a parameter.
+      - label: COOKIE
+        pattern-either:
+          - pattern: $REQUEST.cookies
+          - pattern: $REQUEST.COOKIES
+      - label: DECODED
+        requires: COOKIE
+        patterns:
+          - pattern: base64.$DECODE(...)
+          - metavariable-regex:
+              metavariable: $DECODE
+              regex: ^(b64decode|urlsafe_b64decode|standard_b64decode|b32decode|b16decode|decodebytes)$
+    # No sanitizer on purpose (Qodo PR #13, rounds 2-3): names (`verify_cookie()`), nearby
+    # `compare_digest` checks and even itsdangerous calls cannot be proven to verify *this*
+    # payload with a server key (a reassigned signer or a client-supplied key defeats them).
+    # Correctly signed flows are therefore reported too and are analyst false positives.
+    pattern-sinks:
+      - requires: DECODED
+        patterns:
+          - pattern: json.loads($DATA, ...)
+          - focus-metavariable: $DATA
