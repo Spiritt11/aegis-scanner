@@ -192,3 +192,21 @@ ara değişken üzerinden imzasız base64 JSON oturum çerezi); DVPWA 5/5, 17.
 Qodo tur 2 (4 kaçırma): Vulpy 11/14 (35, değişmedi), `good/` 23, PyGoat 17/18, 106 (+1 gerçek, düşük etki:
 `challenge/views.py` 296, `gettempdir()` altında kullanıcı adıyla tahmin edilebilir kilit dosyası `"w"` ile açılıyor),
 DVPWA 5/5, 17; her tarama iki kez, aynı.
+
+## 2026-11-21 (8) — vulpy online triage ve `aegis_exposure` (v0.2.0 → `feat/exposure-metadata`)
+
+`gemini-3.5-flash-lite`, `--jobs 1`, `--no-cache`; tek çalıştırma (model varyansı var). Anahtar maddelerde en iyi karar:
+
+| | v0.2.0 | `aegis_exposure` sonrası |
+|---|---|---|
+| vulpy `bad/`: 11 bulunan maddede `true_positive` | 6 (5 `uncertain`, 0 FP) | **9** (2 `uncertain`, 0 FP) |
+| vulpy `bad/`: tüm bulgular TP / uncertain | 7 / 25 | 23 / 8 |
+| vulpy `good/`: tüm bulgular TP / uncertain / FP | 6 / 17 / 0 | 19 / 3 / 0 |
+| vulpy `good/`: gerçek 2 FP (`libuser.py:61`, yalnızca sabitlerle çağrılan SQL) | 1 TP + 1 uncertain | **2 TP** (varyans: LLM parametreyi kaynak saydı) |
+| DVPWA: anahtar maddelerde TP | 5/5 | 5/5 |
+
+- v0.2.0'da `uncertain` kararlarının neredeyse hepsinde LLM `true_positive` demişti; kural 8 düşürmüştü. Etiketli kurallar
+  (SQL iz loglama, `/tmp`, zayıf rastgele token) ve CWE-319 HTTP artık TP; `unsigned-session` (etiketsiz, kaynak gerekir)
+  `uncertain` kaldı. `sqli-chpasswd` TP → uncertain: registry kuralı, değişiklik dışı (varyans).
+- **Yanlış alarm ayıklama çözülmedi:** LLM yalnızca bir dosyanın bağlamını görüyor; fonksiyonun yalnızca sabitlerle
+  çağrıldığını bilemiyor. Çağıranları bağlama eklemek ayrı bir iş (NEXT.md).

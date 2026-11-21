@@ -12,7 +12,14 @@ from pydantic import ValidationError
 
 from aegis.domain.enums import Severity, SeverityAdjustment, TriageStatus, Verdict
 from aegis.domain.errors import EnrichmentError
-from aegis.domain.models import Evidence, Finding, FindingMetadata, Location, TriageVerdict
+from aegis.domain.models import (
+    EXPOSURE_FLAGGED_LINE,
+    Evidence,
+    Finding,
+    FindingMetadata,
+    Location,
+    TriageVerdict,
+)
 from aegis.enrich.budget import BudgetGuard
 from aegis.enrich.llm import LLMClient
 from aegis.enrich.redact import redact
@@ -44,7 +51,8 @@ _SYSTEM_PROMPT = (
     'line as kind "source", or use uncertain if no such entry point is visible. Exception: when '
     "the flagged line is itself the exposure (debug mode enabled, CWE-489 / CWE-215; a "
     "hardcoded credential or secret, CWE-798; or an insecure security setting such as "
-    "autoescape=False, a session cookie without HttpOnly/Secure, or MD5/SHA-1 password hashing), "
+    "autoescape=False, a session cookie without HttpOnly/Secure, or MD5/SHA-1 password hashing; "
+    "or any finding listed with `exposure: flagged-line`), "
     'cite the flagged line as kind "sink"; no separate source is needed. In evidence, '
     "use the exact file path shown after `- file:`.\n"
     '9. If your rationale depends on an unverified condition ("if the file is untrusted", '
@@ -60,7 +68,7 @@ _SYSTEM_PROMPT = (
 # Bump when post-parse enforcement in `triage_finding` changes (code, not prompt text).
 # Prompt text, the user-prompt template, the response schema and the language are covered
 # automatically by `triage_prompt_version`, which hashes a full rendered prompt.
-_TRIAGE_POLICY_TAG = "policy-10"
+_TRIAGE_POLICY_TAG = "policy-11"
 
 # Debug-mode findings, where the flagged line is itself the exposure (no attacker data flow
 # exists), e.g. a Flask/Django app started with debug mode on. Both the CWE and a `debug` token in
@@ -89,6 +97,8 @@ _SETTING_RULES: tuple[tuple[frozenset[str], re.Pattern[str]], ...] = (
         frozenset({"CWE-614", "CWE-1004"}),
         re.compile(r"(?:^|[-_])(?:cookie|httponly)(?:[-_]|$)", re.IGNORECASE),
     ),
+    # Cleartext transport (registry `request-with-http`): the http:// call is the exposure.
+    (frozenset({"CWE-319"}), re.compile(r"(?:^|[-_])http(?:[-_]|$)", re.IGNORECASE)),
     (
         frozenset({"CWE-327", "CWE-328", "CWE-916"}),
         re.compile(r"(?:^|[-_])(?:password|passwd)(?:[-_]|$)", re.IGNORECASE),
@@ -191,6 +201,13 @@ def _is_insecure_setting_finding(finding: Finding) -> bool:
 
 
 def _flagged_line_is_exposure(finding: Finding) -> bool:
+    """True when the flagged line itself is the weakness.
+
+    Bundled rules declare it explicitly (`metadata.aegis_exposure: flagged-line`); registry rules,
+    which cannot carry that key, fall back to the narrow CWE + rule-name heuristics below.
+    """
+    if finding.exposure == EXPOSURE_FLAGGED_LINE:
+        return True
     return (
         _is_debug_mode_finding(finding)
         or _is_hardcoded_credential_finding(finding)
@@ -290,6 +307,12 @@ def build_triage_prompts(
     lang_instruction = "\nWrite 'rationale' and 'remediation' in Turkish.\n" if lang == "tr" else ""
     safe_runtime = _neutralize_delimiters(redact(runtime_info)) if runtime_info else ""
     runtime_line = f"- project_runtime: {safe_runtime}\n" if safe_runtime else ""
+    # Trusted header (from Aegis's rule metadata), outside the untrusted code block.
+    exposure_line = (
+        f"- exposure: {EXPOSURE_FLAGGED_LINE}\n"
+        if finding.exposure == EXPOSURE_FLAGGED_LINE
+        else ""
+    )
 
     loc = finding.location
     user_prompt = (
@@ -298,6 +321,7 @@ def build_triage_prompts(
         f"- severity: {finding.severity.value}\n"
         f"- cwe: {finding.cwe or 'unknown'}\n"
         f"- file: {loc.file}:{loc.start_line}-{loc.end_line}\n"
+        f"{exposure_line}"
         f"{lang_instruction}\n"
         f"<untrusted_code>\n"
         f"- message: {safe_message}\n"
@@ -320,6 +344,7 @@ _VERSION_PROBE = Finding(
     message="probe",
     metadata=FindingMetadata(semgrep_version="probe", scanned_at="probe", repo_id="probe"),
     cwe="CWE-0",
+    exposure=EXPOSURE_FLAGGED_LINE,  # every optional prompt block on, so its template is hashed
 )
 
 
@@ -421,7 +446,7 @@ async def triage_finding(
         # in its (rejected) true_positive claim, so cap it below the confirmation threshold.
         verdict = Verdict.UNCERTAIN
         confidence = min(confidence, min_confidence)
-        if _is_debug_mode_finding(finding):
+        if _is_debug_mode_finding(finding) or finding.exposure == EXPOSURE_FLAGGED_LINE:
             note = _NO_FLAGGED_LINE_NOTE
         elif _is_hardcoded_credential_finding(finding):
             note = _NO_CREDENTIAL_LINE_NOTE

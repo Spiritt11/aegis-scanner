@@ -299,3 +299,16 @@ def test_triage_with_pending_findings_still_requires_network(tmp_path: Path) -> 
             store=DecisionStore(tmp_path / ".aegis" / "chroma", enabled=False),
             audit_log=AuditLog(tmp_path / ".aegis" / "audit"),
         )
+
+
+def test_exposure_survives_the_json_report_round_trip(tmp_path: Path) -> None:
+    import dataclasses
+
+    from aegis.app.triage_pipeline import _load_scan_result
+
+    report_path = _write_initial_report(tmp_path)
+    loaded = _load_scan_result(report_path)
+    loaded.findings[0] = dataclasses.replace(loaded.findings[0], exposure="flagged-line")
+    report_path.write_text(render_report(loaded, ReportFormat.JSON), encoding="utf-8")
+    again = _load_scan_result(report_path)
+    assert [f.exposure for f in again.findings] == ["flagged-line", None]

@@ -98,3 +98,37 @@ def test_source_compiles_without_warnings() -> None:
         with warnings.catch_warnings():
             warnings.simplefilter("error")
             compile(path.read_text(encoding="utf-8"), str(path), "exec")
+
+
+_FLAGGED_LINE_RULES = (
+    "aegis.python.sqlite.trace-callback-logs-queries",
+    "aegis.python.security.hardcoded-tmp-path",
+    "aegis.python.security.weak-random-token",
+    "aegis.python.security.weak-hash-token",
+    "aegis.python.flask.insecure-set-cookie",
+    "aegis.python.aiohttp.debug-enabled",
+    "aegis.python.aiohttp.jinja2-autoescape-disabled",
+    "aegis.python.aiohttp.session-cookie-not-httponly",
+    "aegis.python.django.hardcoded-secret-key",
+    "aegis.python.django.debug-enabled",
+)
+
+
+def _rule_blocks() -> dict[str, str]:
+    text = (ROOT / "rules" / "python-security.yml").read_text(encoding="utf-8")
+    parts = text.split("\n  - id: ")[1:]
+    return {p.split("\n", 1)[0].strip(): p for p in parts}
+
+
+def test_flagged_line_rules_declare_their_exposure() -> None:
+    blocks = _rule_blocks()
+    for rule_id in _FLAGGED_LINE_RULES:
+        assert "aegis_exposure: flagged-line" in blocks[rule_id], rule_id
+    # Rules whose risk needs attacker input must not carry it.
+    for rule_id in (
+        "aegis.python.security.os-system-non-literal",
+        "aegis.python.xml.external-entities-enabled",
+        "aegis.python.security.unsigned-cookie-session",
+        "aegis.python.flask.request-data-file-path",
+    ):
+        assert "aegis_exposure" not in blocks[rule_id], rule_id

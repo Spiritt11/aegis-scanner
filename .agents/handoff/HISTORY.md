@@ -292,4 +292,14 @@ PR #1 (`full-review`) yalnızca Qodo'ya tüm kodu inceletmek için açılıp kap
 - Sahibinin isteğiyle ("1. aşamayı yap ve dur"): `release/v0.2.0` — sürüm `pyproject`/`__version__`/rapor varsayılanında
   0.2.0, sürüm tutarlılığı testi, CHANGELOG `[0.2.0] - 2026-11-21`, API.md örneği, handoff. PR → Qodo → merge → tag +
   GitHub release.
+- v0.2.0 tag + GitHub release yayımlandı (PR #14 merge `fef4c75`; Qodo tur 1: 1 doküman bulgusu — STATE'te anlık
+  "açık PR yok" iddiası; tur 2: 0). Sürüm dalı silindi.
+
+### 2026-11-21 — şef — 2. aşama: vulpy online triage; `aegis_exposure` (`feat/exposure-metadata`)
+- Sahibinin isteğiyle ("2. aşamaya da geç", sonra "kaydet ve kalıcı çözümü yap"): vulpy online (FIELD_TESTS.md (8)):
+  `bad/` 6/11 TP; `uncertain`'ların neredeyse hepsi kural 8 düşürmesi (4. kez aynı sınıf). Kalıcı çözüm: kural metadata'sı
+  `aegis_exposure: flagged-line` → `Finding.exposure` (JSON raporda, `aegis triage` yüklemesinde korunuyor) → prompt'un
+  güvenilir başlığında + kural 8 istisnası; 10 Aegis kuralında; CWE-319 HTTP registry sezgisine eklendi; `policy-11`.
+- Sonuç: `bad/` 9/11 TP, DVPWA 5/5; `good/` 2 FP hâlâ TP (bağlam tek dosya — NEXT.md, onay gerekir). LLM'siz skorlar
+  aynı ve deterministik. 254 test (9 yeni test eski kodda FAIL).
 

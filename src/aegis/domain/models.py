@@ -16,6 +16,13 @@ from aegis.domain.enums import (
 ANALYST_MODEL_ID = "analyst"
 """`TriageVerdict.model_id` marker for human analyst overrides."""
 
+EXPOSURE_FLAGGED_LINE = "flagged-line"
+"""`Finding.exposure`: the flagged line itself is the weakness (no attacker source to cite).
+
+Declared by a rule's `metadata.aegis_exposure`. It only lets a cited true_positive stand without
+a separate source; it never suppresses or lowers a finding.
+"""
+
 
 def compute_fingerprint(
     rule_id: str,
@@ -123,6 +130,7 @@ class Finding:
     evidence: tuple[Evidence, ...] = ()
     triage: TriageVerdict = field(default_factory=TriageVerdict.skipped)
     schema_version: str = "1"
+    exposure: str | None = None
 
     def sort_key(self) -> tuple[str, int, str, str]:
         """Deterministic sort key per ARCHITECTURE.md §5.1."""

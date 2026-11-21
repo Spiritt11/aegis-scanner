@@ -15,6 +15,7 @@ from aegis.domain.enums import ScanMode, Severity, SeverityAdjustment, TriageSta
 from aegis.domain.errors import ConfigError, EnrichmentError, TargetError
 from aegis.domain.models import (
     ANALYST_MODEL_ID,
+    EXPOSURE_FLAGGED_LINE,
     BudgetSummary,
     Evidence,
     Finding,
@@ -85,6 +86,11 @@ def _load_scan_result(report_path: Path) -> ScanResult:
                     severity=Severity(item["severity"]),
                     cwe=item.get("cwe"),
                     owasp=item.get("owasp"),
+                    exposure=(
+                        EXPOSURE_FLAGGED_LINE
+                        if item.get("exposure") == EXPOSURE_FLAGGED_LINE
+                        else None
+                    ),
                     language=str(item.get("language", "unknown")),
                     location=Location(
                         file=str(loc_raw["file"]),

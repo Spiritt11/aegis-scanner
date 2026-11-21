@@ -40,6 +40,7 @@ def finding_to_dict(finding: Finding) -> dict[str, Any]:
         "severity": finding.severity.value,
         "cwe": finding.cwe,
         "owasp": finding.owasp,
+        "exposure": finding.exposure,
         "language": finding.language,
         "location": {
             "file": finding.location.file,

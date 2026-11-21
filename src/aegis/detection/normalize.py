@@ -8,6 +8,7 @@ from typing import Any
 
 from aegis.domain.enums import Severity
 from aegis.domain.models import (
+    EXPOSURE_FLAGGED_LINE,
     Evidence,
     Finding,
     FindingMetadata,
@@ -197,6 +198,11 @@ def normalize_semgrep_results(
         meta_dict = meta if isinstance(meta, dict) else {}
         cwe = _extract_first_str(meta_dict.get("cwe"))
         owasp = _extract_first_str(meta_dict.get("owasp"))
+        exposure = (
+            EXPOSURE_FLAGGED_LINE
+            if meta_dict.get("aegis_exposure") == EXPOSURE_FLAGGED_LINE
+            else None
+        )
         title = str(meta_dict.get("shortDescription") or message.splitlines()[0])[:160]
 
         ext = Path(rel_file).suffix.lower()
@@ -215,6 +221,7 @@ def normalize_semgrep_results(
                 else _map_severity(extra)
             ),
             cwe=cwe,
+            exposure=exposure,
             owasp=owasp,
             language=language,
             location=Location(

@@ -4,9 +4,11 @@
 
 ## B0 — Sıradaki (şef önerisi, 2026-11-21; sahibine sorulacak)
 1. ~~`v0.2.0` sürümü~~ — **YAPILDI 2026-11-21**.
-2. vulpy online triage: `bad/` 11 anahtar maddede karar doğruluğu ve `good/` sürümündeki 2 yanlış alarmın LLM tarafından
-   `false_positive` olarak ayıklanıp ayıklanmadığı (~$0.05).
+2. ~~vulpy online triage~~ — **YAPILDI 2026-11-21** (FIELD_TESTS.md (8)); bulgusu `aegis_exposure` ile düzeltildi.
 3. JS/TS benchmark'ı (ör. OWASP NodeGoat): üç benchmark da Python; JS/TS kapsamı hiç ölçülmedi.
+4. (2026-11-21) Yanlış alarm ayıklama: vulpy `good/` 2 FP'yi LLM `true_positive` dedi — bağlam tek dosya; işaretli
+   fonksiyonun çağıranlarını (aynı repoda, `ast` ile, sınırlı) bağlama eklemek ölçülebilir bir deney. **Onay gerekir**
+   (bağlam/prompt tasarımı değişikliği).
 
 ## B1 — Benchmark'tan çıkan sıradaki adaylar (PyGoat 17/18)
 - SSTI (dosyaya yazılıp render edilen şablon) — fonksiyonlar arası akış; Semgrep ile zor.

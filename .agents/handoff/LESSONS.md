@@ -21,6 +21,16 @@ ruff/mypy/testler yakalamadı. Bu hatalardan çıkan *türler* kontrol listesi o
    (kilit, event loop, iptal, sıralama) en çok hata çıkan alan; tasarımı baştan düşün.
 4. **Her yeni seçenek için dokümanları güncelle:** `aegis.toml.example`, `docs/API.md`, `CHANGELOG.md`.
 
+## Ölçümden çıkan dersler (2026-11-21, vulpy online)
+
+- **Sezgiyi açık bilgiyle değiştir.** "İşaretli satır açığın kendisi" sınıfı dört kez CWE + kural adı sezgisiyle
+  yamandı (debug → kimlik bilgisi → güvensiz ayar → loglama/`/tmp`/HTTP). Kalıcı çözüm, kuralı yazan kişinin bildiği
+  bilgiyi kurala yazmak oldu (`metadata.aegis_exposure: flagged-line`); sezgi yalnızca metadata taşıyamayan registry
+  kuralları için kaldı. Prompt'a koşullu bir satır eklerken sürüm örneğini (`_VERSION_PROBE`) o satırı içerecek şekilde
+  güncelle (madde 10).
+- **LLM tek başına fazla iyimser.** `uncertain` kararlarının neredeyse hepsinde LLM `true_positive` demişti; yanlış
+  alarmlara da (`good/`) TP dedi. Kural 8 tek güvenlik ağı; gevşetirken yalnızca kanıtlanabilir sınıfları gevşet.
+
 ## Ölçümden çıkan dersler (2026-11-19, DVPWA)
 
 - **"İşaretli satır açığın kendisi" sınıfı üçüncü kez yamalandı** (debug → kimlik bilgisi → güvensiz ayar). Her biri

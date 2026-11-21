@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Rule metadata `aegis_exposure: flagged-line` marks bundled rules whose flagged line *is* the weakness: SQL-trace logging, hardcoded `/tmp` path, weak random/hash tokens, cookie/debug/autoescape settings, Django settings (10 rules). It is carried to the finding (`exposure` in the JSON report, preserved by `aegis triage`) and shown to the LLM in the trusted prompt header; rule 8 then accepts evidence citing the flagged line instead of an attacker source. It never suppresses or lowers a finding. Rules whose risk needs attacker input (command injection, XXE, unsigned sessions, request-data paths) do not carry it. Policy `policy-11`; cached verdicts are re-triaged.
+
+### Fixed
+- Cleartext-HTTP findings (registry `request-with-http`, CWE-319) are kept as `true_positive` when the flagged call is cited, like other insecure settings.
+
 ## [0.2.0] - 2026-11-21
 
 Detection measured against three intentionally vulnerable apps (`benchmarks/`): PyGoat 12/18 → 17/18, DVPWA 2/5 → 5/5, Vulpy 6/14 → 11/14 (`--no-llm`); online triage on PyGoat 16/17 and DVPWA 5/5 answer-key items `true_positive`. Deterministic, secret-safe LLM context and Semgrep runs.
