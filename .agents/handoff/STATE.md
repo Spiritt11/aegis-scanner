@@ -1,24 +1,18 @@
 # Şu anki durum
 
-> Son güncelleme: **2026-11-19** (şef). Her oturum sonunda baştan güncellenir.
+> Son güncelleme: **2026-11-21** (şef). Her oturum sonunda baştan güncellenir.
 
 ## Kapsam kararı (güncel: 2026-11-18, D9)
 **Proje devam ediyor; ölçerek ilerleniyor.** Tespit/rapor iyileştirmeleri benchmark skoruyla (`benchmarks/`,
 `scripts/bench_score.py`) yapılır; oturum başına bir PR. Büyük yeni özellikler hâlâ onay ister. (DECISIONS.md D9)
 
 ## Tek cümlede
-**v0.1.0 yayımlandı (2026-11-17); proje D9 ile devam ediyor — tespit iyileştirmeleri benchmark skoruyla ölçülüyor.**
-2026-11-18: iki saha denemesinin düzeltmeleri **`main`'de** — PR #5 (debug-mode kararı, Flask upload kuralı) ve
-PR #6 (güven sınırı, uyumluluk kuralları `info`, `info` LLM'e gitmiyor, `getattr`/dosya yolu Flask kuralları,
-`auto` + Aegis kuralları, yerel yol sızıntıları) PR #7 (`os.system` kuralı) ve PR #8 (bundled ↔ registry kopya bulgularını
-birleştirme) ve PR #9 (PyGoat benchmark, 6 kural, `paths:` filtresi) **`main`'de** (`fea3cc0`). PyGoat tespit
-skoru 17/18 (%94). PR #10 (kimlik bilgisi istisnası, 5xx/`Retry-After` dayanıklılığı) de **`main`'de** (`085b8dc`);
-online PyGoat triage: anahtar maddelerde 16/17 `true_positive`. 2026-11-19: PR #11 (handoff) `main`'de; DVPWA benchmark
-(`benchmarks/dvpwa.json`), 3 aiohttp kuralı, güvensiz ayar istisnası (`policy-10`) ve bağlam karakter sınırı
-**`main`'de** (PR #12, `7f87d4e`). DVPWA tespit 5/5, online TP 5/5. vulpy benchmark + 5 kural + `--jobs 1`
-(determinizm) + `rules validate --strict` düzeltmesi `feat/vulpy-rules` dalında / PR'da. vulpy 11/14. Bekleyen karar: D-P4.
-Oturumlar: **ajan_1** (uygulayıcı, tek yazar), **şef** (koordinatör/doğrulayıcı, ayrı klon). Henüz yeni sürüm (tag) yok;
-değişiklikler CHANGELOG `[Unreleased]` altında.
+**v0.2.0 (2026-11-21): tespit üç kasıtlı açıklı uygulamayla ölçülüyor — PyGoat 17/18, DVPWA 5/5, vulpy 11/14
+(`--no-llm`); online triage PyGoat 16/17, DVPWA 5/5 anahtar maddede `true_positive`.** v0.1.0'dan beri PR #5–#13
+`main`'de (ayrıntı: CHANGELOG `[0.2.0]`, HISTORY). Sürüm `release/v0.2.0` PR'ı ile çıkarıldı (merge sonrası tag +
+GitHub release). Güncel PR/dal/tag durumu için `gh pr list`, `git branch -a`, `git tag` (bu metin o PR açıkken yazıldı).
+Bekleyen karar: D-P4 (Google faturalandırması). Sıradaki işler: NEXT.md (vulpy online triage, JS/TS benchmark).
+Oturum adları: **şef** (koordinatör/doğrulayıcı); uygulayıcı gerektiğinde **ajan_1** (ayrı worktree'de alt ajan).
 
 ## Repo ve dal
 - GitHub: `Spiritt11/aegis-scanner` (remote `origin`), varsayılan dal `main`.
@@ -26,9 +20,9 @@ değişiklikler CHANGELOG `[Unreleased]` altında.
   `gh pr list --state all --limit 5`, `git tag`. Bu dosyadaki bilgi yazıldığı anın görüntüsüdür.
 - 2026-11-17: PR #2 ve PR #3 merge edildi; `v0.1.0` tag'i ve GitHub release'i release PR'ı ile çıkarıldı.
 
-## Kalite durumu (v0.1.0)
+## Kalite durumu (v0.2.0)
 - `scripts/lint.sh`: ruff + `mypy --strict` + import-linter → temiz.
-- `scripts/test.sh`: 244 test (`feat/vulpy-rules`, 2026-11-19); CI 3.11–3.15 + dogfood yeşil. CI (3.11–3.15 + dogfood) PR #6'da yeşil.
+- `scripts/test.sh`: 245 test (`main`, v0.2.0, 2026-11-21); CI 3.11–3.15 + dogfood yeşil. CI (3.11–3.15 + dogfood) PR #6'da yeşil.
 - Qodo: PR #3'teki 17 bulgunun hepsi resolved. PR #5 tur 1: 5 bulgu düzeltildi. PR #6 tur 1: 4 düzeltildi + 1 yanlış alarm; tur 2: 2 düzeltildi; son commit `7795b41` 0 bulgu, 7/7 thread resolved. PR #7: ilk turda 0 bulgu. PR #8 tur 1: 1 bulgu düzeltildi; `2a4b506` 0 bulgu. PR #9: iç inceleme 1 + Qodo 7 bulgu düzeltildi; `a4645d4` 0 bulgu → merge. PR #10: şef 1 + Qodo 3 bulgu düzeltildi; `68c80d6` 0 bulgu → merge.
 - Triage ölçümü (`scripts/triage_eval.py`, `gemini-3.5-flash-lite`): 14/14 (2026-11-18).
 
