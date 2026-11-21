@@ -2,6 +2,12 @@
 
 > **2026-11-18 (D9): proje devam ediyor, benchmark skoruyla ölçerek.** Oturum başına bir PR.
 
+## B0 — Sıradaki (şef önerisi, 2026-11-21; sahibine sorulacak)
+1. ~~`v0.2.0` sürümü~~ — **YAPILDI 2026-11-21**.
+2. vulpy online triage: `bad/` 11 anahtar maddede karar doğruluğu ve `good/` sürümündeki 2 yanlış alarmın LLM tarafından
+   `false_positive` olarak ayıklanıp ayıklanmadığı (~$0.05).
+3. JS/TS benchmark'ı (ör. OWASP NodeGoat): üç benchmark da Python; JS/TS kapsamı hiç ölçülmedi.
+
 ## B1 — Benchmark'tan çıkan sıradaki adaylar (PyGoat 17/18)
 - SSTI (dosyaya yazılıp render edilen şablon) — fonksiyonlar arası akış; Semgrep ile zor.
 - HTML şablonlarında `|safe` / `autoescape false` (XSS) — Aegis `.html` taramıyor; dil desteği gerekir (onay).

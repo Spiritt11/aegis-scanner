@@ -282,4 +282,14 @@ PR #1 (`full-review`) yalnızca Qodo'ya tüm kodu inceletmek için açılıp kap
 - Qodo tur 4 (`bb49a7e`): 1 doğruluk bulgusu — `good/` yanlış alarm iddiası sanitizer kaldırılmadan önce ölçülmüştü.
   Yeniden ölçüldü (eski commit geçici worktree'de): `good/` bulgu kümesi önce/sonra birebir aynı (23), bu kuraldan 0
   bulgu (Fernet). CHANGELOG ve PR açıklamasına açıkça yazıldı.
+- Qodo tur 5 (`1735c17`): 0 bulgu, 16/16 thread, CI 6/6 → sahibinin talimatıyla ("temiz çıkarsa merge et ve dur")
+  **PR #13 merge** (`e5b735b`, 2026-11-21).
+
+### 2026-11-21 — şef — Temizlik ve v0.2.0
+- Sahibinin isteğiyle ("temizle"): `feat/dvpwa-benchmark`, `feat/vulpy-rules`, `fix/os-system-rule`,
+  `docs/handoff-2026-11-18` (hepsi tamamen `main`'de, kontrol edildi) yerel/uzak silindi; `~/aegis-bench/wt-vulpy`
+  worktree'si ve vulpy anahtar taslağı silindi. `~/aegis-bench` altında pygoat/dvpwa/vulpy/verify bırakıldı.
+- Sahibinin isteğiyle ("1. aşamayı yap ve dur"): `release/v0.2.0` — sürüm `pyproject`/`__version__`/rapor varsayılanında
+  0.2.0, sürüm tutarlılığı testi, CHANGELOG `[0.2.0] - 2026-11-21`, API.md örneği, handoff. PR → Qodo → merge → tag +
+  GitHub release.
 

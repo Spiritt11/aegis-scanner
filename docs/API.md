@@ -142,7 +142,7 @@ yalnızca analist override'ı (`model_id: "analyst"`) bu bulguları `--fail-on` 
 ```json
 {
   "schema_version": "1",
-  "tool": {"name": "aegis", "version": "0.1.0"},
+  "tool": {"name": "aegis", "version": "0.2.0"},
   "run": {
     "started_at": "2026-11-14T21:39:00Z",
     "duration_ms": 8123,

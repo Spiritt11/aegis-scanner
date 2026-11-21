@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
+from aegis import __version__
 from aegis.cli import app
 from aegis.domain.enums import ScanMode, Severity
 from aegis.domain.errors import ScannerError
@@ -69,7 +70,7 @@ def test_cli_version_handles_missing_semgrep(monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setattr("aegis.cli.SemgrepRunner.get_version", _raise)
     res = runner.invoke(app, ["version"])
     assert res.exit_code == 0
-    assert "aegis 0.1.0" in res.stdout
+    assert f"aegis {__version__}" in res.stdout
     assert "kurulu değil" in res.stdout
 
 
@@ -280,3 +281,15 @@ def test_cli_scan_uses_configured_report_output_when_flag_omitted(
     expected = tmp_path / "reports" / "aegis.json"
     assert expected.exists()
     assert '"rule_id": "py.sqli"' in expected.read_text(encoding="utf-8")
+
+
+def test_version_is_consistent_across_package_metadata() -> None:
+    # Release check: pyproject, `aegis.__version__` and the report default must agree.
+    import tomllib
+
+    from aegis.domain.models import ScanResult
+
+    root = Path(__file__).resolve().parents[2]
+    project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    default = ScanResult.__dataclass_fields__["tool_version"].default
+    assert project["version"] == __version__ == default
