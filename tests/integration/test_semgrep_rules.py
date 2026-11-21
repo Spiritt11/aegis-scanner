@@ -132,6 +132,8 @@ def test_flagged_line_rules_declare_their_exposure() -> None:
         "aegis.python.flask.request-data-file-path",
         # Risk depends on how predictable the hashed input is: a data-flow property.
         "aegis.python.security.weak-hash-token",
+        # Reading a predictable file matters only for what its content is used for (Qodo PR #15).
+        "aegis.python.security.hardcoded-tmp-path-read",
     ):
         assert "aegis_exposure" not in blocks[rule_id], rule_id
 

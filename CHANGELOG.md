@@ -10,6 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Rule metadata `aegis_exposure: flagged-line` marks bundled rules whose flagged line *is* the weakness: SQL-trace logging, hardcoded `/tmp` path, weak random tokens, cookie/debug/autoescape settings, Django settings (9 rules; `weak-hash-token` is excluded because its risk depends on where the hashed input comes from). It is carried to the finding (`exposure` in the JSON report, preserved by `aegis triage`) and shown to the LLM in the trusted prompt header; rule 8 then accepts evidence citing the flagged line instead of an attacker source. It never suppresses or lowers a finding. The audit log records it, and a cached verdict is reused only under the same exposure, so removing the key from a rule re-triages the finding. Rules whose risk needs attacker input (command injection, XXE, unsigned sessions, request-data paths) do not carry it. Policy `policy-11`; cached verdicts are re-triaged.
 
+### Changed
+- `aegis.python.security.hardcoded-tmp-path` now reports only writes and creations of a fixed `/tmp` / `/var/tmp` path (a write mode, an unknown mode or `os.open` flags, `mkdir`, `touch`, `write_*`, copy destinations, writers) and carries the flagged-line exposure. Reads (no or read-only mode, `read_text`/`read_bytes`, `os.open(..., O_RDONLY)`) are the new rule `aegis.python.security.hardcoded-tmp-path-read`, without the exposure, since their risk depends on what the content is used for.
+- `aegis.python.sqlite.trace-callback-logs-queries` no longer reports a callback that the very next statement removes (`set_trace_callback(None)`); a callback removed later is still reported.
+
 ### Fixed
 - Cleartext-HTTP findings (registry `request-with-http`, CWE-319) are kept as `true_positive` when the flagged call is cited, like other insecure settings.
 

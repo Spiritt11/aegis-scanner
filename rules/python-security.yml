@@ -570,18 +570,20 @@ rules:
     languages: [python]
     severity: WARNING
     message: >-
-      A fixed path under `/tmp` (or `/var/tmp`) is opened or created. Every local user can predict
-      it: they can read the file if it is world-readable, or create it (or a symlink) first to
-      redirect the write. Use `tempfile.mkstemp()` / `tempfile.NamedTemporaryFile()` /
-      `tempfile.mkdtemp()`, or a private application directory.
+      A fixed path under `/tmp` (or `/var/tmp`) is written or created. Every local user can predict
+      it and create the file (or a symlink) first to redirect or read the write. Use
+      `tempfile.mkstemp()` / `tempfile.NamedTemporaryFile()` / `tempfile.mkdtemp()`, or a private
+      application directory.
     metadata:
       cwe: "CWE-377: Insecure Temporary File"
       owasp: "A01:2021 - Broken Access Control"
-      # The flagged line is the weakness itself; triage needs no attacker source (rule 8).
+      # The flagged line is the weakness itself; triage needs no attacker source (rule 8). Only
+      # writes and creations qualify; reads are `hardcoded-tmp-path-read` (Qodo, PR #15).
       aegis_exposure: flagged-line
     # Taint, so composed paths are followed: `"/tmp/" + name`, f-strings, `os.path.join("/tmp", x)`,
     # `Path("/tmp") / name`, `.joinpath()`, a module-level `Path("/tmp/x")` opened in a function.
-    # Only real file system operations are sinks; building a path or `.exists()` is not reported.
+    # Only real writes or creations are sinks; an `open()` mode or `os.open()` flags that are not
+    # constants count as a write.
     mode: taint
     pattern-sources:
       # `/tmp`, `/var/tmp` or anything below them, but not `/tmpfiles` or `data/tmp`.
@@ -606,21 +608,29 @@ rules:
     pattern-sinks:
       - patterns:
           - pattern-either:
-              - pattern: open($PATH, ...)
-              - pattern: open(..., file=$PATH, ...)
-              - pattern: io.open($PATH, ...)
-              - pattern: io.open(..., file=$PATH, ...)
-              - pattern: codecs.open($PATH, ...)
-              - pattern: codecs.open(..., filename=$PATH, ...)
-              - pattern: os.open($PATH, ...)
-              - pattern: os.open(..., path=$PATH, ...)
+              - pattern: $PATH.open($MODE, ...)
+              - pattern: $PATH.open(..., mode=$MODE, ...)
+          - metavariable-regex:
+              metavariable: $MODE
+              regex: ^(?:[^"'].*|[rRbBuU]*["'][^"']*[wax+][^"']*["'])$
+          - focus-metavariable: $PATH
+      - patterns:
+          - pattern-either:
+              - pattern: os.open($PATH, $FLAGS, ...)
+              - pattern: os.open(..., path=$PATH, ..., flags=$FLAGS, ...)
+              - pattern: os.open(..., flags=$FLAGS, ..., path=$PATH, ...)
+          - metavariable-regex:
+              metavariable: $FLAGS
+              regex: ^(?!\s*os\.O_RDONLY\s*$).*
+          - focus-metavariable: $PATH
+      - patterns:
+          - pattern-either:
               - pattern: os.mkdir($PATH, ...)
               - pattern: os.mkdir(..., path=$PATH, ...)
               - pattern: os.makedirs($PATH, ...)
               - pattern: os.makedirs(..., name=$PATH, ...)
               - pattern: os.mkfifo($PATH, ...)
               - pattern: os.mkfifo(..., path=$PATH, ...)
-              - pattern: $PATH.open(...)
               - pattern: $PATH.write_text(...)
               - pattern: $PATH.write_bytes(...)
               - pattern: $PATH.mkdir(...)
@@ -647,6 +657,90 @@ rules:
                       metavariable: $KW
                       regex: ^(fp|fname|path|path_or_buf|excel_writer)$
           - focus-metavariable: $PATH
+      - patterns:
+          - pattern-either:
+              - pattern: $OPENER($PATH, $MODE, ...)
+              - pattern: $OPENER($PATH, ..., mode=$MODE, ...)
+              - pattern: $OPENER(..., $FILEKW=$PATH, ..., mode=$MODE, ...)
+              - pattern: $OPENER(..., mode=$MODE, ..., $FILEKW=$PATH, ...)
+          - metavariable-regex:
+              metavariable: $OPENER
+              regex: ^(open|io\.open|codecs\.open)$
+          - metavariable-regex:
+              metavariable: $MODE
+              regex: ^(?:[^"'].*|[rRbBuU]*["'][^"']*[wax+][^"']*["'])$
+          - focus-metavariable: $PATH
+
+  - id: aegis.python.security.hardcoded-tmp-path-read
+    languages: [python]
+    severity: WARNING
+    message: >-
+      A fixed path under `/tmp` (or `/var/tmp`) is read. Any local user can create that file first,
+      so its content is not trustworthy (and a secret stored there can be read by others). Keep
+      such files in a private application directory or create them with `tempfile`.
+    metadata:
+      cwe: "CWE-377: Insecure Temporary File"
+      owasp: "A01:2021 - Broken Access Control"
+    # Not a flagged-line exposure: whether reading matters depends on what the content is used for.
+    mode: taint
+    pattern-sources:
+      # `/tmp`, `/var/tmp` or anything below them, but not `/tmpfiles` or `data/tmp`.
+      - patterns:
+          - pattern: '"$TMP"'
+          - metavariable-regex:
+              metavariable: $TMP
+              regex: ^/(?:var/)?tmp(?:/.*)?$
+      # `mktemp()` only returns a free name (another user can create it first), and
+      # `gettempdir()` is the shared directory itself: both are as predictable as "/tmp/x".
+      - pattern: tempfile.mktemp(...)
+      - pattern: tempfile.gettempdir()
+      - pattern: tempfile.gettempdirb()
+    pattern-sanitizers:
+      # Only APIs that atomically create a private file or directory make the result safe
+      # (`mkstemp(dir="/tmp")`); `mktemp` and `gettempdir` are deliberately not listed.
+      - patterns:
+          - pattern: tempfile.$SAFE(...)
+          - metavariable-regex:
+              metavariable: $SAFE
+              regex: ^(mkstemp|mkdtemp|NamedTemporaryFile|TemporaryFile|SpooledTemporaryFile|TemporaryDirectory)$
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              # No mode given (positional or keyword path), or a read-only constant mode.
+              - patterns:
+                  - pattern-either:
+                      - pattern: $OPENER($PATH, ...)
+                      - pattern: $OPENER(..., $FILEKW=$PATH, ...)
+                  - pattern-not: $OPENER($X, $MODE, ...)
+                  - pattern-not: $OPENER(..., mode=$MODE, ...)
+              - patterns:
+                  - pattern-either:
+                      - pattern: $OPENER($PATH, $MODE, ...)
+                      - pattern: $OPENER($PATH, ..., mode=$MODE, ...)
+                      - pattern: $OPENER(..., $FILEKW=$PATH, ..., mode=$MODE, ...)
+                      - pattern: $OPENER(..., mode=$MODE, ..., $FILEKW=$PATH, ...)
+                  - metavariable-regex:
+                      metavariable: $MODE
+                      regex: ^[rRbBuU]*["'][rbtU]*["']$
+          - metavariable-regex:
+              metavariable: $OPENER
+              regex: ^(open|io\.open|codecs\.open)$
+          - focus-metavariable: $PATH
+      - patterns:
+          - pattern-either:
+              - pattern: $PATH.open()
+              - patterns:
+                  - pattern-either:
+                      - pattern: $PATH.open($MODE, ...)
+                      - pattern: $PATH.open(..., mode=$MODE, ...)
+                  - metavariable-regex:
+                      metavariable: $MODE
+                      regex: ^[rRbBuU]*["'][rbtU]*["']$
+              - pattern: $PATH.read_text(...)
+              - pattern: $PATH.read_bytes(...)
+              - pattern: os.open($PATH, os.O_RDONLY)
+              - pattern: os.open(..., path=$PATH, ..., flags=os.O_RDONLY, ...)
+          - focus-metavariable: $PATH
 
   - id: aegis.python.sqlite.trace-callback-logs-queries
     languages: [python]
@@ -664,6 +758,11 @@ rules:
       - pattern-either:
           - pattern: $CONN.set_trace_callback($CB)
           - pattern: $CONN.set_trace_callback(trace_callback=$CB)
+      # Removed by the very next statement, the callback logs nothing (Qodo, PR #15). Anything in
+      # between (a query) is still reported: a gap would hide real logging.
+      - pattern-not-inside: |
+          $CONN.set_trace_callback($CB)
+          $CONN.set_trace_callback(None)
       - metavariable-pattern:
           metavariable: $CB
           pattern-either:

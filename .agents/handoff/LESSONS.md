@@ -1,6 +1,6 @@
 # Dersler — harici incelemelerin bulduğu hatalar
 
-Qodo (`qodo-code-review[bot]`) şimdiye kadar **92 bulgu** verdi (PR #1: 28, PR #2: 7, PR #3: 17, PR #5: 5, PR #6: 7 — biri yanlış alarm, PR #7: 0, PR #8: 1, PR #9: 7 — biri push öncesi iç incelemede de bulunmuştu, PR #10: 3, PR #12: 2 — ikisi de redaction (karesel PEM taraması, 40 karakterlik etiket sınırı), PR #13: 15). Hiçbirini
+Qodo (`qodo-code-review[bot]`) şimdiye kadar **94 bulgu** verdi (PR #1: 28, PR #2: 7, PR #3: 17, PR #5: 5, PR #6: 7 — biri yanlış alarm, PR #7: 0, PR #8: 1, PR #9: 7 — biri push öncesi iç incelemede de bulunmuştu, PR #10: 3, PR #12: 2 — ikisi de redaction (karesel PEM taraması, 40 karakterlik etiket sınırı), PR #13: 15, PR #15: 2). Hiçbirini
 ruff/mypy/testler yakalamadı. Bu hatalardan çıkan *türler* kontrol listesi olarak
 [`.agents/skills/code-review/SKILL.md`](../skills/code-review/SKILL.md)'de; kod yazmadan ve push'tan
 önce o listeyle diff'i incele.
@@ -20,6 +20,13 @@ ruff/mypy/testler yakalamadı. Bu hatalardan çıkan *türler* kontrol listesi o
    (önceden slot ayırma) düzeltildi ve her seferinde Qodo yeni bulgu çıkardı. Eşzamanlı kod
    (kilit, event loop, iptal, sıralama) en çok hata çıkan alan; tasarımı baştan düşün.
 4. **Her yeni seçenek için dokümanları güncelle:** `aegis.toml.example`, `docs/API.md`, `CHANGELOG.md`.
+
+## PR #15 (2026-11-21) — tur 1: 2 bulgu, ikisi de düzeltildi
+
+| # | Bulgu | Kök neden | Ders |
+|---|---|---|---|
+| 92 | `/tmp` kuralı okuma işlemlerinde de "işaretli satır açığın kendisi" diyor | Etiket kural düzeyinde; kural yazma ve okumayı birlikte topluyordu | Etiket kuralın **her** eşleşmesi için doğru olmalı; değilse kuralı böl (yazma: etiketli, okuma: etiketsiz) |
+| 93 | Kurulup hemen kaldırılan iz geri çağrısı da "loglama" sayılıyor | Kayıt satırı kanıt sayıldı, sonraki kaldırma görülmedi | Daraltırken yalnızca kesin zararsız durumu dışla (hemen sonraki ifade); arada sorgu varsa raporla — boşluk açığı gizler |
 
 ## Ölçümden çıkan dersler (2026-11-21, vulpy online)
 
