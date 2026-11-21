@@ -299,3 +299,31 @@ def test_triage_with_pending_findings_still_requires_network(tmp_path: Path) -> 
             store=DecisionStore(tmp_path / ".aegis" / "chroma", enabled=False),
             audit_log=AuditLog(tmp_path / ".aegis" / "audit"),
         )
+
+
+def test_exposure_survives_the_json_report_round_trip(tmp_path: Path) -> None:
+    import dataclasses
+
+    from aegis.app.triage_pipeline import _load_scan_result
+
+    report_path = _write_initial_report(tmp_path)
+    loaded = _load_scan_result(report_path)
+    loaded.findings[0] = dataclasses.replace(loaded.findings[0], exposure="flagged-line")
+    report_path.write_text(render_report(loaded, ReportFormat.JSON), encoding="utf-8")
+    again = _load_scan_result(report_path)
+    assert [f.exposure for f in again.findings] == ["flagged-line", None]
+
+
+@pytest.mark.parametrize("value", ["FLAGGED-LINE", True, "flagged-line ", 1, "MISSING"])
+def test_report_loader_accepts_only_the_exact_exposure_value(tmp_path: Path, value: Any) -> None:
+    from aegis.app.triage_pipeline import _load_scan_result
+
+    report_path = _write_initial_report(tmp_path)
+    data = json.loads(report_path.read_text(encoding="utf-8"))
+    for finding in data["findings"]:
+        if value == "MISSING":
+            finding.pop("exposure", None)  # report written before the field existed
+        else:
+            finding["exposure"] = value
+    report_path.write_text(json.dumps(data), encoding="utf-8")
+    assert all(f.exposure is None for f in _load_scan_result(report_path).findings)

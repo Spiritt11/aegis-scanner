@@ -4,9 +4,11 @@
 
 ## B0 — Sıradaki (şef önerisi, 2026-11-21; sahibine sorulacak)
 1. ~~`v0.2.0` sürümü~~ — **YAPILDI 2026-11-21**.
-2. vulpy online triage: `bad/` 11 anahtar maddede karar doğruluğu ve `good/` sürümündeki 2 yanlış alarmın LLM tarafından
-   `false_positive` olarak ayıklanıp ayıklanmadığı (~$0.05).
+2. ~~vulpy online triage~~ — **YAPILDI 2026-11-21** (FIELD_TESTS.md (8)); bulgusu `aegis_exposure` ile düzeltildi.
 3. JS/TS benchmark'ı (ör. OWASP NodeGoat): üç benchmark da Python; JS/TS kapsamı hiç ölçülmedi.
+4. (2026-11-21) Yanlış alarm ayıklama: vulpy `good/` 2 FP'yi LLM `true_positive` dedi — bağlam tek dosya; işaretli
+   fonksiyonun çağıranlarını (aynı repoda, `ast` ile, sınırlı) bağlama eklemek ölçülebilir bir deney. **Onay gerekir**
+   (bağlam/prompt tasarımı değişikliği).
 
 ## B1 — Benchmark'tan çıkan sıradaki adaylar (PyGoat 17/18)
 - SSTI (dosyaya yazılıp render edilen şablon) — fonksiyonlar arası akış; Semgrep ile zor.
@@ -66,6 +68,12 @@ Onaylanırsa sıra: ADR-0003 → benchmark (PR #1 + PR #2'deki Qodo bulguların�
 commit'lerinde recall/yanlış alarm ölçümü) → küçük adımlarla `aegis review --staged|--base`.
 
 ## Küçük işler
+- (2026-11-21) Online triage ölçümü tek çalıştırmada ±2 madde oynuyor (vulpy `bad/`: 9/11 ve 7/11, değişiklik dışı
+  maddelerde de). Karar için en az 3 çalıştırmanın ortalaması (`scripts/bench_score.py`'ye triage özeti eklenebilir).
+- (2026-11-21, inceleme notu, önceden var) Audit log taranan repoda (`resolution.root/.aegis/audit`): repoya commit edilmiş
+  sahte LLM `false_positive` kayıtları (model kimliği + hesaplanabilir prompt sürümü) **medium/low** bulguları önbellekten
+  bastırabilir (high/critical korunuyor, D2). Seçenek: audit'i repo dışında tutmak ya da önbellek kayıtlarını imzalamak —
+  **sahibine sor**.
 - (2026-11-19) `python -m aegis.cli` hiçbir şey yapmıyor (`__main__` koruması yok; `aegis` giriş noktası çalışıyor).
 - (2026-11-19) vulpy'de kalan 3 madde: header → `glob` deseni (CWE-155) ve kullanıcı adı → yol (CWE-22) iki modül
   arasında akıyor (Semgrep sınırı); örnek verideki gömülü parolalar (tartışmalı).

@@ -238,6 +238,7 @@ async def _enrich_findings(
                     ),
                     remediation=outcome.verdict.remediation,
                     prompt_version=prompt_version,
+                    exposure=finding.exposure,
                 )
             )
 
@@ -379,8 +380,10 @@ def run_scan(
                 uncached: list[Finding] = []
                 cache_hits = 0
                 for f in triageable:
-                    if f.fingerprint in cached_map:
-                        f.triage = _verdict_from_cache(cached_map[f.fingerprint])
+                    cached = cached_map.get(f.fingerprint)
+                    # Reuse only a verdict made under the same rule exposure (see AuditRecord).
+                    if cached is not None and cached.get("exposure") == f.exposure:
+                        f.triage = _verdict_from_cache(cached)
                         cache_hits += 1
                     else:
                         uncached.append(f)

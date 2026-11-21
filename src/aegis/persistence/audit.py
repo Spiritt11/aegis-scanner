@@ -35,6 +35,9 @@ class AuditRecord:
     severity_adjustment: str | None = None
     remediation: str = ""
     prompt_version: str = ""
+    # Rule metadata `aegis_exposure` at triage time: a verdict accepted under it must not be
+    # reused once the rule stops declaring it (a YAML-only change keeps the fingerprint).
+    exposure: str | None = None
 
 
 class AuditLog:

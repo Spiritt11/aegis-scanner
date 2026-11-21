@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
 from pathlib import Path
@@ -98,3 +99,70 @@ def test_source_compiles_without_warnings() -> None:
         with warnings.catch_warnings():
             warnings.simplefilter("error")
             compile(path.read_text(encoding="utf-8"), str(path), "exec")
+
+
+_FLAGGED_LINE_RULES = (
+    "aegis.python.security.hardcoded-tmp-path",
+    "aegis.python.security.weak-random-token",
+    "aegis.python.flask.insecure-set-cookie",
+    "aegis.python.aiohttp.debug-enabled",
+    "aegis.python.aiohttp.jinja2-autoescape-disabled",
+    "aegis.python.aiohttp.session-cookie-not-httponly",
+    "aegis.python.django.hardcoded-secret-key",
+    "aegis.python.django.debug-enabled",
+)
+
+
+def _rule_blocks() -> dict[str, str]:
+    text = (ROOT / "rules" / "python-security.yml").read_text(encoding="utf-8")
+    parts = text.split("\n  - id: ")[1:]
+    return {p.split("\n", 1)[0].strip(): p for p in parts}
+
+
+def test_flagged_line_rules_declare_their_exposure() -> None:
+    blocks = _rule_blocks()
+    for rule_id in _FLAGGED_LINE_RULES:
+        assert "aegis_exposure: flagged-line" in blocks[rule_id], rule_id
+    # Rules whose risk needs attacker input must not carry it.
+    for rule_id in (
+        "aegis.python.security.os-system-non-literal",
+        "aegis.python.xml.external-entities-enabled",
+        "aegis.python.security.unsigned-cookie-session",
+        "aegis.python.flask.request-data-file-path",
+        # Risk depends on how predictable the hashed input is: a data-flow property.
+        "aegis.python.security.weak-hash-token",
+        # Reading a predictable file matters only for what its content is used for (Qodo PR #15).
+        "aegis.python.security.hardcoded-tmp-path-read",
+        # Registration alone does not show what is logged (Qodo PR #15 round 2).
+        "aegis.python.sqlite.trace-callback-logs-queries",
+    ):
+        assert "aegis_exposure" not in blocks[rule_id], rule_id
+
+
+def test_semgrep_passes_exposure_metadata_through() -> None:
+    # The key must sit inside `metadata`, where Semgrep reports it under `extra.metadata`.
+    exe = shutil.which("semgrep")
+    if exe is None:
+        pytest.skip("semgrep is not installed")
+    proc = subprocess.run(
+        [
+            exe,
+            "scan",
+            "--json",
+            "--quiet",
+            "--metrics",
+            "off",
+            "--config",
+            str(ROOT / "rules" / "python-security.yml"),
+            str(ROOT / "tests" / "fixtures" / "rules" / "python-security.py"),
+        ],
+        shell=False,
+        capture_output=True,
+        text=True,
+        timeout=300,
+        check=False,
+    )
+    results = json.loads(proc.stdout)["results"]
+    by_rule = {r["check_id"].rsplit(".", 1)[-1]: r["extra"].get("metadata", {}) for r in results}
+    assert by_rule["hardcoded-tmp-path"].get("aegis_exposure") == "flagged-line"
+    assert "aegis_exposure" not in by_rule["os-system-non-literal"]

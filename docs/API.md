@@ -75,6 +75,7 @@ Tüm çıktı formatları bu nesneden türetilir. `docs/ARCHITECTURE.md` §5.1 s
   "severity": "high",
   "cwe": "CWE-89",
   "owasp": "A03:2021",
+  "exposure": null,
   "language": "python",
   "location": {
     "file": "app/db.py",
@@ -122,6 +123,12 @@ Tüm çıktı formatları bu nesneden türetilir. `docs/ARCHITECTURE.md` §5.1 s
 **LLM asla `high`/`critical` bulguyu düşüremez** (`lower` isteği yok sayılır ve loglanır).
 **LLM `high`/`critical` bulguyu `false_positive` ile bastıramaz**: verdict `uncertain` olur;
 yalnızca analist override'ı (`model_id: "analyst"`) bu bulguları `--fail-on` dışında bırakır.
+
+`exposure` (isteğe bağlı, eklendi 2026-11-21): kuralın `metadata.aegis_exposure: flagged-line` bildirdiği bulgularda
+`"flagged-line"`, yani işaretli satırın kendisi zayıflıktır (parolaları loglayan iz geri çağrısı, `/tmp` yolu, zayıf
+rastgelelik, güvensiz ayar). Triage kural 8'de ayrı bir saldırgan kaynağı istemez; işaretli satırı gösteren kanıt
+yeterlidir. Alan hiçbir bulguyu bastırmaz veya düşürmez; yalnızca doğrulanmış bir `true_positive`'in kalmasına izin
+verir. Diğer bulgularda `null`. Eski raporlarda yoksa `null` sayılır.
 
 ### 2.2 Şema garantileri
 

@@ -292,4 +292,29 @@ PR #1 (`full-review`) yalnızca Qodo'ya tüm kodu inceletmek için açılıp kap
 - Sahibinin isteğiyle ("1. aşamayı yap ve dur"): `release/v0.2.0` — sürüm `pyproject`/`__version__`/rapor varsayılanında
   0.2.0, sürüm tutarlılığı testi, CHANGELOG `[0.2.0] - 2026-11-21`, API.md örneği, handoff. PR → Qodo → merge → tag +
   GitHub release.
+- v0.2.0 tag + GitHub release yayımlandı (PR #14 merge `fef4c75`; Qodo tur 1: 1 doküman bulgusu — STATE'te anlık
+  "açık PR yok" iddiası; tur 2: 0). Sürüm dalı silindi.
+
+### 2026-11-21 — şef — 2. aşama: vulpy online triage; `aegis_exposure` (`feat/exposure-metadata`)
+- Sahibinin isteğiyle ("2. aşamaya da geç", sonra "kaydet ve kalıcı çözümü yap"): vulpy online (FIELD_TESTS.md (8)):
+  `bad/` 6/11 TP; `uncertain`'ların neredeyse hepsi kural 8 düşürmesi (4. kez aynı sınıf). Kalıcı çözüm: kural metadata'sı
+  `aegis_exposure: flagged-line` → `Finding.exposure` (JSON raporda, `aegis triage` yüklemesinde korunuyor) → prompt'un
+  güvenilir başlığında + kural 8 istisnası; 10 Aegis kuralında; CWE-319 HTTP registry sezgisine eklendi; `policy-11`.
+- Sonuç: `bad/` 9/11 TP, DVPWA 5/5; `good/` 2 FP hâlâ TP (bağlam tek dosya — NEXT.md, onay gerekir). LLM'siz skorlar
+  aynı ve deterministik. 254 test (9 yeni test eski kodda FAIL).
+- Bağımsız inceleme (ajan_1 alt ajanı, salt okunur): yüksek/kritik yok; etiket bastıramıyor/düşüremiyor (doğrulandı).
+  Düzeltilen: önbellek `exposure`'a bağlı değildi (kuraldan etiket kalkınca eski TP yeniden kullanılırdı → `AuditRecord.exposure`
+  + eşitlik şartı); 6 kuralda özel düşürme notu genel nota dönmüştü (sıra); `weak-hash-token` etiketten çıkarıldı (risk
+  girdinin kaynağına bağlı); sağ kalan iki mutasyon için testler (yükleyici doğrulaması, sürüm örneği) ve Semgrep çıktısında
+  metadata testi. 265 test. Önceden var olan not (NEXT.md): `.aegis/audit` taranan repoda; commit edilmiş sahte LLM FP
+  kayıtları medium/low bulguları önbellekten bastırabilir.
+- **PR #15** açıldı. Qodo tur 1 (`3729d49`): 2 doğruluk bulgusu (LESSONS 92–93) → `/tmp` kuralı yazma (etiketli) ve okuma
+  (`hardcoded-tmp-path-read`, etiketsiz) olarak bölündü; iz geri çağrısı hemen sonraki ifadede kaldırılırsa raporlanmıyor.
+  Benchmark skorları ve bulgu sayıları aynı, iki çalıştırmada aynı. 265 test, `--test` 18/18.
+- Qodo tur 2 (`9d18a7d`): 6 bulgu (LESSONS 94–99) — yeni `/tmp` sink'lerinde eksik biçimler ve iz geri çağrısı etiketine
+  tekrar itiraz. `os.open`/`Path.open` biçimleri tamamlandı (yazma ∪ okuma = eski kapsam); iz geri çağrısı etiketi ve
+  "hemen kaldırma" istisnası kaldırıldı (8 etiketli kural). LLM'siz skorlar aynı ve deterministik; vulpy `bad/` online 7/11
+  (tek çalıştırma, ±2 varyans). 265 test, `--test` 18/18.
+- Qodo tur 3 (`06e285a`): 1 bulgu (LESSONS 100) — `O_RDONLY | flags` okuma sayılıyordu → okuma bayrakları izin listesi,
+  geri kalan her şey yazma. LLM'siz skorlar aynı ve deterministik; `--test` 18/18.
 

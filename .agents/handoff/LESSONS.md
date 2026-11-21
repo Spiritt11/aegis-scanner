@@ -1,6 +1,6 @@
 # Dersler — harici incelemelerin bulduğu hatalar
 
-Qodo (`qodo-code-review[bot]`) şimdiye kadar **92 bulgu** verdi (PR #1: 28, PR #2: 7, PR #3: 17, PR #5: 5, PR #6: 7 — biri yanlış alarm, PR #7: 0, PR #8: 1, PR #9: 7 — biri push öncesi iç incelemede de bulunmuştu, PR #10: 3, PR #12: 2 — ikisi de redaction (karesel PEM taraması, 40 karakterlik etiket sınırı), PR #13: 15). Hiçbirini
+Qodo (`qodo-code-review[bot]`) şimdiye kadar **101 bulgu** verdi (PR #1: 28, PR #2: 7, PR #3: 17, PR #5: 5, PR #6: 7 — biri yanlış alarm, PR #7: 0, PR #8: 1, PR #9: 7 — biri push öncesi iç incelemede de bulunmuştu, PR #10: 3, PR #12: 2 — ikisi de redaction (karesel PEM taraması, 40 karakterlik etiket sınırı), PR #13: 15, PR #15: 9). Hiçbirini
 ruff/mypy/testler yakalamadı. Bu hatalardan çıkan *türler* kontrol listesi olarak
 [`.agents/skills/code-review/SKILL.md`](../skills/code-review/SKILL.md)'de; kod yazmadan ve push'tan
 önce o listeyle diff'i incele.
@@ -20,6 +20,40 @@ ruff/mypy/testler yakalamadı. Bu hatalardan çıkan *türler* kontrol listesi o
    (önceden slot ayırma) düzeltildi ve her seferinde Qodo yeni bulgu çıkardı. Eşzamanlı kod
    (kilit, event loop, iptal, sıralama) en çok hata çıkan alan; tasarımı baştan düşün.
 4. **Her yeni seçenek için dokümanları güncelle:** `aegis.toml.example`, `docs/API.md`, `CHANGELOG.md`.
+
+## PR #15 (2026-11-21) — tur 1: 2 bulgu, ikisi de düzeltildi
+
+| # | Bulgu | Kök neden | Ders |
+|---|---|---|---|
+| 92 | `/tmp` kuralı okuma işlemlerinde de "işaretli satır açığın kendisi" diyor | Etiket kural düzeyinde; kural yazma ve okumayı birlikte topluyordu | Etiket kuralın **her** eşleşmesi için doğru olmalı; değilse kuralı böl (yazma: etiketli, okuma: etiketsiz) |
+| 93 | Kurulup hemen kaldırılan iz geri çağrısı da "loglama" sayılıyor | Kayıt satırı kanıt sayıldı, sonraki kaldırma görülmedi | Daraltırken yalnızca kesin zararsız durumu dışla (hemen sonraki ifade); arada sorgu varsa raporla — boşluk açığı gizler |
+
+### PR #15 — tur 2: 6 bulgu, hepsi düzeltildi
+
+| # | Bulgu | Kök neden | Ders |
+|---|---|---|---|
+| 94 | `os.open("/tmp/x", flags=os.O_CREAT)` hiçbir kurala düşmüyor | Yeni sink'te konumsal yol + anahtar kelimeli bayrak biçimi yok | Bir sink'i bölerken eski geniş sink'in kapsadığı **her** biçimi yeni kurallardan birine ata; eski kuralda yakalanan bir hedef yeni halde kaçmamalı |
+| 95 | `os.open(p, os.O_RDONLY, dir_fd=fd)` ikisine de düşmüyor | Okuma deseni sonraki argümanlara izin vermiyordu | Sınıflandırma kuralı **tamamlayıcı** olmalı: yazma ∪ okuma = eski kapsam |
+| 96 | `O_RDONLY \| O_CLOEXEC` yazma sayılıyor (etiketli) | Bayrak regex'i "tam olarak O_RDONLY" arıyordu | Bayrakları bileşik ifade olarak sınıflandır (yazma bayrağı var mı?), metin eşitliğiyle değil |
+| 97 | `Path.open(encoding="utf-8")` kaçıyor | Varsayılan mod yalnızca argümansız çağrıda varsayıldı | "Mod yok" = başka argüman olabilir; `pattern-not` ile yalnızca mod argümanını dışla |
+| 98 | Anahtar kelimeli `trace_callback=None` istisnayı atlıyor | İstisna yalnızca konumsal biçimde yazıldı | Madde 13 istisnalar için de geçerli |
+| 99 | Kayıt satırı tek başına loglama kanıtı değil (tur 1 itirazı tekrar) | İki tur boyunca etiketi savunduk | Bir etiket/istisna **her** eşleşmede açığı kanıtlamıyorsa kaldır; daraltma yamaları yeni boşluklar açtı (98). Sonuç: kural etiketsiz, istisna da kaldırıldı |
+
+### PR #15 — tur 3: 1 bulgu, düzeltildi
+
+| # | Bulgu | Kök neden | Ders |
+|---|---|---|---|
+| 100 | `O_RDONLY \| flags` okuma sayılıyor; `flags` çalışma anında `O_CREAT` ekleyebilir | Okuma "görünür yazma bayrağı yok" diye tanımlandı (yasak listesi) | Güvenli tarafı **izin listesiyle** tanımla (bilinen salt-okunur birleşimler); bilinmeyen her parça riskli tarafa düşsün |
+
+## Ölçümden çıkan dersler (2026-11-21, vulpy online)
+
+- **Sezgiyi açık bilgiyle değiştir.** "İşaretli satır açığın kendisi" sınıfı dört kez CWE + kural adı sezgisiyle
+  yamandı (debug → kimlik bilgisi → güvensiz ayar → loglama/`/tmp`/HTTP). Kalıcı çözüm, kuralı yazan kişinin bildiği
+  bilgiyi kurala yazmak oldu (`metadata.aegis_exposure: flagged-line`); sezgi yalnızca metadata taşıyamayan registry
+  kuralları için kaldı. Prompt'a koşullu bir satır eklerken sürüm örneğini (`_VERSION_PROBE`) o satırı içerecek şekilde
+  güncelle (madde 10).
+- **LLM tek başına fazla iyimser.** `uncertain` kararlarının neredeyse hepsinde LLM `true_positive` demişti; yanlış
+  alarmlara da (`good/`) TP dedi. Kural 8 tek güvenlik ağı; gevşetirken yalnızca kanıtlanabilir sınıfları gevşet.
 
 ## Ölçümden çıkan dersler (2026-11-19, DVPWA)
 

@@ -522,3 +522,80 @@ def test_insecure_setting_without_flagged_line_gets_its_own_note() -> None:
     assert result.verdict is Verdict.UNCERTAIN
     assert "ayar" in result.rationale
     assert "saldırgan kaynağı" not in result.rationale
+
+
+# --- Rule metadata `aegis_exposure: flagged-line` (vulpy online run, 2026-11-21) -------------
+# Rule 8 downgraded 10x SQL-trace logging, /tmp, cleartext-HTTP and weak-random findings that the
+# LLM had confirmed: the flagged line *is* the exposure. Bundled rules now say so explicitly
+# instead of the CWE + rule-name heuristics (the 4th instance of this class).
+def _exposed(cwe: str, rule_id: str, exposure: str | None) -> Any:
+    import dataclasses
+
+    return dataclasses.replace(_finding(cwe, rule_id=rule_id), exposure=exposure)
+
+
+_TRACE_RULE = "aegis.python.sqlite.trace-callback-logs-queries"
+
+
+def test_flagged_line_exposure_metadata_keeps_a_cited_true_positive() -> None:
+    sink = [{"file": "web/server.py", "lines": "3", "kind": "sink"}]
+    finding = _exposed("CWE-532: Insertion of Sensitive Information", _TRACE_RULE, "flagged-line")
+    assert _triage_verdict(finding, sink) is Verdict.TRUE_POSITIVE
+
+
+def test_without_exposure_metadata_the_same_finding_still_needs_a_source() -> None:
+    sink = [{"file": "web/server.py", "lines": "3", "kind": "sink"}]
+    result = _triage(_exposed("CWE-532", _TRACE_RULE, None), sink)
+    assert result.verdict is Verdict.UNCERTAIN
+    assert "saldırgan kaynağı" in result.rationale
+
+
+def test_exposure_metadata_still_requires_the_flagged_line() -> None:
+    result = _triage(_exposed("CWE-532", _TRACE_RULE, "flagged-line"), [])
+    assert result.verdict is Verdict.UNCERTAIN
+    assert "işaretli satırı" in result.rationale
+
+
+def test_prompt_states_the_exposure_only_when_set() -> None:
+    from aegis.enrich.triage import build_triage_prompts
+
+    _, with_flag = build_triage_prompts(
+        _exposed("CWE-532", _TRACE_RULE, "flagged-line"), _DEBUG_CTX
+    )
+    _, without = build_triage_prompts(_exposed("CWE-532", _TRACE_RULE, None), _DEBUG_CTX)
+    assert "- exposure: flagged-line" in with_flag
+    assert "exposure" not in without
+    # Trusted header, not inside the untrusted code block.
+    assert with_flag.index("- exposure:") < with_flag.index("<untrusted_code>")
+
+
+def test_cleartext_http_is_an_insecure_setting() -> None:
+    sink = [{"file": "web/server.py", "lines": "3", "kind": "sink"}]
+    rule = "python.lang.security.audit.insecure-transport.requests.request-with-http"
+    finding = _finding("CWE-319: Cleartext Transmission of Sensitive Information", rule_id=rule)
+    assert _triage_verdict(finding, sink) is Verdict.TRUE_POSITIVE
+
+
+def test_version_probe_renders_the_exposure_line() -> None:
+    # The prompt version hashes a probe rendering; it must include the conditional exposure line,
+    # or a change to that line's template would not invalidate cached verdicts.
+    from aegis.enrich.triage import _VERSION_PROBE, build_triage_prompts
+
+    _, user = build_triage_prompts(_VERSION_PROBE, "1: probe", ["probe"], runtime_info="probe")
+    assert "- exposure: flagged-line" in user
+
+
+@pytest.mark.parametrize(
+    ("cwe", "rule_id", "note"),
+    [
+        ("CWE-798", "aegis.python.django.hardcoded-secret-key", "kimlik bilgisi"),
+        ("CWE-614", "aegis.python.flask.insecure-set-cookie", "güvensiz ayar"),
+        ("CWE-532", _TRACE_RULE, "işaretli satırı"),
+    ],
+)
+def test_flagged_rules_keep_their_specific_downgrade_note(
+    cwe: str, rule_id: str, note: str
+) -> None:
+    result = _triage(_exposed(cwe, rule_id, "flagged-line"), [])
+    assert result.verdict is Verdict.UNCERTAIN
+    assert note in result.rationale

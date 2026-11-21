@@ -710,7 +710,7 @@ def temp_files(name, df, plot, src, img):
     # ruleid: aegis.python.security.hardcoded-tmp-path
     with open("/tmp/app.lock", "w") as fh:
         fh.write("1")
-    # ruleid: aegis.python.security.hardcoded-tmp-path
+    # ruleid: aegis.python.security.hardcoded-tmp-path-read
     with open(file="/var/tmp/cache.json") as fh:
         fh.read()
     # ruleid: aegis.python.security.hardcoded-tmp-path
@@ -740,7 +740,7 @@ def temp_files(name, df, plot, src, img):
     os.mkdir(path="/tmp/app")
     # ruleid: aegis.python.security.hardcoded-tmp-path
     os.open(path="/tmp/app.pid", flags=os.O_CREAT)
-    # ruleid: aegis.python.security.hardcoded-tmp-path
+    # ruleid: aegis.python.security.hardcoded-tmp-path-read
     io.open(file="/tmp/a.txt")  # noqa: UP020
     # ruleid: aegis.python.security.hardcoded-tmp-path
     codecs.open(filename="/tmp/a.txt", mode="w")
@@ -830,10 +830,11 @@ def traced_connection(counter):
     conn.set_trace_callback(trace_callback=print)
     # ruleid: aegis.python.sqlite.trace-callback-logs-queries
     conn.set_trace_callback(lambda sql: log.info(sql))
-    # ok: aegis.python.sqlite.trace-callback-logs-queries
-    conn.set_trace_callback(None)
+    conn.execute("SELECT 1")
     # ok: aegis.python.sqlite.trace-callback-logs-queries
     conn.set_trace_callback(counter.add)
+    # ok: aegis.python.sqlite.trace-callback-logs-queries
+    conn.set_trace_callback(None)
     # ok: aegis.python.sqlite.trace-callback-logs-queries
     log.debug("trace off")
     return conn
@@ -964,3 +965,60 @@ def load_session_after_unrelated_check(request, key, expected):
         return {}
     # ruleid: aegis.python.security.unsigned-cookie-session
     return json.loads(base64.b64decode(request.cookies["session"]))
+
+
+def read_and_write_tmp(name, mode, flags):
+    # Qodo PR #15: reading a predictable /tmp file is a separate rule without flagged-line exposure.
+    # ruleid: aegis.python.security.hardcoded-tmp-path-read
+    data = open("/tmp/public.txt").read()
+    # ruleid: aegis.python.security.hardcoded-tmp-path-read
+    raw = open("/tmp/public.bin", "rb").read()
+    # ruleid: aegis.python.security.hardcoded-tmp-path-read
+    text = Path("/tmp/public.txt").read_text()
+    # ruleid: aegis.python.security.hardcoded-tmp-path-read
+    blob = Path("/tmp/public.bin").read_bytes()
+    # ruleid: aegis.python.security.hardcoded-tmp-path-read
+    with Path("/tmp/public.txt").open() as fh:
+        fh.read()
+    # ruleid: aegis.python.security.hardcoded-tmp-path-read
+    fd = os.open("/tmp/public.txt", os.O_RDONLY)
+    # ruleid: aegis.python.security.hardcoded-tmp-path
+    open("/tmp/out.txt", mode="a")
+    # ruleid: aegis.python.security.hardcoded-tmp-path
+    open("/tmp/out.txt", mode)  # unknown mode counts as a write
+    # ruleid: aegis.python.security.hardcoded-tmp-path
+    open("/tmp/out.txt", "r+")
+    # ruleid: aegis.python.security.hardcoded-tmp-path
+    Path("/tmp/out.txt").open(mode="w")
+    # ruleid: aegis.python.security.hardcoded-tmp-path
+    os.open("/tmp/out.pid", os.O_WRONLY | os.O_CREAT)
+    # ruleid: aegis.python.security.hardcoded-tmp-path
+    os.open("/tmp/out.pid", flags)  # unknown flags count as a write
+    # ruleid: aegis.python.security.hardcoded-tmp-path
+    os.open("/tmp/out.pid", flags=os.O_CREAT)
+    # ruleid: aegis.python.security.hardcoded-tmp-path
+    os.open("/tmp/out.pid", os.O_RDONLY | os.O_CREAT)
+    # ruleid: aegis.python.security.hardcoded-tmp-path-read
+    fd2 = os.open("/tmp/input", os.O_RDONLY, dir_fd=3)
+    # ruleid: aegis.python.security.hardcoded-tmp-path-read
+    fd3 = os.open("/tmp/input", os.O_RDONLY | os.O_CLOEXEC)
+    # ruleid: aegis.python.security.hardcoded-tmp-path-read
+    fd4 = os.open("/tmp/input", flags=os.O_RDONLY)
+    # ruleid: aegis.python.security.hardcoded-tmp-path
+    os.open("/tmp/out", os.O_RDONLY | flags)  # flags may add O_CREAT at runtime (Qodo PR #15)
+    # ruleid: aegis.python.security.hardcoded-tmp-path-read
+    fd5 = os.open("/tmp/input", os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    # ruleid: aegis.python.security.hardcoded-tmp-path-read
+    with Path("/tmp/input").open(encoding="utf-8") as fh:
+        fh.read()
+    return data, raw, text, blob, fd, fd2, fd3, fd4, fd5
+
+
+def install_then_disable_trace(conn):
+    # A callback removed by the next statement.
+    # Still reported (Qodo PR #15 round 2 settled it the other way): the rule has no flagged-line
+    # exposure, so confirming it needs evidence of what is logged, not a removal special case.
+    # ruleid: aegis.python.sqlite.trace-callback-logs-queries
+    conn.set_trace_callback(print)
+    conn.set_trace_callback(None)
+    return conn

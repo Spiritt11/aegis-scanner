@@ -244,3 +244,15 @@ def test_relative_paths_keep_leading_dot_directories(tmp_path: Path) -> None:
         {"results": hits}, semgrep_version="1", scanned_at="t", repo_id="r", root=tmp_path
     )
     assert sorted(f.location.file for f in findings) == [".github/scripts/x.py", "app/y.py"]
+
+
+@pytest.mark.parametrize(("value", "expected"), [("flagged-line", "flagged-line"), ("x", None)])
+def test_rule_exposure_metadata_is_normalized(
+    tmp_path: Path, value: str, expected: str | None
+) -> None:
+    hit = _hit("aegis.python.sqlite.trace-callback-logs-queries", 3, 3, cwe="CWE-532")
+    hit["extra"]["metadata"]["aegis_exposure"] = value
+    findings = normalize_semgrep_results(
+        {"results": [hit]}, semgrep_version="1", scanned_at="t", repo_id="r", root=tmp_path
+    )
+    assert findings[0].exposure == expected
