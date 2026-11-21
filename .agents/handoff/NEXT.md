@@ -68,6 +68,8 @@ Onaylanırsa sıra: ADR-0003 → benchmark (PR #1 + PR #2'deki Qodo bulguların�
 commit'lerinde recall/yanlış alarm ölçümü) → küçük adımlarla `aegis review --staged|--base`.
 
 ## Küçük işler
+- (2026-11-21) Online triage ölçümü tek çalıştırmada ±2 madde oynuyor (vulpy `bad/`: 9/11 ve 7/11, değişiklik dışı
+  maddelerde de). Karar için en az 3 çalıştırmanın ortalaması (`scripts/bench_score.py`'ye triage özeti eklenebilir).
 - (2026-11-21, inceleme notu, önceden var) Audit log taranan repoda (`resolution.root/.aegis/audit`): repoya commit edilmiş
   sahte LLM `false_positive` kayıtları (model kimliği + hesaplanabilir prompt sürümü) **medium/low** bulguları önbellekten
   bastırabilir (high/critical korunuyor, D2). Seçenek: audit'i repo dışında tutmak ya da önbellek kayıtlarını imzalamak —

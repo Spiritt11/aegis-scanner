@@ -617,11 +617,13 @@ rules:
       - patterns:
           - pattern-either:
               - pattern: os.open($PATH, $FLAGS, ...)
+              - pattern: os.open($PATH, ..., flags=$FLAGS, ...)
               - pattern: os.open(..., path=$PATH, ..., flags=$FLAGS, ...)
               - pattern: os.open(..., flags=$FLAGS, ..., path=$PATH, ...)
+          # A write flag, or no visible `O_RDONLY` (unknown flags count as a write).
           - metavariable-regex:
               metavariable: $FLAGS
-              regex: ^(?!\s*os\.O_RDONLY\s*$).*
+              regex: ^(?:.*\bO_(?:WRONLY|RDWR|CREAT|APPEND|TRUNC|EXCL)\b.*|(?!.*\bO_RDONLY\b).*)$
           - focus-metavariable: $PATH
       - patterns:
           - pattern-either:
@@ -728,7 +730,10 @@ rules:
           - focus-metavariable: $PATH
       - patterns:
           - pattern-either:
-              - pattern: $PATH.open()
+              - patterns:
+                  - pattern: $PATH.open(...)
+                  - pattern-not: $PATH.open($MODE, ...)
+                  - pattern-not: $PATH.open(..., mode=$MODE, ...)
               - patterns:
                   - pattern-either:
                       - pattern: $PATH.open($MODE, ...)
@@ -738,8 +743,17 @@ rules:
                       regex: ^[rRbBuU]*["'][rbtU]*["']$
               - pattern: $PATH.read_text(...)
               - pattern: $PATH.read_bytes(...)
-              - pattern: os.open($PATH, os.O_RDONLY)
-              - pattern: os.open(..., path=$PATH, ..., flags=os.O_RDONLY, ...)
+          - focus-metavariable: $PATH
+      - patterns:
+          - pattern-either:
+              - pattern: os.open($PATH, $FLAGS, ...)
+              - pattern: os.open($PATH, ..., flags=$FLAGS, ...)
+              - pattern: os.open(..., path=$PATH, ..., flags=$FLAGS, ...)
+              - pattern: os.open(..., flags=$FLAGS, ..., path=$PATH, ...)
+          # `O_RDONLY` and no write flag (`O_RDONLY | O_CLOEXEC` is still a read).
+          - metavariable-regex:
+              metavariable: $FLAGS
+              regex: ^(?!.*\bO_(?:WRONLY|RDWR|CREAT|APPEND|TRUNC|EXCL)\b)(?=.*\bO_RDONLY\b).*$
           - focus-metavariable: $PATH
 
   - id: aegis.python.sqlite.trace-callback-logs-queries
@@ -752,17 +766,11 @@ rules:
     metadata:
       cwe: "CWE-532: Insertion of Sensitive Information into Log File"
       owasp: "A09:2021 - Security Logging and Monitoring Failures"
-      # The flagged line is the weakness itself; triage needs no attacker source (rule 8).
-      aegis_exposure: flagged-line
+      # No flagged-line exposure: registration alone does not show what is logged (Qodo PR #15).
     patterns:
       - pattern-either:
           - pattern: $CONN.set_trace_callback($CB)
           - pattern: $CONN.set_trace_callback(trace_callback=$CB)
-      # Removed by the very next statement, the callback logs nothing (Qodo, PR #15). Anything in
-      # between (a query) is still reported: a gap would hide real logging.
-      - pattern-not-inside: |
-          $CONN.set_trace_callback($CB)
-          $CONN.set_trace_callback(None)
       - metavariable-pattern:
           metavariable: $CB
           pattern-either:

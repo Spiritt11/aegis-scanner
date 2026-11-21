@@ -994,12 +994,27 @@ def read_and_write_tmp(name, mode, flags):
     os.open("/tmp/out.pid", os.O_WRONLY | os.O_CREAT)
     # ruleid: aegis.python.security.hardcoded-tmp-path
     os.open("/tmp/out.pid", flags)  # unknown flags count as a write
-    return data, raw, text, blob, fd
+    # ruleid: aegis.python.security.hardcoded-tmp-path
+    os.open("/tmp/out.pid", flags=os.O_CREAT)
+    # ruleid: aegis.python.security.hardcoded-tmp-path
+    os.open("/tmp/out.pid", os.O_RDONLY | os.O_CREAT)
+    # ruleid: aegis.python.security.hardcoded-tmp-path-read
+    fd2 = os.open("/tmp/input", os.O_RDONLY, dir_fd=3)
+    # ruleid: aegis.python.security.hardcoded-tmp-path-read
+    fd3 = os.open("/tmp/input", os.O_RDONLY | os.O_CLOEXEC)
+    # ruleid: aegis.python.security.hardcoded-tmp-path-read
+    fd4 = os.open("/tmp/input", flags=os.O_RDONLY)
+    # ruleid: aegis.python.security.hardcoded-tmp-path-read
+    with Path("/tmp/input").open(encoding="utf-8") as fh:
+        fh.read()
+    return data, raw, text, blob, fd, fd2, fd3, fd4
 
 
 def install_then_disable_trace(conn):
-    # Qodo PR #15: a callback removed by the very next statement logs nothing.
-    # ok: aegis.python.sqlite.trace-callback-logs-queries
+    # A callback removed by the next statement.
+    # Still reported (Qodo PR #15 round 2 settled it the other way): the rule has no flagged-line
+    # exposure, so confirming it needs evidence of what is logged, not a removal special case.
+    # ruleid: aegis.python.sqlite.trace-callback-logs-queries
     conn.set_trace_callback(print)
     conn.set_trace_callback(None)
     return conn

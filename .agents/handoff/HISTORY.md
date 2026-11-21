@@ -311,4 +311,8 @@ PR #1 (`full-review`) yalnızca Qodo'ya tüm kodu inceletmek için açılıp kap
 - **PR #15** açıldı. Qodo tur 1 (`3729d49`): 2 doğruluk bulgusu (LESSONS 92–93) → `/tmp` kuralı yazma (etiketli) ve okuma
   (`hardcoded-tmp-path-read`, etiketsiz) olarak bölündü; iz geri çağrısı hemen sonraki ifadede kaldırılırsa raporlanmıyor.
   Benchmark skorları ve bulgu sayıları aynı, iki çalıştırmada aynı. 265 test, `--test` 18/18.
+- Qodo tur 2 (`9d18a7d`): 6 bulgu (LESSONS 94–99) — yeni `/tmp` sink'lerinde eksik biçimler ve iz geri çağrısı etiketine
+  tekrar itiraz. `os.open`/`Path.open` biçimleri tamamlandı (yazma ∪ okuma = eski kapsam); iz geri çağrısı etiketi ve
+  "hemen kaldırma" istisnası kaldırıldı (8 etiketli kural). LLM'siz skorlar aynı ve deterministik; vulpy `bad/` online 7/11
+  (tek çalıştırma, ±2 varyans). 265 test, `--test` 18/18.
 

@@ -210,3 +210,8 @@ DVPWA 5/5, 17; her tarama iki kez, aynı.
   `uncertain` kaldı. `sqli-chpasswd` TP → uncertain: registry kuralı, değişiklik dışı (varyans).
 - **Yanlış alarm ayıklama çözülmedi:** LLM yalnızca bir dosyanın bağlamını görüyor; fonksiyonun yalnızca sabitlerle
   çağrıldığını bilemiyor. Çağıranları bağlama eklemek ayrı bir iş (NEXT.md).
+- Qodo turları sonrası (PR #15): SQL iz loglama ve `/tmp` okuma etiketten çıkarıldı (8 kural). vulpy `bad/` online yeniden
+  (tek çalıştırma): **7/11** TP — `sql-trace-logging` beklendiği gibi `uncertain`; ayrıca `sqli-create`, `sqli-chpasswd`
+  (registry kuralları, değişiklik dışı) bu çalıştırmada `uncertain`. Tek çalıştırmalık online ölçüm ±2 madde oynuyor:
+  karar vermek için en az 3 çalıştırmanın ortalaması gerek (NEXT.md).
+

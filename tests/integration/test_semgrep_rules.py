@@ -102,7 +102,6 @@ def test_source_compiles_without_warnings() -> None:
 
 
 _FLAGGED_LINE_RULES = (
-    "aegis.python.sqlite.trace-callback-logs-queries",
     "aegis.python.security.hardcoded-tmp-path",
     "aegis.python.security.weak-random-token",
     "aegis.python.flask.insecure-set-cookie",
@@ -134,6 +133,8 @@ def test_flagged_line_rules_declare_their_exposure() -> None:
         "aegis.python.security.weak-hash-token",
         # Reading a predictable file matters only for what its content is used for (Qodo PR #15).
         "aegis.python.security.hardcoded-tmp-path-read",
+        # Registration alone does not show what is logged (Qodo PR #15 round 2).
+        "aegis.python.sqlite.trace-callback-logs-queries",
     ):
         assert "aegis_exposure" not in blocks[rule_id], rule_id
 
@@ -163,5 +164,5 @@ def test_semgrep_passes_exposure_metadata_through() -> None:
     )
     results = json.loads(proc.stdout)["results"]
     by_rule = {r["check_id"].rsplit(".", 1)[-1]: r["extra"].get("metadata", {}) for r in results}
-    assert by_rule["trace-callback-logs-queries"].get("aegis_exposure") == "flagged-line"
+    assert by_rule["hardcoded-tmp-path"].get("aegis_exposure") == "flagged-line"
     assert "aegis_exposure" not in by_rule["os-system-non-literal"]

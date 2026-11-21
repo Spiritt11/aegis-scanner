@@ -1,6 +1,6 @@
 # Dersler — harici incelemelerin bulduğu hatalar
 
-Qodo (`qodo-code-review[bot]`) şimdiye kadar **94 bulgu** verdi (PR #1: 28, PR #2: 7, PR #3: 17, PR #5: 5, PR #6: 7 — biri yanlış alarm, PR #7: 0, PR #8: 1, PR #9: 7 — biri push öncesi iç incelemede de bulunmuştu, PR #10: 3, PR #12: 2 — ikisi de redaction (karesel PEM taraması, 40 karakterlik etiket sınırı), PR #13: 15, PR #15: 2). Hiçbirini
+Qodo (`qodo-code-review[bot]`) şimdiye kadar **100 bulgu** verdi (PR #1: 28, PR #2: 7, PR #3: 17, PR #5: 5, PR #6: 7 — biri yanlış alarm, PR #7: 0, PR #8: 1, PR #9: 7 — biri push öncesi iç incelemede de bulunmuştu, PR #10: 3, PR #12: 2 — ikisi de redaction (karesel PEM taraması, 40 karakterlik etiket sınırı), PR #13: 15, PR #15: 8). Hiçbirini
 ruff/mypy/testler yakalamadı. Bu hatalardan çıkan *türler* kontrol listesi olarak
 [`.agents/skills/code-review/SKILL.md`](../skills/code-review/SKILL.md)'de; kod yazmadan ve push'tan
 önce o listeyle diff'i incele.
@@ -27,6 +27,17 @@ ruff/mypy/testler yakalamadı. Bu hatalardan çıkan *türler* kontrol listesi o
 |---|---|---|---|
 | 92 | `/tmp` kuralı okuma işlemlerinde de "işaretli satır açığın kendisi" diyor | Etiket kural düzeyinde; kural yazma ve okumayı birlikte topluyordu | Etiket kuralın **her** eşleşmesi için doğru olmalı; değilse kuralı böl (yazma: etiketli, okuma: etiketsiz) |
 | 93 | Kurulup hemen kaldırılan iz geri çağrısı da "loglama" sayılıyor | Kayıt satırı kanıt sayıldı, sonraki kaldırma görülmedi | Daraltırken yalnızca kesin zararsız durumu dışla (hemen sonraki ifade); arada sorgu varsa raporla — boşluk açığı gizler |
+
+### PR #15 — tur 2: 6 bulgu, hepsi düzeltildi
+
+| # | Bulgu | Kök neden | Ders |
+|---|---|---|---|
+| 94 | `os.open("/tmp/x", flags=os.O_CREAT)` hiçbir kurala düşmüyor | Yeni sink'te konumsal yol + anahtar kelimeli bayrak biçimi yok | Bir sink'i bölerken eski geniş sink'in kapsadığı **her** biçimi yeni kurallardan birine ata; eski kuralda yakalanan bir hedef yeni halde kaçmamalı |
+| 95 | `os.open(p, os.O_RDONLY, dir_fd=fd)` ikisine de düşmüyor | Okuma deseni sonraki argümanlara izin vermiyordu | Sınıflandırma kuralı **tamamlayıcı** olmalı: yazma ∪ okuma = eski kapsam |
+| 96 | `O_RDONLY \| O_CLOEXEC` yazma sayılıyor (etiketli) | Bayrak regex'i "tam olarak O_RDONLY" arıyordu | Bayrakları bileşik ifade olarak sınıflandır (yazma bayrağı var mı?), metin eşitliğiyle değil |
+| 97 | `Path.open(encoding="utf-8")` kaçıyor | Varsayılan mod yalnızca argümansız çağrıda varsayıldı | "Mod yok" = başka argüman olabilir; `pattern-not` ile yalnızca mod argümanını dışla |
+| 98 | Anahtar kelimeli `trace_callback=None` istisnayı atlıyor | İstisna yalnızca konumsal biçimde yazıldı | Madde 13 istisnalar için de geçerli |
+| 99 | Kayıt satırı tek başına loglama kanıtı değil (tur 1 itirazı tekrar) | İki tur boyunca etiketi savunduk | Bir etiket/istisna **her** eşleşmede açığı kanıtlamıyorsa kaldır; daraltma yamaları yeni boşluklar açtı (98). Sonuç: kural etiketsiz, istisna da kaldırıldı |
 
 ## Ölçümden çıkan dersler (2026-11-21, vulpy online)
 
