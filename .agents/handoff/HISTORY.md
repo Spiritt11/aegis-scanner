@@ -318,3 +318,11 @@ PR #1 (`full-review`) yalnızca Qodo'ya tüm kodu inceletmek için açılıp kap
 - Qodo tur 3 (`06e285a`): 1 bulgu (LESSONS 100) — `O_RDONLY | flags` okuma sayılıyordu → okuma bayrakları izin listesi,
   geri kalan her şey yazma. LLM'siz skorlar aynı ve deterministik; `--test` 18/18.
 
+
+### 2026-11-27 — `orkestra` skill'i (`feat/orkestra-skill`)
+- Sahibinin isteğiyle şef/ajan düzeni skill olarak yazıldı: `.agents/skills/orkestra/` (Claude Code için
+  `.claude/skills/orkestra` symlink). Şef iş yapmaz, yalnızca kontrol eder; tüm iş Sonnet 5.5 (`effort: xhigh`) alt
+  ajanlarına verilir; bulgular aynı ajana `SendMessage` ile geri gönderilir; sonunda şef özellik dalını push edip PR açar
+  (merge etmez). `references/`: görev şablonları ve kod standartları (okunabilirlik, normalizasyon, DRY,
+  soyutlama/kalıtım/çok biçimlilik). Ürün kodu değişmedi. `quick_validate`: geçerli. Eval koşulmadı (iş akışı skill'i,
+  her koşu gerçek ajan + push üretir).

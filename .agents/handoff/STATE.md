@@ -14,6 +14,7 @@ GitHub release). Güncel PR/dal/tag durumu için `gh pr list`, `git branch -a`, 
 Bekleyen karar: D-P4 (Google faturalandırması). Sıradaki işler: NEXT.md. 2026-11-21: `aegis_exposure` + vulpy online triage `feat/exposure-metadata` dalında / PR'da
 (vulpy `bad/` online TP 6/11 → 9/11).
 Oturum adları: **şef** (koordinatör/doğrulayıcı); uygulayıcı gerektiğinde **ajan_1** (ayrı worktree'de alt ajan).
+Bu düzen 2026-11-27'den beri `.agents/skills/orkestra/` skill'inde yazılı (şef yalnızca kontrol eder; ajanlar Sonnet 5.5 xhigh).
 
 ## Repo ve dal
 - GitHub: `Spiritt11/aegis-scanner` (remote `origin`), varsayılan dal `main`.
