@@ -23,3 +23,6 @@ build/
 .coverage
 htmlcov/
 coverage.xml
+
+# Agent tooling
+.claude/worktrees/

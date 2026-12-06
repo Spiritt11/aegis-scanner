@@ -1,4 +1,7 @@
-"""Deterministic JSON report renderer (API.md §3.1)."""
+"""Deterministic JSON report renderer (API.md §3.1).
+
+Renderers expect a result already redacted by `aegis.reporting.render_report`.
+"""
 
 from __future__ import annotations
 
@@ -6,7 +9,6 @@ import json
 from typing import Any
 
 from aegis.domain.models import Evidence, Finding, ScanResult
-from aegis.domain.redact import redact
 
 
 def _evidence_to_dict(ev: Evidence) -> dict[str, str]:
@@ -14,7 +16,7 @@ def _evidence_to_dict(ev: Evidence) -> dict[str, str]:
         "kind": ev.kind,
         "file": ev.file,
         "lines": ev.lines,
-        "snippet": redact(ev.snippet),
+        "snippet": ev.snippet,
     }
 
 
@@ -27,8 +29,8 @@ def finding_to_dict(finding: Finding) -> dict[str, Any]:
         "severity_adjustment": (
             finding.triage.severity_adjustment.value if finding.triage.severity_adjustment else None
         ),
-        "rationale": redact(finding.triage.rationale),
-        "remediation": redact(finding.triage.remediation),
+        "rationale": finding.triage.rationale,
+        "remediation": finding.triage.remediation,
         "model_id": finding.triage.model_id,
         "schema_ok": finding.triage.schema_ok,
     }
@@ -50,7 +52,7 @@ def finding_to_dict(finding: Finding) -> dict[str, Any]:
             "end_col": finding.location.end_col,
         },
         "evidence": [_evidence_to_dict(e) for e in finding.evidence],
-        "message": redact(finding.message),
+        "message": finding.message,
         "triage": triage_dict,
         "metadata": {
             "semgrep_version": finding.metadata.semgrep_version,

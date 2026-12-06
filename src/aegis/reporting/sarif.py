@@ -1,4 +1,7 @@
-"""SARIF 2.1.0 report renderer for GitHub Code Scanning (API.md §3.2)."""
+"""SARIF 2.1.0 report renderer for GitHub Code Scanning (API.md §3.2).
+
+Renderers expect a result already redacted by `aegis.reporting.render_report`.
+"""
 
 from __future__ import annotations
 
@@ -7,7 +10,6 @@ from typing import Any
 
 from aegis.domain.enums import Severity
 from aegis.domain.models import ScanResult
-from aegis.domain.redact import redact
 
 _SARIF_SCHEMA = "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/main/sarif-2.1/schema/sarif-schema-2.1.0.json"
 
@@ -36,9 +38,9 @@ def render_sarif(result: ScanResult) -> str:
                 rule_entry["properties"] = {"tags": ["security", finding.cwe]}
             rules_by_id[finding.rule_id] = rule_entry
 
-        msg_text = redact(finding.message)
+        msg_text = finding.message
         if finding.triage.rationale:
-            msg_text = f"{msg_text}\n\nTriage: {redact(finding.triage.rationale)}"
+            msg_text = f"{msg_text}\n\nTriage: {finding.triage.rationale}"
 
         entry: dict[str, Any] = {
             "ruleId": finding.rule_id,
@@ -62,7 +64,7 @@ def render_sarif(result: ScanResult) -> str:
             },
         }
         if finding.is_suppressed():
-            justification = redact(finding.triage.rationale or "Suppressed as false positive")
+            justification = finding.triage.rationale or "Suppressed as false positive"
             entry["suppressions"] = [{"kind": "external", "justification": justification}]
         sarif_results.append(entry)
 

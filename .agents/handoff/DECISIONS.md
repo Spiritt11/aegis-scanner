@@ -17,8 +17,21 @@ ama bilinmesi gereken kararlar.
 | D9 | 2026-11-18 | **Proje devam ediyor** (D-P1'deki "v0.1.0'da dur" kararı sahibince güncellendi): tespit/rapor iyileştirmeleri **ölçülerek** yapılır — benchmark (`benchmarks/`, önce PyGoat) skorları her kural PR'ında önce/sonra raporlanır; oturum başına bir repo seti / en fazla bir PR. Büyük yeni özellikler (`aegis review`, yeni diller, yeni bağımlılık) hâlâ ayrı onay ister. | Sahibi devam etmek istiyor ama döngü yoruyordu; cevap anahtarlı benchmark elle inceleme yükünü kaldırır. |
 | D8 | 2026-11-18 | Saha denemelerinden çıkan **hata ve kaçırılan açık** düzeltmeleri (yeni Semgrep kuralı, `auto` + Aegis kuralları) v0.1 kapsamında yapılabilir; sahibi onayladı ("bulduğun hataları ve önerileri sırasıyla yap"). | Kapsam kararı (D-P1) yeni *özellik*i kapatır; tespit eksikleri hata sayılır. |
 | D7 | 2026-11-17 | Önerilen yol haritası sırası: önce v0.1'i resmîleştir → sonra v0.2'yi küçük, ölçülebilir deneylerle (sahibine önerildi; "tamam" demedi ama itiraz da etmedi, PR #2'yi kendisi merge etti). | Çalışan ürünü riske atmadan ilerlemek. |
+| D10 | 2026-11-30 | (1) Taranan reponun yerel `.env`'i **allow-list** ile yüklenir: yalnızca `AEGIS_*` (deny-list değil). (2) LLM `severity_adjustment` yalnızca nihai `true_positive` kararında uygulanır (`policy-12`). (3) Raporlarda redaksiyon tek noktada (`render_report`). | Kod incelemesi (59/100): deny-list üç anahtarı engelliyordu, `LD_PRELOAD` / `HTTPS_PROXY` geçiyordu; güvenilmeyen karardan ciddiyet değişmesi `--fail-on`'u etkiliyordu; Markdown raporu redakte edilmiyordu. |
 
 ## Proje sahibinin onayını bekleyen kararlar
+
+### D-P5 — Bağlam boşken LLM çağrısı ve kanıtsız medium/low FP kabulü (**yeni, 2026-11-30**)
+- Kod incelemesi: kod bağlamı boş çıksa da LLM çağrılıyor ve sonuç önbelleğe yazılıyor; medium/low bir bulgu için
+  LLM `false_positive` dediğinde kaynak kanıtı aranmıyor (high/critical D2 ile korunuyor). Bu bir tasarım değişikliği
+  (prompt/önbellek/kapı davranışı). Seçenekler: (a) bağlam boşsa LLM'siz `unverified`, önbelleğe yazma; (b) medium/low FP
+  için de kanıt şartı. **Sahibinin kararı bekleniyor**; karar gelene kadar dokunma.
+
+### D-P6 — `aegis.toml` ve `.aegis/audit` taranan repoya ne kadar güvensin? (**yeni, 2026-11-30**)
+- Kod incelemesi: `aegis.toml` (symlink, `report.output`, `store.path`) ve `resolution.root/.aegis/audit` taranan repodan
+  okunuyor/yazılıyor; `AEGIS_STORE_PATH` yerel `.env`'den hâlâ ayarlanabilir. NEXT.md "Küçük işler"deki audit notuyla aynı
+  kök. Seçenekler: (a) audit/store/çıktı yollarını repo dışında (kullanıcı dizini) tut; (b) repo içi yolları reddet/uyar;
+  (c) önbellek kayıtlarını imzala. Güven sınırı kararı — **sahibinin kararı bekleniyor**.
 
 ### D-P1 — (KARAR: HAYIR, 2026-11-17) `aegis review` modu
 - **Sahibinin kararı:** Bu bir okul projesi; v0.1.0 yeterli, ilerisine geçilmeyecek. `aegis review` ve

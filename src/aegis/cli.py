@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import date
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, NoReturn
 
 import typer
 from rich.console import Console
@@ -14,7 +14,7 @@ from aegis.app import ScanRequest, TriageRequest, evaluate_fail_on, run_scan, ru
 from aegis.config import load_config
 from aegis.detection import SemgrepRunner
 from aegis.domain.enums import FailOnThreshold, ReportFormat, Verdict
-from aegis.domain.errors import AegisError, ScannerError
+from aegis.domain.errors import AegisError, ConfigError, ScannerError
 from aegis.persistence import AuditLog, DecisionStore
 from aegis.reporting import render_report
 
@@ -32,6 +32,12 @@ app.add_typer(rules_app, name="rules")
 app.add_typer(index_app, name="index")
 app.add_typer(audit_app, name="audit")
 app.add_typer(config_app, name="config")
+
+
+def _exit_with_error(exc: AegisError) -> NoReturn:
+    """Print `exc` and exit non-zero: errors whose `exit_code` is 0 ("non-fatal" for scan) fail."""
+    typer.echo(f"Hata: {exc.message}", err=True)
+    raise typer.Exit(code=exc.exit_code or 1) from exc
 
 
 def _atomic_write_text(target: Path, content: str) -> None:
@@ -265,6 +271,9 @@ def index_clear(
 ) -> None:
     """ChromaDB karar indeksini temizle (audit log korunur)."""
     cfg = load_config(config_file)
+    if not cfg.store.enabled:
+        typer.echo("ChromaDB deposu devre dışı (store.enabled=false); hiçbir şey silinmedi.")
+        return
     DecisionStore(Path(cfg.store.path), enabled=cfg.store.enabled).clear()
     typer.echo("ChromaDB indeksi temizlendi (audit log korundu).")
 
@@ -279,14 +288,26 @@ def index_rebuild(
     """Audit log'dan ChromaDB indeksini yeniden inşa et."""
     try:
         cfg = load_config(config_file)
+        if not cfg.store.enabled:
+            raise ConfigError(
+                "ChromaDB deposu devre dışı (store.enabled=false); indeks yeniden inşa edilmedi."
+            )
         records = AuditLog(audit_dir).iter_records()
         count = DecisionStore(Path(cfg.store.path), enabled=cfg.store.enabled).rebuild_from_audit(
             records
         )
+        if count == 0:
+            # The store keeps the existing index in this case; a "0 records" success would hide
+            # a wrong `--audit-dir`.
+            typer.echo(
+                f"Uyarı: {audit_dir} içinde indekslenebilir audit kaydı bulunamadı; "
+                "mevcut indeks değiştirilmedi.",
+                err=True,
+            )
+            raise typer.Exit(code=2)
         typer.echo(f"İndeks yeniden inşa edildi: {count} kayıt.")
     except AegisError as exc:
-        typer.echo(f"Hata: {exc.message}", err=True)
-        raise typer.Exit(code=exc.exit_code) from exc
+        _exit_with_error(exc)
 
 
 @audit_app.command("prune")

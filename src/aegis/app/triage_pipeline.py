@@ -178,6 +178,25 @@ def _recompute_verdict_summary(findings: list[Finding]) -> dict[str, int]:
     return counts
 
 
+def _build_client_or_config_error(config: AegisConfig) -> LLMClient:
+    """Build the configured LLM client; a setup failure here is a configuration error.
+
+    `EnrichmentError` is "non-fatal" (exit 0) for `scan`, which can still emit its deterministic
+    report. `aegis triage` has no other product than LLM verdicts, so a missing key must not look
+    like success to CI: surface it as `ConfigError` (exit 2). The message carries no secret.
+    """
+    try:
+        return build_llm_client(
+            config.triage.provider,
+            config.triage.model,
+            api_key=config.llm_api_key,
+            base_url=config.llm_base_url,
+            request_delay_sec=config.triage.request_delay_sec,
+        )
+    except EnrichmentError as exc:
+        raise ConfigError(f"LLM istemcisi başlatılamadı: {exc.message}") from exc
+
+
 def run_triage(
     config: AegisConfig,
     request: TriageRequest,
@@ -265,13 +284,7 @@ def run_triage(
             "LLM triyajı için AEGIS_ALLOW_NETWORK=true ayarlayın."
         )
 
-    client = llm_client or build_llm_client(
-        config.triage.provider,
-        config.triage.model,
-        api_key=config.llm_api_key,
-        base_url=config.llm_base_url,
-        request_delay_sec=config.triage.request_delay_sec,
-    )
+    client = llm_client or _build_client_or_config_error(config)
     budget = BudgetGuard(
         max_usd=request.budget_usd if request.budget_usd is not None else config.budget.usd,
         max_tokens=(

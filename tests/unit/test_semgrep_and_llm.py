@@ -245,6 +245,126 @@ def test_openai_client_raises_enrichment_error_on_malformed_response(
         asyncio.run(client.complete_json("sys", "usr", {}))
 
 
+_NON_FINITE_OR_NEGATIVE_USAGE = [
+    '"total_tokens": Infinity',  # Python's json.loads accepts these literals
+    '"total_tokens": -Infinity',
+    '"total_tokens": NaN',
+    '"total_tokens": 1e999',  # parses to inf
+    '"total_tokens": -5',
+    '"prompt_tokens": 1e999, "completion_tokens": 3',
+    '"prompt_tokens": 3, "completion_tokens": -1',
+    '"total_tokens": 1' + "0" * 400,  # huge int: the cost estimate would overflow a float
+]
+
+
+@pytest.mark.parametrize("usage_json", _NON_FINITE_OR_NEGATIVE_USAGE)
+def test_openai_client_rejects_non_finite_negative_or_absurd_usage(
+    monkeypatch: pytest.MonkeyPatch, usage_json: str
+) -> None:
+    # `int(float("inf"))` raises OverflowError, which only EnrichmentError handlers catch: it
+    # crashed the whole scan and left the budget reservation held.
+    body = '{"choices": [{"message": {"content": "{}"}}], "usage": {' + usage_json + "}}"
+    _mock_httpx(monkeypatch, lambda request: httpx.Response(200, text=body))
+    client = OpenAICompatibleClient("gpt-4o-mini", api_key="sk-test")
+    with pytest.raises(EnrichmentError, match="geçersiz"):
+        asyncio.run(client.complete_json("sys", "usr", {}))
+
+
+@pytest.mark.parametrize(
+    "usage_json",
+    [
+        '"input_tokens": Infinity, "output_tokens": 1',
+        '"input_tokens": 1, "output_tokens": 1e999',
+        '"input_tokens": -1, "output_tokens": 1',
+        '"input_tokens": 1, "output_tokens": "many"',
+    ],
+)
+def test_anthropic_client_rejects_non_finite_negative_or_bad_usage(
+    monkeypatch: pytest.MonkeyPatch, usage_json: str
+) -> None:
+    body = '{"content": [{"type": "text", "text": "{}"}], "usage": {' + usage_json + "}}"
+    _mock_httpx(monkeypatch, lambda request: httpx.Response(200, text=body))
+    client = AnthropicClient("claude-3-5-sonnet", api_key="sk-ant-test")
+    with pytest.raises(EnrichmentError, match="geçersiz"):
+        asyncio.run(client.complete_json("sys", "usr", {}))
+
+
+def test_usage_counts_still_accept_plain_numbers() -> None:
+    from aegis.enrich.llm import _optional_int
+
+    assert _optional_int({}, "total_tokens") is None
+    assert _optional_int({"total_tokens": None}, "total_tokens") is None
+    assert _optional_int({"total_tokens": 0}, "total_tokens") == 0
+    assert _optional_int({"total_tokens": "12"}, "total_tokens") == 12
+    assert _optional_int({"total_tokens": 12.9}, "total_tokens") == 12
+
+
+def test_unparsable_usage_marks_the_finding_unverified_and_frees_the_reservation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    body = '{"choices": [{"message": {"content": "{}"}}], "usage": {"total_tokens": Infinity}}'
+    _mock_httpx(monkeypatch, lambda request: httpx.Response(200, text=body))
+    client = OpenAICompatibleClient("gpt-4o-mini", api_key="sk-test")
+    budget = BudgetGuard(max_usd=0, max_tokens=100_000)
+    outcome = asyncio.run(
+        triage_finding(_triage_finding_fixture(), "q = x", client=client, budget=budget)
+    )
+    assert outcome.verdict.status is TriageStatus.UNVERIFIED
+    assert "geçersiz" in outcome.verdict.rationale
+    assert budget.reserved_tokens == 0
+    assert budget.exceeded is False
+
+
+class _RaisingLLM:
+    model_id = "fake-model"
+
+    def __init__(self, exc: BaseException) -> None:
+        self._exc = exc
+
+    async def complete_json(
+        self, system: str, user: str, schema: dict[str, Any], max_tokens: int = 4096
+    ) -> Any:
+        raise self._exc
+
+
+@pytest.mark.parametrize("exc", [OverflowError("boom"), RuntimeError("boom"), KeyError("boom")])
+def test_reservation_is_released_when_the_client_raises_anything(exc: Exception) -> None:
+    async def _run() -> BudgetGuard:
+        budget = BudgetGuard(max_usd=0, max_tokens=100_000)
+        with pytest.raises(type(exc)):
+            await triage_finding(
+                _triage_finding_fixture(), "q = x", client=_RaisingLLM(exc), budget=budget
+            )
+        return budget
+
+    budget = asyncio.run(_run())
+    assert budget.reserved_tokens == 0
+    assert budget.exceeded is False
+
+
+def test_reservation_is_released_when_the_call_is_cancelled() -> None:
+    class _HangingLLM:
+        model_id = "fake-model"
+
+        async def complete_json(
+            self, system: str, user: str, schema: dict[str, Any], max_tokens: int = 4096
+        ) -> Any:
+            await asyncio.sleep(3600)
+
+    async def _run() -> BudgetGuard:
+        budget = BudgetGuard(max_usd=0, max_tokens=100_000)
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(
+                triage_finding(
+                    _triage_finding_fixture(), "q = x", client=_HangingLLM(), budget=budget
+                ),
+                timeout=0.05,
+            )
+        return budget
+
+    assert asyncio.run(_run()).reserved_tokens == 0
+
+
 def test_request_pacer_enforces_minimum_interval() -> None:
     import time
 
@@ -471,6 +591,57 @@ def test_budget_exhausted_findings_skip_pacer() -> None:
     assert all(o.verdict.status is TriageStatus.UNVERIFIED for o in outcomes)
 
 
+def test_schema_retry_refused_by_the_budget_is_reported_as_budget(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The first reply is malformed, but the retry is not made because the budget is spent. The
+    # report used to say "LLM output did not match the JSON schema", hiding the real cause.
+    requests = {"count": 0}
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        requests["count"] += 1
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"content": "not json"}}],
+                "usage": {"total_tokens": 10_000},
+            },
+        )
+
+    _mock_httpx(monkeypatch, _handler)
+    client = OpenAICompatibleClient("gpt-4o-mini", api_key="sk-test")
+    budget = BudgetGuard(max_usd=0, max_tokens=10_050)
+    outcome = asyncio.run(
+        triage_finding(_triage_finding_fixture(), "q = x", client=client, budget=budget)
+    )
+    assert outcome.verdict.status is TriageStatus.UNVERIFIED
+    assert outcome.verdict.rationale == "Bütçe sınırı aşıldı."
+    assert outcome.tokens_used == 10_000
+    assert requests["count"] == 1
+    assert budget.reserved_tokens == 0
+
+
+def test_malformed_replies_twice_are_reported_as_schema_errors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def _handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": "not json"}}], "usage": {"total_tokens": 10}},
+        )
+
+    _mock_httpx(monkeypatch, _handler)
+    client = OpenAICompatibleClient("gpt-4o-mini", api_key="sk-test")
+    budget = BudgetGuard(max_usd=0, max_tokens=0)
+    outcome = asyncio.run(
+        triage_finding(_triage_finding_fixture(), "q = x", client=client, budget=budget)
+    )
+    assert outcome.verdict.status is TriageStatus.UNVERIFIED
+    assert "şema" in outcome.verdict.rationale
+    assert outcome.tokens_used == 20
+    assert budget.reserved_tokens == 0
+
+
 def test_build_llm_client_wires_request_delay() -> None:
     paced = build_llm_client("ollama", "llama3.1", request_delay_sec=0.5)
     assert isinstance(paced, OpenAICompatibleClient)
@@ -629,6 +800,78 @@ def test_post_with_retries_waits_as_told_on_503(monkeypatch: pytest.MonkeyPatch)
     data = asyncio.run(_post_with_retries("https://example.com", headers={}, payload={}))
     assert data == {"ok": True}
     assert slept == [5.0, 4.0]
+
+
+@pytest.mark.parametrize("status", [400, 401, 403, 404, 422])
+def test_client_errors_fail_fast_without_retry_and_without_leaking_secrets(
+    monkeypatch: pytest.MonkeyPatch, status: int
+) -> None:
+    # A wrong key (401/403), model (404) or payload (400) never heals: retrying cost four requests
+    # and 1 + 2 + 4 s of backoff per finding. The final message must not echo the URL (a key may be
+    # a query parameter), the headers or the response body.
+    from aegis.enrich.llm import _post_with_retries
+
+    requests: list[httpx.Request] = []
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(status, json={"error": "bad key sk-body-secret"})
+
+    _mock_httpx(monkeypatch, _handler)
+    slept: list[float] = []
+
+    async def _record_sleep(delay: float) -> None:
+        slept.append(delay)
+
+    monkeypatch.setattr("aegis.enrich.llm.asyncio.sleep", _record_sleep)
+    with pytest.raises(EnrichmentError) as caught:
+        asyncio.run(
+            _post_with_retries(
+                "https://example.com/v1/chat?key=SECRET-QUERY-KEY",
+                headers={"Authorization": "Bearer SECRET-HEADER-TOKEN"},
+                payload={},
+            )
+        )
+    assert len(requests) == 1
+    assert slept == []
+    message = str(caught.value)
+    assert str(status) in message
+    for secret in ("SECRET-QUERY-KEY", "SECRET-HEADER-TOKEN", "sk-body-secret", "example.com"):
+        assert secret not in message
+
+
+@pytest.mark.parametrize("status", [429, 500, 502, 503, 504, 529])  # 529: Anthropic "overloaded"
+def test_retryable_statuses_are_still_retried(monkeypatch: pytest.MonkeyPatch, status: int) -> None:
+    from aegis.enrich.llm import _post_with_retries
+
+    responses = [
+        httpx.Response(status, json={}),
+        httpx.Response(status, json={}),
+        httpx.Response(200, json={"ok": True}),
+    ]
+    _mock_httpx(monkeypatch, lambda request: responses.pop(0))
+    _no_sleep(monkeypatch)
+    data = asyncio.run(_post_with_retries("https://example.com", headers={}, payload={}))
+    assert data == {"ok": True}
+    assert responses == []
+
+
+def test_transport_errors_are_still_retried(monkeypatch: pytest.MonkeyPatch) -> None:
+    from aegis.enrich.llm import _post_with_retries
+
+    attempts = {"count": 0}
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        attempts["count"] += 1
+        if attempts["count"] < 3:
+            raise httpx.ConnectError("connection refused", request=request)
+        return httpx.Response(200, json={"ok": True})
+
+    _mock_httpx(monkeypatch, _handler)
+    _no_sleep(monkeypatch)
+    data = asyncio.run(_post_with_retries("https://example.com", headers={}, payload={}))
+    assert data == {"ok": True}
+    assert attempts["count"] == 3
 
 
 def test_retry_after_accepts_http_dates() -> None:

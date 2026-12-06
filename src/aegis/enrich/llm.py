@@ -109,14 +109,31 @@ def _estimate_cost_usd(
     return round((total_tokens / 1_000_000) * rate, 6)
 
 
+# No real model call reports anywhere near this many tokens. A larger value is a broken or hostile
+# reply, and would overflow the float arithmetic of the cost estimate.
+_MAX_REPORTED_TOKENS = 10**12
+
+
+def _invalid_usage(key: str) -> EnrichmentError:
+    return EnrichmentError(f"LLM yanıtında geçersiz `{key}` değeri.")
+
+
 def _optional_int(usage: dict[str, Any], key: str) -> int | None:
+    """Read a token count from a provider `usage` object: None if absent, else 0..1e12.
+
+    JSON from the network may hold `Infinity`, `NaN`, `1e999`, negative or absurd numbers; every
+    such value becomes an `EnrichmentError` (one unverified finding), never another exception.
+    """
     value = usage.get(key)
     if value is None:
         return None
     try:
-        return int(value)
-    except (TypeError, ValueError) as exc:
-        raise EnrichmentError(f"LLM yanıtında geçersiz `{key}` değeri.") from exc
+        number = int(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise _invalid_usage(key) from exc
+    if not 0 <= number <= _MAX_REPORTED_TOKENS:
+        raise _invalid_usage(key)
+    return number
 
 
 _MAX_RETRY_DELAY_SEC = 30.0
@@ -155,9 +172,12 @@ def _seconds_until_http_date(value: str) -> float | None:
         return None
 
 
-# Rate limiting (429) and overloaded/failing servers (5xx) need the same, longer backoff; a
-# transient network error keeps the short one. `Retry-After` is defined for 429 and 503.
-_SLOW_BACKOFF_STATUSES = frozenset({429, 500, 502, 503, 504})
+# The only HTTP statuses worth another attempt: rate limiting (429) and overloaded/failing servers
+# (5xx; 529 is Anthropic's "overloaded_error"). They share the longer backoff; a transient network
+# error keeps the short one. Every other error status (401, 403, 404, 400, ...) is final: retrying
+# cannot change it and only burns the retry delays for each finding. `Retry-After` is defined for
+# 429 and 503.
+_RETRYABLE_STATUSES = frozenset({429, 500, 502, 503, 504, 529})
 _RETRY_AFTER_STATUSES = frozenset({429, 503})
 
 
@@ -177,7 +197,7 @@ def _raw_retry_delay(attempt: int, exc: Exception) -> float:
             retry_after = _parse_retry_after(exc.response.headers.get("Retry-After"))
             if retry_after is not None:
                 return retry_after
-        if status in _SLOW_BACKOFF_STATUSES:
+        if status in _RETRYABLE_STATUSES:
             return float(min(_MAX_RETRY_DELAY_SEC, 2.0 * (2**attempt)))
     return float(min(15.0, 1.0 * (2**attempt)))
 
@@ -218,6 +238,20 @@ class RequestPacer:
             await asyncio.sleep(delay)
 
 
+def _check_status(resp: httpx.Response) -> None:
+    """Raise `HTTPStatusError` for a retryable status, `EnrichmentError` for any other error.
+
+    The final message carries the status code only: not the URL (it may hold a key as a query
+    parameter), not the request headers and not the response body.
+    """
+    if resp.status_code in _RETRYABLE_STATUSES:
+        raise httpx.HTTPStatusError(f"HTTP {resp.status_code}", request=resp.request, response=resp)
+    if not resp.is_success:
+        raise EnrichmentError(
+            f"LLM API çağrısı başarısız (HTTP {resp.status_code}, yeniden denenmedi)"
+        )
+
+
 async def _post_with_retries(
     url: str,
     *,
@@ -234,13 +268,7 @@ async def _post_with_retries(
                 if pacer is not None:
                     await pacer.wait_turn()
                 resp = await client.post(url, headers=headers, json=payload)
-                if resp.status_code in (429, 500, 502, 503, 504):
-                    raise httpx.HTTPStatusError(
-                        f"HTTP {resp.status_code}",
-                        request=resp.request,
-                        response=resp,
-                    )
-                resp.raise_for_status()
+                _check_status(resp)
                 data = resp.json()
                 if not isinstance(data, dict):
                     raise EnrichmentError("LLM yanıtı JSON nesnesi değil.")
@@ -378,13 +406,10 @@ class AnthropicClient:
         usage = data.get("usage")
         if usage is not None and not isinstance(usage, dict):
             raise EnrichmentError("LLM yanıtında geçersiz `usage` alanı.")
-        try:
-            usage_dict = usage or {}
-            tokens = int(usage_dict.get("input_tokens", 0)) + int(
-                usage_dict.get("output_tokens", 0)
-            )
-        except (TypeError, ValueError) as exc:
-            raise EnrichmentError("LLM yanıtında geçersiz token kullanım değeri.") from exc
+        usage_dict = usage or {}
+        tokens = (_optional_int(usage_dict, "input_tokens") or 0) + (
+            _optional_int(usage_dict, "output_tokens") or 0
+        )
         return LLMResult(
             raw_text="\n".join(text_parts),
             tokens_used=tokens,

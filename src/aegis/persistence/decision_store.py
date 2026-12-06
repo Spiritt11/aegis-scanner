@@ -16,6 +16,54 @@ _COLLECTION_NAME = "findings"
 _SCHEMA_VERSION = "1"
 
 
+def _import_chromadb() -> Any:
+    """Import `chromadb` (telemetry off) or raise `EnrichmentError` when it is not installed."""
+    os.environ.setdefault("ANONYMIZED_TELEMETRY", "False")
+    logging.getLogger("chromadb.telemetry.product.posthog").setLevel(logging.CRITICAL)
+    try:
+        import chromadb  # type: ignore[import-not-found]
+    except ImportError as exc:
+        raise EnrichmentError("ChromaDB kurulu değil (`pip install -e '.[store]'`).") from exc
+    return chromadb
+
+
+def _audit_index_entries(
+    records: list[dict[str, Any]],
+) -> dict[str, tuple[str, dict[str, Any]]]:
+    """Map document id to `(document, metadata)`: the newest indexable audit record per id."""
+    entries: dict[str, tuple[str, dict[str, Any]]] = {}
+    for rec in reversed(records):
+        fp = str(rec.get("fingerprint", ""))
+        verdict = rec.get("verdict")
+        repo_id = str(rec.get("repo_id", ""))
+        doc_id = f"{repo_id}:{fp}" if repo_id else fp
+        if not fp or doc_id in entries or not verdict:
+            continue
+        document = (
+            f"[{rec.get('rule_id', '')}] {rec.get('file_path', '')} "
+            f"-> {verdict}: {rec.get('rationale', '')}"
+        )
+        entries[doc_id] = (
+            document,
+            {
+                "rule_id": str(rec.get("rule_id", "")),
+                "cwe": str(rec.get("cwe") or ""),
+                "severity": str(rec.get("severity", "medium")),
+                "file_path": str(rec.get("file_path", "")),
+                "language": str(rec.get("language", "unknown")),
+                "verdict": str(verdict),
+                "confidence": float(rec.get("confidence") or 0.0),
+                "repo_id": str(rec.get("repo_id", "")),
+                "schema_version": _SCHEMA_VERSION,
+                "created_at": str(rec.get("ts", "")),
+                "model_id": str(rec.get("model_id") or ""),
+                "semgrep_version": str(rec.get("semgrep_version", "")),
+                "prompt_version": str(rec.get("prompt_version") or ""),
+            },
+        )
+    return entries
+
+
 class DecisionStore:
     """Persistent local ChromaDB store for past triage decisions."""
 
@@ -29,13 +77,7 @@ class DecisionStore:
             return None
         if self._collection is not None:
             return self._collection
-        os.environ.setdefault("ANONYMIZED_TELEMETRY", "False")
-        logging.getLogger("chromadb.telemetry.product.posthog").setLevel(logging.CRITICAL)
-        try:
-            import chromadb  # type: ignore[import-not-found]
-        except ImportError as exc:
-            raise EnrichmentError("ChromaDB kurulu değil (`pip install -e '.[store]'`).") from exc
-
+        chromadb = _import_chromadb()
         try:
             self._path.mkdir(parents=True, exist_ok=True)
             try:
@@ -161,7 +203,12 @@ class DecisionStore:
         return len(ids)
 
     def clear(self) -> None:
-        """Remove local ChromaDB directory (audit log is preserved)."""
+        """Remove local ChromaDB directory (audit log is preserved).
+
+        A disabled store does not manage the directory, so it is left untouched.
+        """
+        if not self._enabled:
+            return
         self._collection = None
         if self._path.exists():
             shutil.rmtree(self._path)
@@ -186,53 +233,29 @@ class DecisionStore:
         }
 
     def rebuild_from_audit(self, records: list[dict[str, Any]]) -> int:
-        """Rebuild ChromaDB index from append-only audit records."""
+        """Rebuild ChromaDB index from append-only audit records.
+
+        The existing index is only replaced when at least one record can be indexed: a disabled
+        store, an empty/wrong audit directory or records without a verdict leave it untouched
+        (and return 0) instead of wiping it.
+        """
+        if not self._enabled:
+            return 0
+        entries = _audit_index_entries(records)
+        if not entries:
+            return 0
+
+        # Check before `clear()` that a new index can be written at all: without ChromaDB the
+        # rebuild must fail with the old index still in place.
+        _import_chromadb()
         self.clear()
-        if not self._enabled or not records:
-            return 0
         collection = self._get_collection()
-        if collection is None:
-            return 0
-
-        ids: list[str] = []
-        documents: list[str] = []
-        metadatas: list[dict[str, Any]] = []
-        seen: set[str] = set()
-
-        for rec in reversed(records):
-            fp = str(rec.get("fingerprint", ""))
-            verdict = rec.get("verdict")
-            repo_id = str(rec.get("repo_id", ""))
-            doc_id = f"{repo_id}:{fp}" if repo_id else fp
-            if not fp or doc_id in seen or not verdict:
-                continue
-            seen.add(doc_id)
-            ids.append(doc_id)
-            documents.append(
-                f"[{rec.get('rule_id', '')}] {rec.get('file_path', '')} "
-                f"-> {verdict}: {rec.get('rationale', '')}"
+        try:
+            collection.upsert(
+                ids=list(entries),
+                documents=[document for document, _ in entries.values()],
+                metadatas=[metadata for _, metadata in entries.values()],
             )
-            metadatas.append(
-                {
-                    "rule_id": str(rec.get("rule_id", "")),
-                    "cwe": str(rec.get("cwe") or ""),
-                    "severity": str(rec.get("severity", "medium")),
-                    "file_path": str(rec.get("file_path", "")),
-                    "language": str(rec.get("language", "unknown")),
-                    "verdict": str(verdict),
-                    "confidence": float(rec.get("confidence") or 0.0),
-                    "repo_id": str(rec.get("repo_id", "")),
-                    "schema_version": _SCHEMA_VERSION,
-                    "created_at": str(rec.get("ts", "")),
-                    "model_id": str(rec.get("model_id") or ""),
-                    "semgrep_version": str(rec.get("semgrep_version", "")),
-                    "prompt_version": str(rec.get("prompt_version") or ""),
-                }
-            )
-
-        if ids:
-            try:
-                collection.upsert(ids=ids, documents=documents, metadatas=metadatas)
-            except Exception as exc:
-                raise EnrichmentError(f"ChromaDB yazımı başarısız ({self._path}): {exc}") from exc
-        return len(ids)
+        except Exception as exc:
+            raise EnrichmentError(f"ChromaDB yazımı başarısız ({self._path}): {exc}") from exc
+        return len(entries)

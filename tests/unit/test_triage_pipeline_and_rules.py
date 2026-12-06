@@ -301,6 +301,47 @@ def test_triage_with_pending_findings_still_requires_network(tmp_path: Path) -> 
         )
 
 
+def test_triage_client_setup_failure_is_a_config_error(tmp_path: Path) -> None:
+    from aegis.config import SecurityConfig, TriageConfig
+    from aegis.domain.errors import ConfigError
+
+    report_path = _write_initial_report(tmp_path)
+    cfg = AegisConfig(
+        triage=TriageConfig(provider="anthropic"),
+        security=SecurityConfig(allow_network=True),  # network on, but no API key
+    )
+    with pytest.raises(ConfigError, match="AEGIS_LLM_API_KEY") as excinfo:
+        run_triage(
+            cfg,
+            TriageRequest(report_path=report_path, workspace_root=tmp_path),
+            store=DecisionStore(tmp_path / ".aegis" / "chroma", enabled=False),
+            audit_log=AuditLog(tmp_path / ".aegis" / "audit"),
+        )
+    assert excinfo.value.exit_code == 2
+
+
+def test_cli_triage_without_api_key_exits_nonzero_and_keeps_report(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # `EnrichmentError.exit_code` is 0 ("non-fatal" for scan): `aegis triage` used to print the
+    # error and still exit 0, so CI counted a triage that never ran as success.
+    monkeypatch.chdir(tmp_path)
+    report_path = _write_initial_report(tmp_path)
+    before = report_path.read_text(encoding="utf-8")
+    monkeypatch.setenv("AEGIS_ALLOW_NETWORK", "true")
+    monkeypatch.setenv("AEGIS_LLM_PROVIDER", "anthropic")
+    monkeypatch.delenv("AEGIS_LLM_API_KEY", raising=False)
+    monkeypatch.delenv("AEGIS_LLM_BASE_URL", raising=False)
+    monkeypatch.setattr("aegis.config._global_dotenv_path", lambda: tmp_path / "no-global.env")
+
+    res = runner.invoke(app, ["triage", str(report_path)])
+
+    assert res.exit_code == 2
+    assert "AEGIS_LLM_API_KEY" in res.stderr
+    assert "Triyaj güncellendi" not in res.stdout
+    assert report_path.read_text(encoding="utf-8") == before
+
+
 def test_exposure_survives_the_json_report_round_trip(tmp_path: Path) -> None:
     import dataclasses
 

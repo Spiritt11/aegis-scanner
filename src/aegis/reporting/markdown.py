@@ -1,4 +1,7 @@
-"""Markdown report renderer with strict untrusted-text escaping (API.md §3.3)."""
+"""Markdown report renderer with strict untrusted-text escaping (API.md §3.3).
+
+Renderers expect a result already redacted by `aegis.reporting.render_report`.
+"""
 
 from __future__ import annotations
 

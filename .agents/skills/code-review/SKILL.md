@@ -71,6 +71,9 @@ Lint and tests did not catch any of these; each one shipped and was found in ext
 20. **Non-finite numbers from outside:** Does any value parsed with `float()` from a header, file or
     LLM reply reach `sleep`, timeouts, budgets or comparisons? `float("nan")` parses, passes `<= 0`
     and survives `min()`; check `math.isfinite`. Code inside an `except` block can raise too.
+    `int(float("inf"))` raises `OverflowError`, not `ValueError`, and a 400-digit integer passes
+    `int()` but overflows later float math: read outside numbers in one bounded helper that maps
+    these to a domain error.
 21. **Bound size, not only count:** A limit on lines/items does not bound bytes (one minified line can
     be hundreds of KB). Anything sent to the LLM, logged or stored needs a character/byte cap too.
 22. **Redact before you cut:** Does any truncation, clipping, windowing or summarizing of text that
@@ -82,5 +85,31 @@ Lint and tests did not catch any of these; each one shipped and was found in ext
 24. **Determinism of external tools:** Does a subprocess (Semgrep, git) produce the same output on identical
     input? Parallelism, timeouts or network-fetched configs can make results flap; run it twice before
     comparing "before vs after". Every user-facing command (e.g. `rules validate --strict`) needs a test.
+25. **External tool's placeholder output taken for real data:** Does an identity-forming value
+    (fingerprint, cache key, baseline entry) come from a tool field that can hold a placeholder? Semgrep
+    without `semgrep login` returns `"requires login"` in `extra.lines`, so fingerprints ignored the code.
+    Recognize the placeholder, recompute from the source (bounded, inside the scan root), and test with
+    the tool's real output, not only hand-written JSON.
+26. **Untrusted environment loading: allow-list, not deny-list:** Can a file from the scanned repo (`.env`)
+    put any key into the process environment? Load only the known prefix (`AEGIS_*`), report ignored keys
+    by name only; a deny-list of "sensitive" keys lets `LD_PRELOAD` / `HTTPS_PROXY` through.
+27. **Destructive step before its preconditions:** Does a command delete or overwrite existing state (index,
+    report, cache) before it knows the replacement can be built and written? Prepare the new data and check
+    every precondition (missing dependency, empty input, disabled store) first; clear and write last.
+28. **Exit code of the command, not of the error class:** Does a failure exit non-zero when the command's only
+    product was not produced? An error type that is non-fatal for `scan` (`EnrichmentError`, exit 0) can be
+    fatal for `triage` / `index`. Test the exit code of every failure path.
+29. **Derived fields follow the final decision:** When a post-parse gate changes a verdict, are the other
+    fields from the same reply (severity adjustment, confidence) recomputed from the *final* verdict? An
+    untrusted answer must not move severity (`policy-12`: adjustment only on a final `true_positive`).
+30. **One redaction chokepoint:** Does every output format pass through a single redaction step
+    (`render_report`), covering every free-text field? Per-renderer `redact()` calls forget a format or a
+    field (Markdown; `title`, `warnings`). Test each format with each free-text field.
+31. **Retry only transient errors:** Does a retry loop catch only an explicit set (429/5xx/529, transport
+    errors)? A 401/403/404/400 must fail at once with the status code only; test one request and no sleep.
+    Include provider-specific transient codes (Anthropic 529).
+32. **Shape of parsed repo files:** Is every JSON/TOML file read from the scanned repo (`package.json`) checked
+    for type (object vs list/`null`) and depth (`RecursionError`), and is what reaches the LLM bounded
+    *after* redaction?
 
 For each new behavior, write at least one test for the edge case, not only the happy path.

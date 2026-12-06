@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -147,6 +149,133 @@ def test_cli_index_stats_and_clear(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     res_clear = runner.invoke(app, ["index", "clear"])
     assert res_clear.exit_code == 0
     assert "temizlendi" in res_clear.stdout
+
+
+def _index_project(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, store_enabled: bool = True
+) -> tuple[Path, Path, Path]:
+    """Config + existing index dir + audit dir holding one verdict record."""
+    monkeypatch.delenv("AEGIS_STORE_PATH", raising=False)
+    store_dir = tmp_path / "chroma"
+    store_dir.mkdir()
+    (store_dir / "index.bin").write_bytes(b"existing index")
+    config = tmp_path / "aegis.toml"
+    config.write_text(
+        f'[store]\npath = "{store_dir}"\nenabled = {str(store_enabled).lower()}\n',
+        encoding="utf-8",
+    )
+    audit_dir = tmp_path / "audit"
+    audit_dir.mkdir()
+    record = {"fingerprint": "sha256:a", "verdict": "true_positive", "repo_id": "r1"}
+    (audit_dir / "2026-11-14.jsonl").write_text(json.dumps(record) + "\n", encoding="utf-8")
+    return config, store_dir, audit_dir
+
+
+def test_cli_index_rebuild_with_no_audit_records_keeps_index_and_exits_2(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A wrong/empty --audit-dir used to delete the index and report "0 kayıt" with exit 0.
+    config, store_dir, _ = _index_project(tmp_path, monkeypatch)
+    empty_audit = tmp_path / "wrong-audit-dir"
+
+    res = runner.invoke(
+        app, ["index", "rebuild", "--config", str(config), "--audit-dir", str(empty_audit)]
+    )
+
+    assert res.exit_code == 2
+    assert "Uyarı" in res.stderr
+    assert "yeniden inşa edildi" not in res.stdout
+    assert (store_dir / "index.bin").read_bytes() == b"existing index"
+
+
+def test_cli_index_rebuild_with_disabled_store_keeps_index_and_exits_2(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config, store_dir, audit_dir = _index_project(tmp_path, monkeypatch, store_enabled=False)
+
+    res = runner.invoke(
+        app, ["index", "rebuild", "--config", str(config), "--audit-dir", str(audit_dir)]
+    )
+
+    assert res.exit_code == 2
+    assert "devre dışı" in res.stderr
+    assert (store_dir / "index.bin").read_bytes() == b"existing index"
+
+
+def test_cli_index_rebuild_reports_the_rebuilt_record_count(
+    chromadb_installed: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class _Collection:
+        def __init__(self) -> None:
+            self.ids: list[str] = []
+
+        def upsert(self, *, ids: list[str], **_: object) -> None:
+            self.ids = ids
+
+    collection = _Collection()
+    monkeypatch.setattr(
+        "aegis.persistence.decision_store.DecisionStore._get_collection",
+        lambda self: collection,
+    )
+    config, _, audit_dir = _index_project(tmp_path, monkeypatch)
+
+    res = runner.invoke(
+        app, ["index", "rebuild", "--config", str(config), "--audit-dir", str(audit_dir)]
+    )
+
+    assert res.exit_code == 0
+    assert "1 kayıt" in res.stdout
+    assert collection.ids == ["r1:sha256:a"]
+
+
+def test_cli_index_rebuild_without_chromadb_fails_and_keeps_index(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # `EnrichmentError.exit_code` is 0: the failed rebuild used to print "Hata" and exit 0,
+    # after the old index had already been deleted.
+    config, store_dir, audit_dir = _index_project(tmp_path, monkeypatch)
+    monkeypatch.setitem(sys.modules, "chromadb", None)  # makes `import chromadb` raise ImportError
+
+    res = runner.invoke(
+        app, ["index", "rebuild", "--config", str(config), "--audit-dir", str(audit_dir)]
+    )
+
+    assert res.exit_code == 1
+    assert "kurulu değil" in res.stderr
+    assert (store_dir / "index.bin").read_bytes() == b"existing index"
+
+
+def test_cli_index_rebuild_write_failure_exits_nonzero(
+    chromadb_installed: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class _BrokenCollection:
+        def upsert(self, **_: object) -> None:
+            raise RuntimeError("disk full")
+
+    monkeypatch.setattr(
+        "aegis.persistence.decision_store.DecisionStore._get_collection",
+        lambda self: _BrokenCollection(),
+    )
+    config, _, audit_dir = _index_project(tmp_path, monkeypatch)
+
+    res = runner.invoke(
+        app, ["index", "rebuild", "--config", str(config), "--audit-dir", str(audit_dir)]
+    )
+
+    assert res.exit_code == 1
+    assert "yazımı başarısız" in res.stderr
+
+
+def test_cli_index_clear_with_disabled_store_deletes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config, store_dir, _ = _index_project(tmp_path, monkeypatch, store_enabled=False)
+
+    res = runner.invoke(app, ["index", "clear", "--config", str(config)])
+
+    assert res.exit_code == 0
+    assert "silinmedi" in res.stdout
+    assert (store_dir / "index.bin").read_bytes() == b"existing index"
 
 
 def test_resolve_targets_exclude_tests(tmp_path: Path) -> None:

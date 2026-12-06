@@ -1,7 +1,7 @@
 # Dersler — harici incelemelerin bulduğu hatalar
 
 Qodo (`qodo-code-review[bot]`) şimdiye kadar **101 bulgu** verdi (PR #1: 28, PR #2: 7, PR #3: 17, PR #5: 5, PR #6: 7 — biri yanlış alarm, PR #7: 0, PR #8: 1, PR #9: 7 — biri push öncesi iç incelemede de bulunmuştu, PR #10: 3, PR #12: 2 — ikisi de redaction (karesel PEM taraması, 40 karakterlik etiket sınırı), PR #13: 15, PR #15: 9). Hiçbirini
-ruff/mypy/testler yakalamadı. Bu hatalardan çıkan *türler* kontrol listesi olarak
+ruff/mypy/testler yakalamadı. Ayrıca 2026-11-30'da push öncesi **iç kod incelemesi** (3 inceleme ajanı) 2 kritik + 7 önemli hata buldu; onlar Qodo sayısına dahil değil, aşağıda `İ1–İ10` olarak. Bu hatalardan çıkan *türler* kontrol listesi olarak
 [`.agents/skills/code-review/SKILL.md`](../skills/code-review/SKILL.md)'de; kod yazmadan ve push'tan
 önce o listeyle diff'i incele.
 
@@ -20,6 +20,27 @@ ruff/mypy/testler yakalamadı. Bu hatalardan çıkan *türler* kontrol listesi o
    (önceden slot ayırma) düzeltildi ve her seferinde Qodo yeni bulgu çıkardı. Eşzamanlı kod
    (kilit, event loop, iptal, sıralama) en çok hata çıkan alan; tasarımı baştan düşün.
 4. **Her yeni seçenek için dokümanları güncelle:** `aegis.toml.example`, `docs/API.md`, `CHANGELOG.md`.
+
+## İç kod incelemesi (2026-11-30, `fix/review-findings`) — 59/100; 2 kritik + 7 önemli hata düzeltildi
+
+Qodo değil, push öncesi 3 inceleme ajanı bulguladı (numaralar `İ` önekli: Qodo numaralandırmasından ayrı). Hiçbirini
+ruff/mypy/testler yakalamadı. Düzeltilmeyenler: NEXT.md B2.
+
+| # | Bulgu | Kök neden | Ders |
+|---|---|---|---|
+| İ1 (kritik) | `semgrep login` yokken parmak izi koddan bağımsız: Semgrep `extra.lines` yerine "requires login" döndürüyor | Harici aracın **yer tutucu** çıktısı gerçek kod sanıldı; parmak izi yalnızca kural + dosya + sıradan oluştu, bir bulgu eklenince baseline/audit/karar kayıtları başka koda kaydı | Kimlik/parmak izi üreten girdiyi **gerçek araç çıktısıyla** (araç yer tutucu döndürdüğü durumda da) test et; yer tutucuyu tanı, değeri kaynaktan sınırlı ve kök dışına çıkmadan yeniden hesapla |
+| İ2 (kritik) | Yerel `.env`'den `LD_PRELOAD`, `HTTPS_PROXY`, `SSL_CERT_FILE` ortama giriyor | Güvenilmeyen kaynakta **deny-list**: yalnızca üç AEGIS anahtarı engellenmişti | Güvenilmeyen kaynaktan ortam değişkeni yüklerken allow-list (`AEGIS_*`); yok sayılanları yalnızca adıyla bildir |
+| İ3 | 4xx yanıtı da yeniden deneniyor (yanlış anahtar/model: bulgu başına 4 istek, ~7 sn) | `raise_for_status()` her durumu `HTTPStatusError` yaptı, retry döngüsü hepsini yakaladı | Yalnızca geçici hataları yeniden dene (açık durum kümesi: 429/5xx **+ sağlayıcıya özgü 529**, taşıma hataları); 401/404/400 için "tek istek, bekleme yok" testi yaz |
+| İ4 | Geçici rezervasyon çakışması bütçeyi kalıcı kilitliyor | `exceeded` bayrağı, diğer çağrıların rezervasyonlarıyla *projeksiyon* aşılınca da kalıcı kuruldu | Kalıcı bayrak yalnızca **gerçekleşmiş** harcamaya bağlanır; geçici durum yalnızca o çağrıyı reddeder (SKILL madde 4'ün somut örneği) |
+| İ5 | `Infinity` / `1e999` token sayısı `OverflowError` ile taramayı çökertiyor, rezervasyon serbest kalmıyor | `int(float("inf"))` `OverflowError`; yalnızca `EnrichmentError` yakalanıyordu; serbest bırakma `finally`'de değildi | Dışarıdan gelen sayıyı tek yardımcıyla (`_optional_int`) oku: taşma → alan hatası, negatif/aşırı büyük reddedilir (madde 20'nin `int()` yüzü); kaynak bırakma her zaman `finally`'de |
+| İ6 | `package.json` liste/`null`/aşırı iç içe olunca AttributeError/RecursionError; 2 MB `engines` her prompt'a giriyor | Taranan repo dosyası beklenen biçimde sanıldı; `except (OSError, ValueError)` dardı; uzunluk sınırı yoktu | Taranan repodan ayrıştırılan **her** yapının biçimini (tip, derinlik) doğrula, `RecursionError`'ı yakala, sonucu **redaksiyondan sonra** sınırla |
+| İ7 | `severity_adjustment` nihai karardan bağımsız uygulanıyor (güven 0.2'lik "raise" medium'u high yapıyor) | Kapı (güven eşiği, kural 8) kararı `uncertain` yaptı ama ayrıştırılmış `raise`/`lower` olduğu gibi kaldı | Bir kapı kararı değiştirince aynı yanıttan türeyen **diğer alanları** da nihai karara göre hesapla (PR #3 tur 4 dersinin tekrarı); `policy-12` |
+| İ8 | `aegis triage` istemci kurulamayınca exit 0 | `EnrichmentError.exit_code == 0` ("scan için ölümcül değil"); triage'ın tek ürünü LLM kararı | Bir hata türünün çıkış kodunu, **kullanıldığı komutun** ürününe göre değerlendir; ürün üretilmediyse sıfır dışı kodla çık |
+| İ9 | Markdown raporu hiç redakte edilmiyor; `title`/`warnings` hiçbir biçimde | Redaksiyon biçim başına elle çağrılıyor ve alan listesi elle tutuluyordu | Redaksiyonu tek geçiş noktasına koy (`render_report` → redakte kopya); yeni biçim/alan unutamaz. Test: her biçim × her serbest metin alanı |
+| İ10 | `aegis index rebuild` önce indeksi siliyor, sonra yazmayı deniyor (ChromaDB yok / kayıt yok / devre dışı); hata exit 0 | `clear()` ön koşul kontrolünden önceydi; ayrıca İ8'in aynısı | Yıkıcı adım **en sona**: önce yazılacakları hazırla ve ön koşulları (içe aktarma, kayıt var mı, etkin mi) denetle. Kalan sınır (clear sonrası yazma da başarısız olursa) NEXT.md B2'de |
+
+Ek: P4'te bir düzeltme turu gerekti — İ10'un ilk düzeltmesi yalnızca "kayıt yok" durumunu kapatmıştı; ChromaDB'siz yol hâlâ önce
+siliyordu ve exit 0 dönüyordu. Yıkıcı bir adımı düzeltirken **tüm başarısızlık nedenlerini** (eksik bağımlılık, boş girdi, devre dışı) say.
 
 ## PR #15 (2026-11-21) — tur 1: 2 bulgu, ikisi de düzeltildi
 

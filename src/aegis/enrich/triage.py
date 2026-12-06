@@ -7,6 +7,7 @@ import json
 import re
 from dataclasses import dataclass
 from functools import lru_cache
+from typing import Any
 
 from pydantic import ValidationError
 
@@ -21,7 +22,7 @@ from aegis.domain.models import (
     TriageVerdict,
 )
 from aegis.enrich.budget import BudgetGuard
-from aegis.enrich.llm import LLMClient
+from aegis.enrich.llm import LLMClient, LLMResult
 from aegis.enrich.redact import redact
 from aegis.enrich.schemas import TriageEvidenceSchema, TriageResponseSchema
 
@@ -68,7 +69,7 @@ _SYSTEM_PROMPT = (
 # Bump when post-parse enforcement in `triage_finding` changes (code, not prompt text).
 # Prompt text, the user-prompt template, the response schema and the language are covered
 # automatically by `triage_prompt_version`, which hashes a full rendered prompt.
-_TRIAGE_POLICY_TAG = "policy-11"
+_TRIAGE_POLICY_TAG = "policy-12"
 
 # Debug-mode findings, where the flagged line is itself the exposure (no attacker data flow
 # exists), e.g. a Flask/Django app started with debug mode on. Both the CWE and a `debug` token in
@@ -115,6 +116,10 @@ _SEVERE_FP_NOTE = (
     "(`aegis triage --fingerprint ... --verdict false_positive`) bastırılabilir.]"
 )
 
+
+_BUDGET_EXCEEDED_REASON = "Bütçe sınırı aşıldı."
+_SCHEMA_MISMATCH_REASON = "LLM çıktısı JSON şemasına uymadı."
+_LLM_ATTEMPTS = 2  # one call plus one retry after an unparsable reply
 
 _NO_SOURCE_NOTE = (
     "[LLM true_positive önerdi ancak bağlamda görünen bir saldırgan kaynağı (evidence kind=source) "
@@ -264,6 +269,24 @@ class TriageOutcome:
     cost_usd: float
     schema_ok: bool
 
+    @classmethod
+    def unverified(
+        cls,
+        reason: str,
+        model_id: str,
+        prompt_hash: str,
+        tokens_used: int = 0,
+        cost_usd: float = 0.0,
+    ) -> TriageOutcome:
+        """Outcome of a finding that could not be triaged; `reason` is shown to the user."""
+        return cls(
+            verdict=TriageVerdict.unverified(reason, model_id=model_id),
+            prompt_hash=prompt_hash,
+            tokens_used=tokens_used,
+            cost_usd=cost_usd,
+            schema_ok=False,
+        )
+
 
 def _strip_json_fences(raw: str) -> str:
     text = raw.strip()
@@ -363,6 +386,47 @@ def triage_prompt_version(lang: str = "en") -> str:
     return "sha256:" + hashlib.sha256(material.encode("utf-8")).hexdigest()[:16]
 
 
+def _final_severity_adjustment(
+    adjustment: SeverityAdjustment, verdict: Verdict, *, is_severe: bool
+) -> SeverityAdjustment:
+    """Let severity move only for a confirmed true_positive, and never down for high/critical.
+
+    `verdict` is the final one. A reply that the evidence gate or the confidence threshold turned
+    into `uncertain` (or any non-true_positive verdict) must not still raise or lower severity:
+    that would let an unproven answer decide the `--fail-on` gate.
+    """
+    if verdict is not Verdict.TRUE_POSITIVE:
+        return SeverityAdjustment.KEEP
+    if adjustment is SeverityAdjustment.LOWER and is_severe:
+        return SeverityAdjustment.KEEP
+    return adjustment
+
+
+async def _complete_within_reservation(
+    client: LLMClient,
+    budget: BudgetGuard,
+    system_prompt: str,
+    user_prompt: str,
+    schema: dict[str, Any],
+    reserved: int,
+) -> LLMResult:
+    """One LLM call that settles its `reserved` tokens on every exit path.
+
+    Success records the real usage (which releases the reservation). Any exception, whether an
+    `EnrichmentError`, an unexpected one or a cancellation, releases the reservation unspent
+    before it propagates, so a failed call can never keep blocking the calls after it.
+    """
+    settled = False
+    try:
+        res = await client.complete_json(system_prompt, user_prompt, schema)
+        await budget.record(res.tokens_used, res.cost_usd, reserved=reserved)
+        settled = True
+        return res
+    finally:
+        if not settled:
+            await budget.release_reservation(reserved)
+
+
 async def triage_finding(
     finding: Finding,
     code_context: str,
@@ -383,53 +447,37 @@ async def triage_finding(
     )
 
     estimated_tokens = max(500, len(user_prompt) // 4 + 400)
-    if not await budget.try_reserve(estimated_tokens):
-        return TriageOutcome(
-            verdict=TriageVerdict.unverified("Bütçe sınırı aşıldı.", model_id=client.model_id),
-            prompt_hash=prompt_hash,
-            tokens_used=0,
-            cost_usd=0.0,
-            schema_ok=False,
-        )
-
     schema_dict = TriageResponseSchema.model_json_schema()
     total_tokens = 0
     total_cost = 0.0
     parsed: TriageResponseSchema | None = None
 
-    for attempt in range(2):
+    if not await budget.try_reserve(estimated_tokens):
+        return TriageOutcome.unverified(_BUDGET_EXCEEDED_REASON, client.model_id, prompt_hash)
+
+    for attempt in range(_LLM_ATTEMPTS):
         try:
-            res = await client.complete_json(system_prompt, user_prompt, schema_dict)
+            res = await _complete_within_reservation(
+                client, budget, system_prompt, user_prompt, schema_dict, estimated_tokens
+            )
         except EnrichmentError as exc:
-            await budget.release_reservation(estimated_tokens)
-            return TriageOutcome(
-                verdict=TriageVerdict.unverified(str(exc), model_id=client.model_id),
-                prompt_hash=prompt_hash,
-                tokens_used=total_tokens,
-                cost_usd=total_cost,
-                schema_ok=False,
+            return TriageOutcome.unverified(
+                str(exc), client.model_id, prompt_hash, total_tokens, total_cost
             )
 
         total_tokens += res.tokens_used
         total_cost += res.cost_usd
-        await budget.record(res.tokens_used, res.cost_usd, reserved=estimated_tokens)
-
-        cleaned = _strip_json_fences(res.raw_text)
         try:
-            parsed = TriageResponseSchema.model_validate_json(cleaned)
+            parsed = TriageResponseSchema.model_validate_json(_strip_json_fences(res.raw_text))
             break
         except ValidationError:
-            if attempt == 0 and await budget.try_reserve(estimated_tokens):
+            is_last_attempt = attempt == _LLM_ATTEMPTS - 1
+            if not is_last_attempt and await budget.try_reserve(estimated_tokens):
                 continue
-            return TriageOutcome(
-                verdict=TriageVerdict.unverified(
-                    "LLM çıktısı JSON şemasına uymadı.",
-                    model_id=client.model_id,
-                ),
-                prompt_hash=prompt_hash,
-                tokens_used=total_tokens,
-                cost_usd=total_cost,
-                schema_ok=False,
+            # A retry refused by the budget is a budget problem, not a schema one.
+            reason = _SCHEMA_MISMATCH_REASON if is_last_attempt else _BUDGET_EXCEEDED_REASON
+            return TriageOutcome.unverified(
+                reason, client.model_id, prompt_hash, total_tokens, total_cost
             )
 
     assert parsed is not None
@@ -468,9 +516,7 @@ async def triage_finding(
         confidence = min(confidence, min_confidence)
         rationale = f"{_SEVERE_FP_NOTE} {rationale}"
 
-    adj = parsed.severity_adjustment
-    if adj is SeverityAdjustment.LOWER and is_severe:
-        adj = SeverityAdjustment.KEEP
+    adj = _final_severity_adjustment(parsed.severity_adjustment, verdict, is_severe=is_severe)
 
     evidence = tuple(Evidence(kind=e.kind, file=e.file, lines=e.lines) for e in parsed.evidence)
     triage_verdict = TriageVerdict(
