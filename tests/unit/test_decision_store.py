@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -96,7 +97,7 @@ def test_store_upsert_query_and_no_absolute_paths(
 
 
 def test_store_rebuild_from_audit_and_clear(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    chromadb_installed: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fake_col = _FakeCollection()
     store_dir = tmp_path / "chroma"
@@ -173,7 +174,9 @@ class _FailingCollection(_FakeCollection):
         raise RuntimeError("disk full")
 
 
-def test_upsert_wraps_backend_write_errors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_upsert_wraps_backend_write_errors(
+    chromadb_installed: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     store = DecisionStore(tmp_path / "chroma", enabled=True)
     monkeypatch.setattr(store, "_get_collection", lambda: _FailingCollection())
     with pytest.raises(EnrichmentError, match="yazımı başarısız"):
@@ -183,7 +186,7 @@ def test_upsert_wraps_backend_write_errors(tmp_path: Path, monkeypatch: pytest.M
 
 
 def test_rebuild_keeps_latest_record_and_skips_incomplete(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    chromadb_installed: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fake_col = _FakeCollection()
     store = DecisionStore(tmp_path / "chroma", enabled=True)
@@ -237,6 +240,19 @@ def test_disabled_store_never_touches_the_index_directory(tmp_path: Path) -> Non
     assert store.rebuild_from_audit([]) == 0
     assert store.rebuild_from_audit([{"fingerprint": "sha256:a", "verdict": "false_positive"}]) == 0
     store.clear()
+    assert (store_dir / "index.bin").read_bytes() == b"existing index"
+
+
+def test_rebuild_keeps_the_index_when_chromadb_cannot_be_imported(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The old index must survive a rebuild that has no way to write the new one.
+    store_dir = _store_dir_with_index(tmp_path)
+    monkeypatch.setitem(sys.modules, "chromadb", None)  # makes `import chromadb` raise ImportError
+    store = DecisionStore(store_dir, enabled=True)
+
+    with pytest.raises(EnrichmentError, match="kurulu değil"):
+        store.rebuild_from_audit([{"fingerprint": "sha256:a", "verdict": "true_positive"}])
     assert (store_dir / "index.bin").read_bytes() == b"existing index"
 
 
@@ -334,7 +350,7 @@ def test_query_similar_filters_by_prompt_version_but_keeps_analyst(tmp_path: Pat
 
 
 def test_rebuild_from_audit_keeps_prompt_version(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    chromadb_installed: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fake_col = _FakeCollection()
     store = DecisionStore(tmp_path / "chroma", enabled=True)

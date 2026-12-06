@@ -16,6 +16,17 @@ _COLLECTION_NAME = "findings"
 _SCHEMA_VERSION = "1"
 
 
+def _import_chromadb() -> Any:
+    """Import `chromadb` (telemetry off) or raise `EnrichmentError` when it is not installed."""
+    os.environ.setdefault("ANONYMIZED_TELEMETRY", "False")
+    logging.getLogger("chromadb.telemetry.product.posthog").setLevel(logging.CRITICAL)
+    try:
+        import chromadb  # type: ignore[import-not-found]
+    except ImportError as exc:
+        raise EnrichmentError("ChromaDB kurulu değil (`pip install -e '.[store]'`).") from exc
+    return chromadb
+
+
 def _audit_index_entries(
     records: list[dict[str, Any]],
 ) -> dict[str, tuple[str, dict[str, Any]]]:
@@ -66,13 +77,7 @@ class DecisionStore:
             return None
         if self._collection is not None:
             return self._collection
-        os.environ.setdefault("ANONYMIZED_TELEMETRY", "False")
-        logging.getLogger("chromadb.telemetry.product.posthog").setLevel(logging.CRITICAL)
-        try:
-            import chromadb  # type: ignore[import-not-found]
-        except ImportError as exc:
-            raise EnrichmentError("ChromaDB kurulu değil (`pip install -e '.[store]'`).") from exc
-
+        chromadb = _import_chromadb()
         try:
             self._path.mkdir(parents=True, exist_ok=True)
             try:
@@ -240,6 +245,9 @@ class DecisionStore:
         if not entries:
             return 0
 
+        # Check before `clear()` that a new index can be written at all: without ChromaDB the
+        # rebuild must fail with the old index still in place.
+        _import_chromadb()
         self.clear()
         collection = self._get_collection()
         try:

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import date
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, NoReturn
 
 import typer
 from rich.console import Console
@@ -32,6 +32,12 @@ app.add_typer(rules_app, name="rules")
 app.add_typer(index_app, name="index")
 app.add_typer(audit_app, name="audit")
 app.add_typer(config_app, name="config")
+
+
+def _exit_with_error(exc: AegisError) -> NoReturn:
+    """Print `exc` and exit non-zero: errors whose `exit_code` is 0 ("non-fatal" for scan) fail."""
+    typer.echo(f"Hata: {exc.message}", err=True)
+    raise typer.Exit(code=exc.exit_code or 1) from exc
 
 
 def _atomic_write_text(target: Path, content: str) -> None:
@@ -301,8 +307,7 @@ def index_rebuild(
             raise typer.Exit(code=2)
         typer.echo(f"İndeks yeniden inşa edildi: {count} kayıt.")
     except AegisError as exc:
-        typer.echo(f"Hata: {exc.message}", err=True)
-        raise typer.Exit(code=exc.exit_code) from exc
+        _exit_with_error(exc)
 
 
 @audit_app.command("prune")

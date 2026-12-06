@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -202,7 +203,7 @@ def test_cli_index_rebuild_with_disabled_store_keeps_index_and_exits_2(
 
 
 def test_cli_index_rebuild_reports_the_rebuilt_record_count(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    chromadb_installed: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     class _Collection:
         def __init__(self) -> None:
@@ -225,6 +226,44 @@ def test_cli_index_rebuild_reports_the_rebuilt_record_count(
     assert res.exit_code == 0
     assert "1 kayıt" in res.stdout
     assert collection.ids == ["r1:sha256:a"]
+
+
+def test_cli_index_rebuild_without_chromadb_fails_and_keeps_index(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # `EnrichmentError.exit_code` is 0: the failed rebuild used to print "Hata" and exit 0,
+    # after the old index had already been deleted.
+    config, store_dir, audit_dir = _index_project(tmp_path, monkeypatch)
+    monkeypatch.setitem(sys.modules, "chromadb", None)  # makes `import chromadb` raise ImportError
+
+    res = runner.invoke(
+        app, ["index", "rebuild", "--config", str(config), "--audit-dir", str(audit_dir)]
+    )
+
+    assert res.exit_code == 1
+    assert "kurulu değil" in res.stderr
+    assert (store_dir / "index.bin").read_bytes() == b"existing index"
+
+
+def test_cli_index_rebuild_write_failure_exits_nonzero(
+    chromadb_installed: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class _BrokenCollection:
+        def upsert(self, **_: object) -> None:
+            raise RuntimeError("disk full")
+
+    monkeypatch.setattr(
+        "aegis.persistence.decision_store.DecisionStore._get_collection",
+        lambda self: _BrokenCollection(),
+    )
+    config, _, audit_dir = _index_project(tmp_path, monkeypatch)
+
+    res = runner.invoke(
+        app, ["index", "rebuild", "--config", str(config), "--audit-dir", str(audit_dir)]
+    )
+
+    assert res.exit_code == 1
+    assert "yazımı başarısız" in res.stderr
 
 
 def test_cli_index_clear_with_disabled_store_deletes_nothing(
