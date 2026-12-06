@@ -14,7 +14,7 @@ from aegis.app import ScanRequest, TriageRequest, evaluate_fail_on, run_scan, ru
 from aegis.config import load_config
 from aegis.detection import SemgrepRunner
 from aegis.domain.enums import FailOnThreshold, ReportFormat, Verdict
-from aegis.domain.errors import AegisError, ScannerError
+from aegis.domain.errors import AegisError, ConfigError, ScannerError
 from aegis.persistence import AuditLog, DecisionStore
 from aegis.reporting import render_report
 
@@ -265,6 +265,9 @@ def index_clear(
 ) -> None:
     """ChromaDB karar indeksini temizle (audit log korunur)."""
     cfg = load_config(config_file)
+    if not cfg.store.enabled:
+        typer.echo("ChromaDB deposu devre dışı (store.enabled=false); hiçbir şey silinmedi.")
+        return
     DecisionStore(Path(cfg.store.path), enabled=cfg.store.enabled).clear()
     typer.echo("ChromaDB indeksi temizlendi (audit log korundu).")
 
@@ -279,10 +282,23 @@ def index_rebuild(
     """Audit log'dan ChromaDB indeksini yeniden inşa et."""
     try:
         cfg = load_config(config_file)
+        if not cfg.store.enabled:
+            raise ConfigError(
+                "ChromaDB deposu devre dışı (store.enabled=false); indeks yeniden inşa edilmedi."
+            )
         records = AuditLog(audit_dir).iter_records()
         count = DecisionStore(Path(cfg.store.path), enabled=cfg.store.enabled).rebuild_from_audit(
             records
         )
+        if count == 0:
+            # The store keeps the existing index in this case; a "0 records" success would hide
+            # a wrong `--audit-dir`.
+            typer.echo(
+                f"Uyarı: {audit_dir} içinde indekslenebilir audit kaydı bulunamadı; "
+                "mevcut indeks değiştirilmedi.",
+                err=True,
+            )
+            raise typer.Exit(code=2)
         typer.echo(f"İndeks yeniden inşa edildi: {count} kayıt.")
     except AegisError as exc:
         typer.echo(f"Hata: {exc.message}", err=True)
