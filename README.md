@@ -40,3 +40,7 @@ lint-imports
 ```
 
 Detaylar için `docs/` altındaki dokümanlara bakın.
+
+## Güvenlik ve Lisans
+
+Güvenlik açığı bildirimi için [SECURITY.md](SECURITY.md). Lisans: [MIT](LICENSE).
