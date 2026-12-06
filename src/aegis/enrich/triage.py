@@ -7,6 +7,7 @@ import json
 import re
 from dataclasses import dataclass
 from functools import lru_cache
+from typing import Any
 
 from pydantic import ValidationError
 
@@ -21,7 +22,7 @@ from aegis.domain.models import (
     TriageVerdict,
 )
 from aegis.enrich.budget import BudgetGuard
-from aegis.enrich.llm import LLMClient
+from aegis.enrich.llm import LLMClient, LLMResult
 from aegis.enrich.redact import redact
 from aegis.enrich.schemas import TriageEvidenceSchema, TriageResponseSchema
 
@@ -385,6 +386,31 @@ def triage_prompt_version(lang: str = "en") -> str:
     return "sha256:" + hashlib.sha256(material.encode("utf-8")).hexdigest()[:16]
 
 
+async def _complete_within_reservation(
+    client: LLMClient,
+    budget: BudgetGuard,
+    system_prompt: str,
+    user_prompt: str,
+    schema: dict[str, Any],
+    reserved: int,
+) -> LLMResult:
+    """One LLM call that settles its `reserved` tokens on every exit path.
+
+    Success records the real usage (which releases the reservation). Any exception, whether an
+    `EnrichmentError`, an unexpected one or a cancellation, releases the reservation unspent
+    before it propagates, so a failed call can never keep blocking the calls after it.
+    """
+    settled = False
+    try:
+        res = await client.complete_json(system_prompt, user_prompt, schema)
+        await budget.record(res.tokens_used, res.cost_usd, reserved=reserved)
+        settled = True
+        return res
+    finally:
+        if not settled:
+            await budget.release_reservation(reserved)
+
+
 async def triage_finding(
     finding: Finding,
     code_context: str,
@@ -405,27 +431,26 @@ async def triage_finding(
     )
 
     estimated_tokens = max(500, len(user_prompt) // 4 + 400)
-    if not await budget.try_reserve(estimated_tokens):
-        return TriageOutcome.unverified(_BUDGET_EXCEEDED_REASON, client.model_id, prompt_hash)
-
     schema_dict = TriageResponseSchema.model_json_schema()
     total_tokens = 0
     total_cost = 0.0
     parsed: TriageResponseSchema | None = None
 
+    if not await budget.try_reserve(estimated_tokens):
+        return TriageOutcome.unverified(_BUDGET_EXCEEDED_REASON, client.model_id, prompt_hash)
+
     for attempt in range(_LLM_ATTEMPTS):
         try:
-            res = await client.complete_json(system_prompt, user_prompt, schema_dict)
+            res = await _complete_within_reservation(
+                client, budget, system_prompt, user_prompt, schema_dict, estimated_tokens
+            )
         except EnrichmentError as exc:
-            await budget.release_reservation(estimated_tokens)
             return TriageOutcome.unverified(
                 str(exc), client.model_id, prompt_hash, total_tokens, total_cost
             )
 
         total_tokens += res.tokens_used
         total_cost += res.cost_usd
-        await budget.record(res.tokens_used, res.cost_usd, reserved=estimated_tokens)
-
         try:
             parsed = TriageResponseSchema.model_validate_json(_strip_json_fences(res.raw_text))
             break
