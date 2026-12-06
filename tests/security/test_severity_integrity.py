@@ -138,6 +138,106 @@ def test_llm_false_positive_on_medium_finding_is_kept() -> None:
     assert outcome.verdict.verdict is Verdict.FALSE_POSITIVE
 
 
+class _ScriptedLLM:
+    model_id = "fake-model"
+
+    def __init__(self, **overrides: Any) -> None:
+        reply: dict[str, Any] = {
+            "verdict": "true_positive",
+            "confidence": 0.95,
+            "severity_adjustment": "keep",
+            "rationale": "Attacker-controlled input reaches the sink.",
+            "evidence": [{"file": "app/run.py", "lines": "3", "kind": "source"}],
+            "remediation": "Pass an argument list.",
+        }
+        reply.update(overrides)
+        self._raw = json.dumps(reply)
+
+    async def complete_json(
+        self, system: str, user: str, schema: dict[str, Any], max_tokens: int = 4096
+    ) -> LLMResult:
+        return LLMResult(raw_text=self._raw, tokens_used=10, cost_usd=0.0)
+
+
+_RUN_PY_CONTEXT = "1: import subprocess\n2: \n3: subprocess.run(cmd, shell=True)"
+
+
+def _triage_with(severity: Severity, **reply: Any) -> TriageVerdict:
+    outcome = asyncio.run(
+        triage_finding(
+            _finding(severity),
+            _RUN_PY_CONTEXT,
+            client=_ScriptedLLM(**reply),
+            budget=BudgetGuard(max_usd=0, max_tokens=0),
+            min_confidence=0.6,
+        )
+    )
+    return outcome.verdict
+
+
+@pytest.mark.parametrize(
+    ("severity", "reply", "verdict"),
+    [
+        # Confidence below the threshold: true_positive -> uncertain.
+        (Severity.MEDIUM, {"confidence": 0.3, "severity_adjustment": "raise"}, Verdict.UNCERTAIN),
+        (Severity.MEDIUM, {"confidence": 0.3, "severity_adjustment": "lower"}, Verdict.UNCERTAIN),
+        # Evidence gate (rule 8): a true_positive without a visible source -> uncertain.
+        (Severity.MEDIUM, {"evidence": [], "severity_adjustment": "raise"}, Verdict.UNCERTAIN),
+        (Severity.LOW, {"evidence": [], "severity_adjustment": "raise"}, Verdict.UNCERTAIN),
+        # The model itself was unsure or called it a false positive.
+        (
+            Severity.MEDIUM,
+            {"verdict": "uncertain", "severity_adjustment": "raise"},
+            Verdict.UNCERTAIN,
+        ),
+        (
+            Severity.MEDIUM,
+            {"verdict": "false_positive", "severity_adjustment": "lower"},
+            Verdict.FALSE_POSITIVE,
+        ),
+        # High/critical false_positive is overridden to uncertain: no raise either.
+        (
+            Severity.HIGH,
+            {"verdict": "false_positive", "severity_adjustment": "raise"},
+            Verdict.UNCERTAIN,
+        ),
+    ],
+)
+def test_severity_adjustment_is_ignored_unless_the_final_verdict_is_true_positive(
+    severity: Severity, reply: dict[str, Any], verdict: Verdict
+) -> None:
+    triaged = _triage_with(severity, **reply)
+    assert triaged.verdict is verdict
+    assert triaged.severity_adjustment is SeverityAdjustment.KEEP
+
+
+def test_low_confidence_reply_cannot_trip_the_fail_on_gate() -> None:
+    # A 0.2-confidence "raise" turned a medium finding into an effective high one, so
+    # `--fail-on high` failed the build on an answer the pipeline itself did not trust.
+    triaged = _triage_with(Severity.MEDIUM, confidence=0.2, severity_adjustment="raise")
+    result = _result([_finding(Severity.MEDIUM, triaged)])
+    assert evaluate_fail_on(result, FailOnThreshold.HIGH) == 0
+
+
+@pytest.mark.parametrize(
+    ("severity", "adjustment", "expected"),
+    [
+        (Severity.MEDIUM, "raise", SeverityAdjustment.RAISE),
+        (Severity.HIGH, "raise", SeverityAdjustment.RAISE),
+        (Severity.MEDIUM, "lower", SeverityAdjustment.LOWER),
+        (Severity.LOW, "lower", SeverityAdjustment.LOWER),
+        (Severity.HIGH, "lower", SeverityAdjustment.KEEP),  # high/critical are never lowered
+        (Severity.CRITICAL, "lower", SeverityAdjustment.KEEP),
+    ],
+)
+def test_confirmed_true_positive_keeps_its_allowed_adjustment(
+    severity: Severity, adjustment: str, expected: SeverityAdjustment
+) -> None:
+    triaged = _triage_with(severity, severity_adjustment=adjustment)
+    assert triaged.verdict is Verdict.TRUE_POSITIVE
+    assert triaged.severity_adjustment is expected
+
+
 def test_fail_on_ignores_llm_false_positive_for_severe_findings() -> None:
     # Defense in depth: e.g. a cached/legacy verdict that bypassed triage_finding.
     result = _result([_finding(Severity.HIGH, _llm_fp())])

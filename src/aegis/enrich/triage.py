@@ -69,7 +69,7 @@ _SYSTEM_PROMPT = (
 # Bump when post-parse enforcement in `triage_finding` changes (code, not prompt text).
 # Prompt text, the user-prompt template, the response schema and the language are covered
 # automatically by `triage_prompt_version`, which hashes a full rendered prompt.
-_TRIAGE_POLICY_TAG = "policy-11"
+_TRIAGE_POLICY_TAG = "policy-12"
 
 # Debug-mode findings, where the flagged line is itself the exposure (no attacker data flow
 # exists), e.g. a Flask/Django app started with debug mode on. Both the CWE and a `debug` token in
@@ -386,6 +386,22 @@ def triage_prompt_version(lang: str = "en") -> str:
     return "sha256:" + hashlib.sha256(material.encode("utf-8")).hexdigest()[:16]
 
 
+def _final_severity_adjustment(
+    adjustment: SeverityAdjustment, verdict: Verdict, *, is_severe: bool
+) -> SeverityAdjustment:
+    """Let severity move only for a confirmed true_positive, and never down for high/critical.
+
+    `verdict` is the final one. A reply that the evidence gate or the confidence threshold turned
+    into `uncertain` (or any non-true_positive verdict) must not still raise or lower severity:
+    that would let an unproven answer decide the `--fail-on` gate.
+    """
+    if verdict is not Verdict.TRUE_POSITIVE:
+        return SeverityAdjustment.KEEP
+    if adjustment is SeverityAdjustment.LOWER and is_severe:
+        return SeverityAdjustment.KEEP
+    return adjustment
+
+
 async def _complete_within_reservation(
     client: LLMClient,
     budget: BudgetGuard,
@@ -500,9 +516,7 @@ async def triage_finding(
         confidence = min(confidence, min_confidence)
         rationale = f"{_SEVERE_FP_NOTE} {rationale}"
 
-    adj = parsed.severity_adjustment
-    if adj is SeverityAdjustment.LOWER and is_severe:
-        adj = SeverityAdjustment.KEEP
+    adj = _final_severity_adjustment(parsed.severity_adjustment, verdict, is_severe=is_severe)
 
     evidence = tuple(Evidence(kind=e.kind, file=e.file, lines=e.lines) for e in parsed.evidence)
     triage_verdict = TriageVerdict(
