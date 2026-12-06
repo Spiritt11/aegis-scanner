@@ -318,6 +318,14 @@ PR #1 (`full-review`) yalnızca Qodo'ya tüm kodu inceletmek için açılıp kap
 - Qodo tur 3 (`06e285a`): 1 bulgu (LESSONS 100) — `O_RDONLY | flags` okuma sayılıyordu → okuma bayrakları izin listesi,
   geri kalan her şey yazma. LLM'siz skorlar aynı ve deterministik; `--test` 18/18.
 
+### 2026-11-27 — `orkestra` skill'i (`feat/orkestra-skill`)
+- Sahibinin isteğiyle şef/ajan düzeni skill olarak yazıldı: `.agents/skills/orkestra/` (Claude Code için
+  `.claude/skills/orkestra` symlink). Şef iş yapmaz, yalnızca kontrol eder; tüm iş Sonnet 5.5 (`effort: xhigh`) alt
+  ajanlarına verilir; bulgular aynı ajana `SendMessage` ile geri gönderilir; sonunda şef özellik dalını push edip PR açar
+  (merge etmez). `references/`: görev şablonları ve kod standartları (okunabilirlik, normalizasyon, DRY,
+  soyutlama/kalıtım/çok biçimlilik). Ürün kodu değişmedi. `quick_validate`: geçerli. Eval koşulmadı (iş akışı skill'i,
+  her koşu gerçek ajan + push üretir).
+
 ### 2026-11-30 — şef + 4 alt ajan (orkestra) — kod incelemesi (59/100) ve 9 hata düzeltmesi (fix/review-findings-public)
 - Sahibinin isteğiyle tüm kod tabanı incelendi: 3 inceleme ajanı puanladı — Doğruluk 5, Güvenlik 5, Mimari 8,
   Okunabilirlik 6, DRY 5, OOP 6, Test 7 → ağırlıklı **59/100**. Düzeltilmeyen bulgular NEXT.md "B2"de.

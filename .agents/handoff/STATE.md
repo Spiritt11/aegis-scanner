@@ -16,6 +16,7 @@ Bekleyen kararlar: D-P4 (Google faturalandırması), D-P5, D-P6 (DECISIONS.md). 
 **2026-11-30: kod incelemesi (59/100) ve 9 hata düzeltmesi; 2026-12-06'da `main`'in (PR #17) üstüne noreply yazarla
 `fix/review-findings-public` dalı olarak taşındı — PR açılacak** (CHANGELOG `[Unreleased]`; düzeltilmeyen bulgular NEXT.md B2).
 Oturum adları: **şef** (koordinatör/doğrulayıcı); uygulayıcı gerektiğinde **ajan_1** (ayrı worktree'de alt ajan).
+Bu düzen 2026-11-27'den beri `.agents/skills/orkestra/` skill'inde yazılı (şef yalnızca kontrol eder; ajanlar Sonnet 5.5 xhigh).
 
 ## Repo ve dal
 - **2026-12-06: repo public** (`Spiritt11/aegis-scanner`); `LICENSE` (MIT) + `SECURITY.md` PR #17 ile `main`'de; saha denemesi
