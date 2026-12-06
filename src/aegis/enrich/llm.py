@@ -173,10 +173,11 @@ def _seconds_until_http_date(value: str) -> float | None:
 
 
 # The only HTTP statuses worth another attempt: rate limiting (429) and overloaded/failing servers
-# (5xx). They share the longer backoff; a transient network error keeps the short one. Every other
-# error status (401, 403, 404, 400, ...) is final: retrying cannot change it and only burns the
-# retry delays for each finding. `Retry-After` is defined for 429 and 503.
-_RETRYABLE_STATUSES = frozenset({429, 500, 502, 503, 504})
+# (5xx; 529 is Anthropic's "overloaded_error"). They share the longer backoff; a transient network
+# error keeps the short one. Every other error status (401, 403, 404, 400, ...) is final: retrying
+# cannot change it and only burns the retry delays for each finding. `Retry-After` is defined for
+# 429 and 503.
+_RETRYABLE_STATUSES = frozenset({429, 500, 502, 503, 504, 529})
 _RETRY_AFTER_STATUSES = frozenset({429, 503})
 
 

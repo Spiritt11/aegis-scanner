@@ -840,7 +840,7 @@ def test_client_errors_fail_fast_without_retry_and_without_leaking_secrets(
         assert secret not in message
 
 
-@pytest.mark.parametrize("status", [429, 500, 502, 503, 504])
+@pytest.mark.parametrize("status", [429, 500, 502, 503, 504, 529])  # 529: Anthropic "overloaded"
 def test_retryable_statuses_are_still_retried(monkeypatch: pytest.MonkeyPatch, status: int) -> None:
     from aegis.enrich.llm import _post_with_retries
 
