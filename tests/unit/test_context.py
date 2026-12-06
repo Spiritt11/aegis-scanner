@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
 
 from aegis.domain.models import Location
-from aegis.enrich.context import extract_context
+from aegis.enrich import context
+from aegis.enrich.context import extract_context, extract_project_runtime_info
 
 pytestmark = pytest.mark.unit
 
@@ -88,3 +90,65 @@ def test_byte_column_in_non_utf8_file(tmp_path: Path) -> None:
     (tmp_path / "l.js").write_bytes(raw)
     col = raw.index(b"eval") + 1
     assert "eval(q)" in extract_context(tmp_path, _loc("l.js", 1, col=col))
+
+
+@pytest.mark.parametrize(
+    "content",
+    ["[]", '"x"', "42", "null", "true", '[{"engines": {"node": ">=18"}}]', '{"engines": []}'],
+)
+def test_package_json_that_is_not_an_object_with_engines_is_ignored(
+    tmp_path: Path, content: str
+) -> None:
+    # `json.loads` returned a list/str/number and `data.get` raised AttributeError, which crashed
+    # every LLM scan of a repository carrying such a package.json.
+    (tmp_path / "package.json").write_text(content, encoding="utf-8")
+    assert extract_project_runtime_info(tmp_path) == ""
+
+
+def test_non_string_engine_values_are_skipped(tmp_path: Path) -> None:
+    (tmp_path / "package.json").write_text(
+        '{"engines": {"node": ">=18", "npm": 9, "x": null}}', encoding="utf-8"
+    )
+    assert extract_project_runtime_info(tmp_path) == "node-engines=(node=>=18)"
+
+
+def test_deeply_nested_manifests_do_not_abort_the_scan(tmp_path: Path) -> None:
+    # json.loads / tomllib raise RecursionError (not ValueError) on absurd nesting.
+    (tmp_path / "package.json").write_text("[" * 100_000 + "]" * 100_000, encoding="utf-8")
+    (tmp_path / "pyproject.toml").write_text(
+        "a = " + "[" * 100_000 + "]" * 100_000, encoding="utf-8"
+    )
+    assert extract_project_runtime_info(tmp_path) == ""
+
+
+def test_runtime_info_is_bounded(tmp_path: Path) -> None:
+    # A 2 MB `engines` string was copied into the prompt of every finding.
+    (tmp_path / "package.json").write_text(
+        json.dumps({"engines": {"node": "9" * 2_000_000}}), encoding="utf-8"
+    )
+    info = extract_project_runtime_info(tmp_path)
+    assert info.startswith("node-engines=(node=999")
+    assert len(info) < 100_000
+    assert len(info) <= context._MAX_RUNTIME_INFO_CHARS
+    assert info.endswith("[truncated]")
+
+
+def test_short_runtime_info_is_not_marked_truncated(tmp_path: Path) -> None:
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\nrequires-python = ">=3.11"\n', encoding="utf-8"
+    )
+    (tmp_path / "package.json").write_text('{"engines": {"node": ">=18"}}', encoding="utf-8")
+    assert extract_project_runtime_info(tmp_path) == (
+        "requires-python=>=3.11; node-engines=(node=>=18)"
+    )
+
+
+def test_runtime_info_is_redacted_before_it_is_cut(tmp_path: Path) -> None:
+    # A token straddling the cut must not survive as a fragment no redaction pattern matches.
+    prefix = "node-engines=(node="
+    pad = context._MAX_RUNTIME_INFO_CHARS - len(context._RUNTIME_INFO_TRUNCATED) - len(prefix) - 8
+    value = "x" * pad + " ghp_" + "A" * 40
+    (tmp_path / "package.json").write_text(json.dumps({"engines": {"node": value}}), "utf-8")
+    info = extract_project_runtime_info(tmp_path)
+    assert "ghp_" not in info
+    assert "AAAA" not in info

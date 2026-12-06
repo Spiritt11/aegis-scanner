@@ -7,7 +7,42 @@ import tomllib
 from pathlib import Path
 
 from aegis.domain.models import Location
-from aegis.domain.redact import redact_preserving_lines
+from aegis.domain.redact import redact, redact_preserving_lines
+
+# The manifests belong to the scanned repo (untrusted) and `runtime_info` goes into every LLM
+# prompt, so its size is capped: a 2 MB `engines` string would otherwise ride along in each request.
+_MAX_RUNTIME_INFO_CHARS = 1_000
+_RUNTIME_INFO_TRUNCATED = " [truncated]"
+
+
+def _declared_node_engines(pkg_json: Path) -> str:
+    """Return `node-engines=(...)` from a `package.json`, or "" if it has no usable `engines`.
+
+    Valid JSON of any other shape (`[]`, a string, a number, `null`) is ignored, and so is input
+    nested deeply enough to raise `RecursionError`: neither may abort the scan.
+    """
+    try:
+        data = json.loads(pkg_json.read_text(encoding="utf-8", errors="replace"))
+    except (OSError, ValueError, RecursionError):
+        return ""
+    engines = data.get("engines") if isinstance(data, dict) else None
+    if not isinstance(engines, dict):
+        return ""
+    engine_str = ", ".join(f"{k}={v}" for k, v in engines.items() if isinstance(v, str))
+    return f"node-engines=({engine_str})" if engine_str else ""
+
+
+def _clip_runtime_info(info: str) -> str:
+    """Redact `info`, then cap it at `_MAX_RUNTIME_INFO_CHARS` including the truncation marker.
+
+    Redacting first: cutting first could drop the tail of a secret and leave a fragment that no
+    redaction pattern recognizes any more.
+    """
+    masked = redact(info)
+    if len(masked) <= _MAX_RUNTIME_INFO_CHARS:
+        return masked
+    keep = _MAX_RUNTIME_INFO_CHARS - len(_RUNTIME_INFO_TRUNCATED)
+    return masked[:keep] + _RUNTIME_INFO_TRUNCATED
 
 
 def extract_project_runtime_info(root: Path) -> str:
@@ -20,22 +55,14 @@ def extract_project_runtime_info(root: Path) -> str:
             project = data.get("project")
             if isinstance(project, dict) and isinstance(project.get("requires-python"), str):
                 parts.append(f"requires-python={project['requires-python']}")
-        except (OSError, tomllib.TOMLDecodeError):
+        except (OSError, tomllib.TOMLDecodeError, RecursionError):
             pass
 
     pkg_json = root / "package.json"
-    if pkg_json.is_file():
-        try:
-            data = json.loads(pkg_json.read_text(encoding="utf-8", errors="replace"))
-            engines = data.get("engines")
-            if isinstance(engines, dict) and engines:
-                engine_str = ", ".join(f"{k}={v}" for k, v in engines.items() if isinstance(v, str))
-                if engine_str:
-                    parts.append(f"node-engines=({engine_str})")
-        except (OSError, ValueError):
-            pass
+    if pkg_json.is_file() and (engines := _declared_node_engines(pkg_json)):
+        parts.append(engines)
 
-    return "; ".join(parts)
+    return _clip_runtime_info("; ".join(parts))
 
 
 # Character budgets. Lines are limited by count (`max_lines`) *and* by length: one line of a
