@@ -3,7 +3,7 @@
 Gerçek repolarda yapılan denemeler. Üçüncü taraf repoların adı, sahibi ve kodu burada
 **tutulmaz**; yalnızca Aegis'in davranışı hakkında gözlemler.
 
-## 2026-11-17 — 3 üçüncü taraf repo (proje sahibinin arkadaşına ait)
+## 2026-11-17 — 3 üçüncü taraf repo (anonim)
 
 Sahibi ayrı bir VS Code penceresinde repoları klonladı, Antigravity ile birlikte `aegis scan .`
 çalıştırdı (mod `online`, model `gemini-3.5-flash-lite`, Semgrep 1.185.0). Her repoda `rapor.md`

@@ -8,9 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `LICENSE` (MIT, as already declared in `pyproject.toml`) and `SECURITY.md` (private vulnerability reporting, scope); README links both.
 - Rule metadata `aegis_exposure: flagged-line` marks bundled rules whose flagged line *is* the weakness: writes/creations of a hardcoded `/tmp` path, weak random tokens, cookie/debug/autoescape settings, Django settings (8 rules; `weak-hash-token`, `/tmp` reads and SQL-trace logging are excluded because their risk depends on where the input comes from or what is actually logged). It is carried to the finding (`exposure` in the JSON report, preserved by `aegis triage`) and shown to the LLM in the trusted prompt header; rule 8 then accepts evidence citing the flagged line instead of an attacker source. It never suppresses or lowers a finding. The audit log records it, and a cached verdict is reused only under the same exposure, so removing the key from a rule re-triages the finding. Rules whose risk needs attacker input (command injection, XXE, unsigned sessions, request-data paths) do not carry it. Policy `policy-11`; cached verdicts are re-triaged.
 
 ### Changed
+- CI workflow runs with a read-only `GITHUB_TOKEN` (`permissions: contents: read`).
 - `aegis.python.security.hardcoded-tmp-path` now reports only writes and creations of a fixed `/tmp` / `/var/tmp` path (a write mode or an unknown mode, `os.open` flags other than a known read-only combination — e.g. `O_RDONLY | flags` counts as a write, `mkdir`, `touch`, `write_*`, copy destinations, writers) and carries the flagged-line exposure. Reads (no or read-only mode, `Path.open(encoding=...)`, `read_text`/`read_bytes`, `os.open` with `O_RDONLY` plus only known non-writing modifiers such as `O_CLOEXEC`/`O_NOFOLLOW`, also with `dir_fd`) are the new rule `aegis.python.security.hardcoded-tmp-path-read`, without the exposure, since their risk depends on what the content is used for.
 
 ### Fixed

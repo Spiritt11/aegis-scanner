@@ -318,3 +318,10 @@ PR #1 (`full-review`) yalnızca Qodo'ya tüm kodu inceletmek için açılıp kap
 - Qodo tur 3 (`06e285a`): 1 bulgu (LESSONS 100) — `O_RDONLY | flags` okuma sayılıyordu → okuma bayrakları izin listesi,
   geri kalan her şey yazma. LLM'siz skorlar aynı ve deterministik; `--test` 18/18.
 
+### 2026-12-06 — Claude Code — Repo public hazırlığı (`chore/public-release`)
+- Sahibinin isteği: repo public yapılacak. Denetim: gerçek `.env` anahtarı ve özel LLM sunucu adresi hiçbir dal/tag
+  geçmişinde, PR gövdesinde ve yorumunda yok; desen eşleşmeleri yalnızca sahte test değerleri; benchmark JSON'larında
+  üçüncü taraf kod yok; GitHub'da secret/değişken yok. Commit yazar e-postası geçmişte görünür kalıyor (geçmiş yeniden
+  yazılmadı — force-push gerekirdi); sahibinin isteğiyle bundan sonraki commit'ler GitHub noreply adresiyle.
+- Eklenen: `LICENSE` (MIT, Hazal), `SECURITY.md`, README bağlantısı, CI `permissions: contents: read`. Saha denemesi
+  notlarındaki "sahibinin arkadaşına ait" ifadesi düzeltildi (sahibi projeyi tek başına yapıyor) → "anonim".
