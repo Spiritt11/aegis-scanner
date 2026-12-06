@@ -54,6 +54,15 @@ def _is_runtime_compatibility_rule(rule_id: str, cwe: str | None) -> bool:
 _CWE_ID_RE = re.compile(r"CWE-(\d+)", re.IGNORECASE)
 _BUNDLED_RULE_PREFIX = "aegis."
 
+# Without `semgrep login` every result carries this text in `extra.lines` instead of the code. It
+# is identical for all matches, so fingerprints depended only on rule, file and occurrence order,
+# and one new finding at the top of a file shifted every later decision onto different code.
+_LINES_PLACEHOLDER = "requires login"
+# Bounds for a snippet rebuilt from the source file: a match can span a whole function, and one
+# minified line can be hundreds of kilobytes (the line count alone does not bound the bytes).
+_MAX_SNIPPET_LINES = 50
+_MAX_SNIPPET_CHARS = 4_000
+
 
 def _cwe_id(cwe: str | None) -> str | None:
     match = _CWE_ID_RE.search(cwe or "")
@@ -129,6 +138,70 @@ def _relative_path(raw_path: str, root: Path) -> str:
     return p.as_posix().removeprefix("./")
 
 
+def _is_usable_snippet(lines: str) -> bool:
+    """False for an empty `extra.lines` or Semgrep's login placeholder (case/space-insensitive)."""
+    text = " ".join(lines.split()).casefold()
+    return bool(text) and text != _LINES_PLACEHOLDER
+
+
+def _read_source_lines(raw_path: str, root: Path) -> list[str] | None:
+    """Lines of the file a result points at, or None if it escapes `root` or cannot be read.
+
+    Semgrep runs with `cwd=root`, so `raw_path` is relative to it. The resolved target must stay
+    inside `root`: a symlink or `..` in the scanned repo must not pull other files into reports.
+    Lines split on "\n" only (like Semgrep's line numbers) and are not newline-translated.
+    """
+    try:
+        resolved_root = root.resolve()
+        target = (resolved_root / raw_path).resolve()
+        target.relative_to(resolved_root)
+        if not target.is_file():
+            return None
+        content = target.read_bytes().decode("utf-8", errors="replace")
+    except (OSError, RuntimeError, ValueError):  # unreadable, symlink loop, outside root, NUL
+        return None
+    return [line.removesuffix("\r") for line in content.split("\n")]
+
+
+def _snippet_from_source(
+    raw_path: str,
+    start_line: int,
+    end_line: int,
+    root: Path,
+    source_cache: dict[str, list[str] | None],
+) -> str | None:
+    """Code of lines `start_line..end_line` read from disk, or None when unavailable.
+
+    `source_cache` keeps each file's lines (or None) so a file with many findings is read once.
+    """
+    if raw_path not in source_cache:
+        source_cache[raw_path] = _read_source_lines(raw_path, root)
+    lines = source_cache[raw_path]
+    if lines is None or not 1 <= start_line <= len(lines):
+        return None
+    last_line = min(max(end_line, start_line), start_line + _MAX_SNIPPET_LINES - 1)
+    return "\n".join(lines[start_line - 1 : last_line]).strip()[:_MAX_SNIPPET_CHARS]
+
+
+def _match_snippet(
+    extra: dict[str, Any],
+    raw_path: str,
+    start_line: int,
+    end_line: int,
+    root: Path,
+    source_cache: dict[str, list[str] | None],
+) -> str:
+    """Matched code: Semgrep's `extra.lines`, or the source lines when it is only a placeholder.
+
+    If the source cannot be read, the reported text is kept unchanged (the previous behavior).
+    """
+    reported = str(extra.get("lines", "")).strip()
+    if _is_usable_snippet(reported):
+        return reported
+    from_source = _snippet_from_source(raw_path, start_line, end_line, root, source_cache)
+    return from_source or reported
+
+
 def _extract_first_str(value: Any) -> str | None:
     if isinstance(value, str) and value.strip():
         return value.strip()
@@ -164,12 +237,14 @@ def normalize_semgrep_results(
 
     findings: list[Finding] = []
     fp_counts: dict[str, int] = {}
+    source_cache: dict[str, list[str] | None] = {}
     for item in results:
         if not isinstance(item, dict):
             continue
 
         rule_id = str(item.get("check_id", "unknown.rule"))
-        rel_file = _relative_path(str(item.get("path", "")), root)
+        raw_path = str(item.get("path", ""))
+        rel_file = _relative_path(raw_path, root)
 
         start = item.get("start") or {}
         end = item.get("end") or {}
@@ -183,7 +258,7 @@ def normalize_semgrep_results(
             extra = {}
 
         message = str(extra.get("message", "")).strip() or rule_id
-        snippet = str(extra.get("lines", "")).strip()
+        snippet = _match_snippet(extra, raw_path, start_line, end_line, root, source_cache)
         first_line = snippet.splitlines()[0] if snippet else ""
         base_fp = compute_fingerprint(rule_id, rel_file, first_line)
         occ = fp_counts.get(base_fp, 0)
