@@ -28,7 +28,7 @@ Her çalışma oturumunun sonunda, iş bitti demeden önce:
 2. **[STATE.md](STATE.md)**'yi baştan güncelle (bu dosya her zaman *şimdiki* durumu gösterir).
 3. Bir iş bittiyse [NEXT.md](NEXT.md)'den çıkar; yeni iş doğduysa ekle.
 4. Yeni bir karar alındıysa veya karar beklemeye girdiyse [DECISIONS.md](DECISIONS.md)'ye yaz.
-5. Harici inceleme (Qodo vb.) yeni hata bulduysa [LESSONS.md](LESSONS.md)'ye ekle; yeni bir hata
+5. Harici veya bağımsız inceleme (inceleme alt ajanı, Qodo vb.) yeni hata bulduysa [LESSONS.md](LESSONS.md)'ye ekle; yeni bir hata
    *türü* ise `.agents/skills/code-review/SKILL.md` kontrol listesine de ekle.
 
 Yazarken: tarihleri mutlak yaz (`2026-11-17`, "dün" değil). Bir şeyi doğrulamadıysan
@@ -40,5 +40,7 @@ buraya koyma (bu klasör GitHub'a gider).
 - Proje sahibi (GitHub: `Spiritt11`) Türkçe konuşur; yanıtları Türkçe ver.
 - Amacı: kodun **git'e gitmeden önce** Qodo kalitesinde kontrol edilmesi ve uzun vadede
   Aegis'in kendisinin Qodo kadar iyi bir araç olması (bkz. DECISIONS.md D-P1).
-- PR'larda Qodo (`qodo-code-review[bot]`) inceleme yapar; sahibi PR'a `/review` yazarak tetikler.
+- Qodo planı bitti (2026-12-06): PR'lara artık `qodo-code-review[bot]` incelemesi gelmiyor, `/review` işe yaramıyor.
+  Hedef "Qodo kalitesinde kontrol" olarak kalır; ön kontrol bağımsız inceleme alt ajanı (orkestra skill'i) + şefin diff
+  okuması + lint/test + pre-push (dogfood) + CI ile yapılır (DECISIONS.md D11).
 - Kafası karıştığında net bir **öneri** ister, seçenek listesi değil.

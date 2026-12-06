@@ -19,9 +19,9 @@
 - İkinci benchmark: başka bir kasıtlı açıklı Python uygulaması (ör. DVPWA) ile genelleme kontrolü.
 - `websockets.serve` için `origins=` eksikliği kuralı (saha denemesi 4).
 
-## B2 — Kod incelemesinden (2026-11-30, 59/100) çıkan, `fix/review-findings-public`'te DÜZELTİLMEYEN önemli bulgular
-> 9 hata düzeltildi (HISTORY.md). Aşağıdakiler bilerek dışarıda kaldı; her biri tek satır. "Onay gerekir" yazanlara
-> sahibine sormadan başlama (DECISIONS.md D-P5, D-P6).
+## B2 — Kod incelemesinden (2026-11-30, 59/100) çıkan, PR #18'de düzeltilmeyen önemli bulgular
+> 9 hata PR #18 ile düzeltildi ve merge edildi (HISTORY.md). Aşağıdakiler bilerek dışarıda kaldı; her biri tek satır.
+> "Onay gerekir" yazanlara sahibine sormadan başlama (DECISIONS.md D-P5, D-P6).
 - Bağlam boşken LLM çağrılıyor ve sonuç önbelleğe yazılıyor; medium/low FP kanıtsız kabul (`enrich/triage.py`,
   `app/*_pipeline.py`) — tasarım, **onay gerekir** (D-P5).
 - Güvenilir prompt başlığında `rule_id` / `cwe` / `file` sanitize edilmiyor (`enrich/triage.py` ~319).
@@ -108,4 +108,4 @@ commit'lerinde recall/yanlış alarm ölçümü) → küçük adımlarla `aegis 
 - `code-review` kontrol listesine eşzamanlılık maddesi ekle (event-loop'a bağlı nesneler, iptal,
   sıralama) — PR #2'de pacer 3 tur Qodo bulgusu aldı. Sahibine önerildi, cevap gelmedi.
 - `pytest-asyncio` uyarısı: `asyncio_default_fixture_loop_scope` ayarlanmamış (pyproject'e eklenebilir).
-- Merge edilmiş `v0.2-mvp-improvements` dalı silinebilir (sahibine sor).
+- ~~Merge edilmiş `v0.2-mvp-improvements` dalı~~ — **YAPILDI 2026-12-06** (temizlikte tüm merge edilmiş dallar silindi; uzakta yalnızca `main`).
