@@ -8,31 +8,34 @@
 
 ## Tek cümlede
 **v0.2.0 (2026-11-21): tespit üç kasıtlı açıklı uygulamayla ölçülüyor — PyGoat 17/18, DVPWA 5/5, vulpy 11/14
-(`--no-llm`); online triage PyGoat 16/17, DVPWA 5/5 anahtar maddede `true_positive`.** v0.1.0'dan beri PR #5–#13
-`main`'de (ayrıntı: CHANGELOG `[0.2.0]`, HISTORY). Sürüm `release/v0.2.0` PR'ı ile çıkarıldı (merge sonrası tag +
-GitHub release). Güncel PR/dal/tag durumu için `gh pr list`, `git branch -a`, `git tag` (bu metin o PR açıkken yazıldı).
-Bekleyen kararlar: D-P4 (Google faturalandırması), D-P5, D-P6 (DECISIONS.md). Sıradaki işler: NEXT.md.
-2026-11-21: `aegis_exposure` + vulpy online triage PR #15 ile `main`'e girdi (vulpy `bad/` online TP 6/11 → 9/11).
-**2026-11-30: kod incelemesi (59/100) ve 9 hata düzeltmesi; 2026-12-06'da `main`'in (PR #17) üstüne noreply yazarla
-`fix/review-findings-public` dalı olarak taşındı — PR açılacak** (CHANGELOG `[Unreleased]`; düzeltilmeyen bulgular NEXT.md B2).
+(`--no-llm`); online triage PyGoat 16/17, DVPWA 5/5 anahtar maddede `true_positive`.** v0.2.0'dan sonra `main`'e PR #15
+(`aegis_exposure`; vulpy `bad/` online TP 6/11 → 9/11), PR #16 (orkestra skill'i), PR #17 (public hazırlığı) ve PR #18
+(2026-11-30 kod incelemesinin 2 kritik + 7 önemli hata düzeltmesi, d26e8bf) girdi; değişiklikler CHANGELOG `[Unreleased]`'da
+(henüz sürüm çıkarılmadı). Bekleyen sahip kararları: D-P4 (Google
+faturalandırması), D-P5 (boş bağlamda LLM / kanıtsız medium/low FP), D-P6 (`aegis.toml` ve `.aegis/audit` güven sınırı)
+(DECISIONS.md). Sıradaki işler: NEXT.md.
 Oturum adları: **şef** (koordinatör/doğrulayıcı); uygulayıcı gerektiğinde **ajan_1** (ayrı worktree'de alt ajan).
-Bu düzen 2026-11-27'den beri `.agents/skills/orkestra/` skill'inde yazılı (şef yalnızca kontrol eder; ajanlar Sonnet 5.5 xhigh).
+Bu düzen `.agents/skills/orkestra/` skill'inde yazılı (şef yalnızca kontrol eder; ajanlar Sonnet 5.5 xhigh).
 
 ## Repo ve dal
-- **2026-12-06: repo public** (`Spiritt11/aegis-scanner`); `LICENSE` (MIT) + `SECURITY.md` PR #17 ile `main`'de; saha denemesi
-  notlarındaki kişi ifadesi "anonim" olarak düzeltildi. Commit e-postası: GitHub noreply (`git config --global user.email`);
-  gerçek e-postayı commit'lere yazma (eski commit'lerdeki e-posta geçmişte kalır; force-push yapılmadı).
-- Dal: `fix/review-findings-public` (PR açılacak). Yerel `fix/review-findings` dalının commit'leri eski e-postayla
-  yazılmıştı; içerik `main`'in (PR #17) üstüne, her commit noreply yazarla yeniden uygulandı (doğrusal geçmiş).
-- GitHub: `Spiritt11/aegis-scanner` (remote `origin`), varsayılan dal `main`.
+- **2026-12-06: repo public** (`Spiritt11/aegis-scanner`, remote `origin`, varsayılan dal `main`); `LICENSE` (MIT) +
+  `SECURITY.md` PR #17 ile `main`'de. Commit e-postası: GitHub noreply (`git config user.email`); gerçek e-postayı commit'lere
+  yazma (eski commit'lerdeki e-posta geçmişte kalır; force-push yapılmadı). PR #16'nın tek commit'i eski e-postayla yazılmıştı;
+  sahibi commit'e dokunulmamasını istedi, `main` ile çakışma noreply bir merge commit'iyle çözüldü.
+- **Dal durumu (2026-12-06): uzakta yalnızca `main`** (`d26e8bf`). Merge edilmiş tüm uzak dallar, ajan worktree'leri
+  ve eski yerel dallar silindi.
+  `.claude/worktrees/` `.gitignore`'da. Etiketler: `v0.1.0`, `v0.2.0`.
 - **Güncel durum için her zaman kontrol et:** `git fetch && git log --oneline -5 origin/main`,
   `gh pr list --state all --limit 5`, `git tag`. Bu dosyadaki bilgi yazıldığı anın görüntüsüdür.
-- 2026-11-17: PR #2 ve PR #3 merge edildi; `v0.1.0` tag'i ve GitHub release'i release PR'ı ile çıkarıldı.
 
-## Kalite durumu (v0.2.0)
+## Kalite durumu (`main`, 2026-12-06)
 - `scripts/lint.sh`: ruff + `mypy --strict` + import-linter → temiz.
-- `scripts/test.sh`: 367 test, kapsama %94 (`fix/review-findings-public`, 2026-12-06; `main`'de önce 265); lint temiz. CI 3.11–3.15 + dogfood: PR açılınca bakılacak (bu dalda henüz çalışmadı).
-- Qodo: PR #3'teki 17 bulgunun hepsi resolved. PR #5 tur 1: 5 bulgu düzeltildi. PR #6 tur 1: 4 düzeltildi + 1 yanlış alarm; tur 2: 2 düzeltildi; son commit `7795b41` 0 bulgu, 7/7 thread resolved. PR #7: ilk turda 0 bulgu. PR #8 tur 1: 1 bulgu düzeltildi; `2a4b506` 0 bulgu. PR #9: iç inceleme 1 + Qodo 7 bulgu düzeltildi; `a4645d4` 0 bulgu → merge. PR #10: şef 1 + Qodo 3 bulgu düzeltildi; `68c80d6` 0 bulgu → merge.
+- `scripts/test.sh`: **367 test, kapsama %94** (PR #18 öncesi 265). CI (3.11–3.15 + dogfood) PR #18'de yeşil.
+- **Qodo planı bitti (sahibi, 2026-12-06): şu an Qodo yok** — PR'lara `qodo-code-review[bot]` incelemesi gelmiyor, `/review`
+  işe yaramıyor. PR ön kontrolü: bağımsız inceleme alt ajanı (orkestra skill'i "Bağımsız inceleme") + şefin diff okuması +
+  lint/test + pre-push (dogfood) + CI (DECISIONS.md D11).
+- Tarihsel Qodo özeti: PR #3–#15'te Qodo bulguları düzeltilerek merge edildi (PR #3: 17 bulgunun hepsi resolved);
+  tur tur ayrıntı HISTORY.md ve LESSONS.md'de.
 - Triage ölçümü (`scripts/triage_eval.py`, `gemini-3.5-flash-lite`): 14/14 (2026-11-18).
 
 ## Neler çalışıyor (v0.1 kapsamı)
@@ -58,8 +61,7 @@ Bu düzen 2026-11-27'den beri `.agents/skills/orkestra/` skill'inde yazılı (ş
   Sahibi saha denemelerinde `gemini-3.5-flash-lite` kullandı.
 
 ## Açık / yarım işler
-- `fix/review-findings-public`: PR açılacak (CI + Qodo). Düzeltilmeyen inceleme bulguları NEXT.md **B2**'de; onay gerektirenler
-  DECISIONS.md D-P5 / D-P6.
+- Düzeltilmeyen kod incelemesi bulguları: NEXT.md **B2**; onay gerektirenler DECISIONS.md D-P5 / D-P6.
 - Sahibi yeni özellik istemiyor (okul projesi). Yalnızca sahibi isterse hata düzeltme/doküman.
 - Bilinen sınırlamalar: ücretsiz Gemini katmanında 429 → bazı bulgular "Doğrulanamadı" olabilir
   (`triage.jobs=1`, `triage.request_delay_sec` artırılarak azaltılır); Semgrep'in kuralı olmayan mantık

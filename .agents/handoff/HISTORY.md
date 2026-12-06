@@ -359,3 +359,21 @@ PR #1 (`full-review`) yalnızca Qodo'ya tüm kodu inceletmek için açılıp kap
   yazılmadı — force-push gerekirdi); sahibinin isteğiyle bundan sonraki commit'ler GitHub noreply adresiyle.
 - Eklenen: `LICENSE` (MIT, Hazal), `SECURITY.md`, README bağlantısı, CI `permissions: contents: read`. Saha denemesi
   notlarındaki "sahibinin arkadaşına ait" ifadesi düzeltildi (sahibi projeyi tek başına yapıyor) → "anonim".
+
+### 2026-12-06 — şef + alt ajanlar (orkestra) — PR #16 ve #18 merge, temizlik
+- **PR #18** (`fix/review-findings-public`, 2026-11-30 kod incelemesinin 2 kritik + 7 önemli düzeltmesi): eski e-postayla
+  yazılmış yerel `fix/review-findings` dalı hiç push edilmedi ve silindi; commit'ler public `main`'in (PR #17) üstüne GitHub
+  noreply yazarla yeniden uygulandı. Handoff'taki P1–P4 commit özetleri yayınlanan commit'lere çevrildi (`844158c`).
+  PR #16 merge olduktan sonra çıkan çakışma force-push yapılmadan merge commit'iyle çözüldü (`32c28c5`); merge `d26e8bf`.
+  CI 3.11–3.15 + dogfood yeşil; `main`'de 367 test, kapsama %94, lint temiz.
+- **PR #16** (orkestra skill'i, `.agents/skills/orkestra/`) merge edildi (`a510336`). Tek commit'i sahibinin eski
+  e-postasıyla yazılmıştı; sahibi commit'e dokunulmamasını istedi, `main` ile çakışma noreply bir merge commit'iyle
+  çözüldü (`3d09258`), force-push yapılmadı (eski e-posta bu commit'te geçmişte kalır).
+- Her iki merge de sahibinin açık isteğiyle yapıldı. `.claude/worktrees/` `.gitignore`'a eklendi (`3bab35c`).
+- Temizlik: tüm ajan worktree'leri ve eski yerel dallar silindi; merge edilmiş uzak dallar (`feat/orkestra-skill`,
+  `chore/public-release`, `fix/review-findings-public`) silindi. Repoda yalnızca `main` var.
+- **Qodo planı bitti** (sahibinin bildirimi): PR'lara artık `qodo-code-review[bot]` incelemesi gelmiyor, `/review` işe
+  yaramıyor. PR ön kontrolü bağımsız inceleme alt ajanı (orkestra skill'i "Bağımsız inceleme") + şefin diff okuması +
+  lint/test + pre-push (dogfood) + CI olarak kaldı (DECISIONS.md D11). Handoff (STATE/NEXT/DECISIONS/README) buna göre
+  güncellendi (`docs/handoff-2026-12-06`); ürün kodu değişmedi.
+- Bekleyen sahip kararları değişmedi: D-P4, D-P5, D-P6.
