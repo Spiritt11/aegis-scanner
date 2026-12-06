@@ -20,31 +20,40 @@ class BudgetGuard:
     exceeded: bool = False
     _lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)
 
+    def _spend_reached_limit(self) -> bool:
+        """True once *realized* spend (not reservations) has reached a token or USD limit."""
+        return (self.max_tokens > 0 and self.tokens_used >= self.max_tokens) or (
+            self.max_usd > 0 and self.cost_usd >= self.max_usd
+        )
+
+    def _over_token_cap(self, tokens: int) -> bool:
+        return self.max_tokens > 0 and tokens > self.max_tokens
+
+    def _admit(self, estimated_tokens: int) -> bool:
+        """Shared check of `can_spend` and `try_reserve`; the caller holds the lock.
+
+        `exceeded` is permanent, so it latches only for refusals no released reservation can
+        undo: realized spend at a limit, or an estimate that does not fit next to the realized
+        spend. A projection that only fails because *other* calls hold reservations refuses this
+        call alone; those reservations are released or recorded when their calls finish.
+        """
+        estimate = max(0, estimated_tokens)
+        if self.exceeded:
+            return False
+        if self._spend_reached_limit() or self._over_token_cap(self.tokens_used + estimate):
+            self.exceeded = True
+            return False
+        return not self._over_token_cap(self.tokens_used + self.reserved_tokens + estimate)
+
     async def can_spend(self, estimated_tokens: int = 0) -> bool:
         """Check whether another LLM call is allowed within budget."""
         async with self._lock:
-            if self.exceeded:
-                return False
-            projected = self.tokens_used + self.reserved_tokens + estimated_tokens
-            if self.max_tokens > 0 and projected > self.max_tokens:
-                self.exceeded = True
-                return False
-            if self.max_usd > 0 and self.cost_usd >= self.max_usd:
-                self.exceeded = True
-                return False
-            return True
+            return self._admit(estimated_tokens)
 
     async def try_reserve(self, estimated_tokens: int) -> bool:
         """Atomically reserve `estimated_tokens` before launching a concurrent LLM call."""
         async with self._lock:
-            if self.exceeded:
-                return False
-            projected = self.tokens_used + self.reserved_tokens + max(0, estimated_tokens)
-            if self.max_tokens > 0 and projected > self.max_tokens:
-                self.exceeded = True
-                return False
-            if self.max_usd > 0 and self.cost_usd >= self.max_usd:
-                self.exceeded = True
+            if not self._admit(estimated_tokens):
                 return False
             self.reserved_tokens += max(0, estimated_tokens)
             return True
@@ -60,9 +69,7 @@ class BudgetGuard:
             self.reserved_tokens = max(0, self.reserved_tokens - max(0, reserved))
             self.tokens_used += max(0, tokens)
             self.cost_usd += max(0.0, cost_usd)
-            if (self.max_tokens > 0 and self.tokens_used >= self.max_tokens) or (
-                self.max_usd > 0 and self.cost_usd >= self.max_usd
-            ):
+            if self._spend_reached_limit():
                 self.exceeded = True
 
     def summary(self) -> BudgetSummary:

@@ -116,6 +116,10 @@ _SEVERE_FP_NOTE = (
 )
 
 
+_BUDGET_EXCEEDED_REASON = "Bütçe sınırı aşıldı."
+_SCHEMA_MISMATCH_REASON = "LLM çıktısı JSON şemasına uymadı."
+_LLM_ATTEMPTS = 2  # one call plus one retry after an unparsable reply
+
 _NO_SOURCE_NOTE = (
     "[LLM true_positive önerdi ancak bağlamda görünen bir saldırgan kaynağı (evidence kind=source) "
     "göstermedi; karar uncertain olarak işaretlendi.]"
@@ -264,6 +268,24 @@ class TriageOutcome:
     cost_usd: float
     schema_ok: bool
 
+    @classmethod
+    def unverified(
+        cls,
+        reason: str,
+        model_id: str,
+        prompt_hash: str,
+        tokens_used: int = 0,
+        cost_usd: float = 0.0,
+    ) -> TriageOutcome:
+        """Outcome of a finding that could not be triaged; `reason` is shown to the user."""
+        return cls(
+            verdict=TriageVerdict.unverified(reason, model_id=model_id),
+            prompt_hash=prompt_hash,
+            tokens_used=tokens_used,
+            cost_usd=cost_usd,
+            schema_ok=False,
+        )
+
 
 def _strip_json_fences(raw: str) -> str:
     text = raw.strip()
@@ -384,52 +406,37 @@ async def triage_finding(
 
     estimated_tokens = max(500, len(user_prompt) // 4 + 400)
     if not await budget.try_reserve(estimated_tokens):
-        return TriageOutcome(
-            verdict=TriageVerdict.unverified("Bütçe sınırı aşıldı.", model_id=client.model_id),
-            prompt_hash=prompt_hash,
-            tokens_used=0,
-            cost_usd=0.0,
-            schema_ok=False,
-        )
+        return TriageOutcome.unverified(_BUDGET_EXCEEDED_REASON, client.model_id, prompt_hash)
 
     schema_dict = TriageResponseSchema.model_json_schema()
     total_tokens = 0
     total_cost = 0.0
     parsed: TriageResponseSchema | None = None
 
-    for attempt in range(2):
+    for attempt in range(_LLM_ATTEMPTS):
         try:
             res = await client.complete_json(system_prompt, user_prompt, schema_dict)
         except EnrichmentError as exc:
             await budget.release_reservation(estimated_tokens)
-            return TriageOutcome(
-                verdict=TriageVerdict.unverified(str(exc), model_id=client.model_id),
-                prompt_hash=prompt_hash,
-                tokens_used=total_tokens,
-                cost_usd=total_cost,
-                schema_ok=False,
+            return TriageOutcome.unverified(
+                str(exc), client.model_id, prompt_hash, total_tokens, total_cost
             )
 
         total_tokens += res.tokens_used
         total_cost += res.cost_usd
         await budget.record(res.tokens_used, res.cost_usd, reserved=estimated_tokens)
 
-        cleaned = _strip_json_fences(res.raw_text)
         try:
-            parsed = TriageResponseSchema.model_validate_json(cleaned)
+            parsed = TriageResponseSchema.model_validate_json(_strip_json_fences(res.raw_text))
             break
         except ValidationError:
-            if attempt == 0 and await budget.try_reserve(estimated_tokens):
+            is_last_attempt = attempt == _LLM_ATTEMPTS - 1
+            if not is_last_attempt and await budget.try_reserve(estimated_tokens):
                 continue
-            return TriageOutcome(
-                verdict=TriageVerdict.unverified(
-                    "LLM çıktısı JSON şemasına uymadı.",
-                    model_id=client.model_id,
-                ),
-                prompt_hash=prompt_hash,
-                tokens_used=total_tokens,
-                cost_usd=total_cost,
-                schema_ok=False,
+            # A retry refused by the budget is a budget problem, not a schema one.
+            reason = _SCHEMA_MISMATCH_REASON if is_last_attempt else _BUDGET_EXCEEDED_REASON
+            return TriageOutcome.unverified(
+                reason, client.model_id, prompt_hash, total_tokens, total_cost
             )
 
     assert parsed is not None

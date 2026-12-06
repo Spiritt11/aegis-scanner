@@ -52,6 +52,52 @@ def test_budget_guard_stops_when_exceeded() -> None:
     asyncio.run(_run())
 
 
+def test_reservation_conflict_refuses_only_that_call_and_does_not_latch() -> None:
+    # `exceeded` is permanent. A refusal caused only by another call's in-flight reservation used
+    # to set it, so every later call was refused although the reservation was long released.
+    async def _run() -> None:
+        guard = BudgetGuard(max_usd=0, max_tokens=3000)
+        assert await guard.try_reserve(2000) is True
+        assert await guard.try_reserve(2000) is False  # 2000 reserved + 2000 asked > 3000
+        assert guard.exceeded is False
+        await guard.record(1200, 0.0, reserved=2000)
+        assert await guard.try_reserve(500) is True  # 1200 spent + 500 fits
+        assert guard.summary().exceeded is False
+
+    asyncio.run(_run())
+
+
+def test_released_reservation_reopens_the_budget() -> None:
+    async def _run() -> None:
+        guard = BudgetGuard(max_usd=0, max_tokens=3000)
+        assert await guard.try_reserve(2000) is True
+        assert await guard.can_spend(2000) is False
+        await guard.release_reservation(2000)  # the call failed: nothing was spent
+        assert await guard.can_spend(2000) is True
+        assert await guard.try_reserve(2000) is True
+        assert guard.exceeded is False
+
+    asyncio.run(_run())
+
+
+@pytest.mark.parametrize(
+    ("max_usd", "max_tokens", "tokens", "cost"),
+    [(0.0, 1000, 1000, 0.0), (0.01, 0, 10, 0.01), (0.01, 100_000, 10, 0.02)],
+)
+def test_realized_spend_at_a_limit_stays_exceeded(
+    max_usd: float, max_tokens: int, tokens: int, cost: float
+) -> None:
+    async def _run() -> None:
+        guard = BudgetGuard(max_usd=max_usd, max_tokens=max_tokens)
+        assert await guard.try_reserve(5) is True
+        await guard.record(tokens, cost, reserved=5)
+        assert guard.exceeded is True
+        assert await guard.try_reserve(1) is False
+        assert await guard.can_spend(0) is False
+
+    asyncio.run(_run())
+
+
 def test_sarif_and_markdown_rendering() -> None:
     meta = FindingMetadata(
         semgrep_version="1.60.0", scanned_at="2026-11-14T00:00:00Z", repo_id="r1"

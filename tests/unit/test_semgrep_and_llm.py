@@ -471,6 +471,57 @@ def test_budget_exhausted_findings_skip_pacer() -> None:
     assert all(o.verdict.status is TriageStatus.UNVERIFIED for o in outcomes)
 
 
+def test_schema_retry_refused_by_the_budget_is_reported_as_budget(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The first reply is malformed, but the retry is not made because the budget is spent. The
+    # report used to say "LLM output did not match the JSON schema", hiding the real cause.
+    requests = {"count": 0}
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        requests["count"] += 1
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"content": "not json"}}],
+                "usage": {"total_tokens": 10_000},
+            },
+        )
+
+    _mock_httpx(monkeypatch, _handler)
+    client = OpenAICompatibleClient("gpt-4o-mini", api_key="sk-test")
+    budget = BudgetGuard(max_usd=0, max_tokens=10_050)
+    outcome = asyncio.run(
+        triage_finding(_triage_finding_fixture(), "q = x", client=client, budget=budget)
+    )
+    assert outcome.verdict.status is TriageStatus.UNVERIFIED
+    assert outcome.verdict.rationale == "Bütçe sınırı aşıldı."
+    assert outcome.tokens_used == 10_000
+    assert requests["count"] == 1
+    assert budget.reserved_tokens == 0
+
+
+def test_malformed_replies_twice_are_reported_as_schema_errors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def _handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": "not json"}}], "usage": {"total_tokens": 10}},
+        )
+
+    _mock_httpx(monkeypatch, _handler)
+    client = OpenAICompatibleClient("gpt-4o-mini", api_key="sk-test")
+    budget = BudgetGuard(max_usd=0, max_tokens=0)
+    outcome = asyncio.run(
+        triage_finding(_triage_finding_fixture(), "q = x", client=client, budget=budget)
+    )
+    assert outcome.verdict.status is TriageStatus.UNVERIFIED
+    assert "şema" in outcome.verdict.rationale
+    assert outcome.tokens_used == 20
+    assert budget.reserved_tokens == 0
+
+
 def test_build_llm_client_wires_request_delay() -> None:
     paced = build_llm_client("ollama", "llama3.1", request_delay_sec=0.5)
     assert isinstance(paced, OpenAICompatibleClient)
