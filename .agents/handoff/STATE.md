@@ -1,6 +1,6 @@
 # Şu anki durum
 
-> Son güncelleme: **2026-11-21** (şef). Her oturum sonunda baştan güncellenir.
+> Son güncelleme: **2026-12-06**. Her oturum sonunda baştan güncellenir.
 
 ## Kapsam kararı (güncel: 2026-11-18, D9)
 **Proje devam ediyor; ölçerek ilerleniyor.** Tespit/rapor iyileştirmeleri benchmark skoruyla (`benchmarks/`,
@@ -17,6 +17,8 @@ Oturum adları: **şef** (koordinatör/doğrulayıcı); uygulayıcı gerektiğin
 Bu düzen 2026-11-27'den beri `.agents/skills/orkestra/` skill'inde yazılı (şef yalnızca kontrol eder; ajanlar Sonnet 5.5 xhigh).
 
 ## Repo ve dal
+- **2026-12-06: repo public** (`Spiritt11/aegis-scanner`); `LICENSE` (MIT) + `SECURITY.md` `chore/public-release` PR'ında.
+  Commit e-postası: GitHub noreply (`git config --global user.email`); gerçek e-postayı commit'lere yazma.
 - GitHub: `Spiritt11/aegis-scanner` (remote `origin`), varsayılan dal `main`.
 - **Güncel durum için her zaman kontrol et:** `git fetch && git log --oneline -5 origin/main`,
   `gh pr list --state all --limit 5`, `git tag`. Bu dosyadaki bilgi yazıldığı anın görüntüsüdür.

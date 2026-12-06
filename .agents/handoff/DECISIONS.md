@@ -48,8 +48,8 @@ ama bilinmesi gereken kararlar.
   ölçüm başına ~$0.15, kota sorunu biter, daha güçlü modeller de ölçülebilir. **Sahibinin kararı bekleniyor.**
 
 ### (eski) D-P2 notu
-- Bulgular sahibinin arkadaşına ait üçüncü taraf repolardan geldi. Kod alıntısı **ancak repo sahibinin
-  izniyle** repoya girebilir; aksi halde aynı örüntüleri gösteren kendi yazdığımız örnekler kullanılmalı.
+- Bulgular üçüncü taraf repolardan geldi (anonim). Kod alıntısı **ancak repo sahibinin izniyle**
+  repoya girebilir; aksi halde aynı örüntüleri gösteren kendi yazdığımız örnekler kullanılmalı.
 
 ### D-P3 — (KARAR: EVET, 2026-11-17) v0.1.0 çıkarılsın
 - Sahibi onayladı: PR #3 Qodo'dan temiz geçince merge, ardından `v0.1.0` tag + GitHub release.
