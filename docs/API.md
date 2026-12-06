@@ -275,6 +275,11 @@ Ortam değişkenleri (env, öncelikli):
 `AEGIS_LLM_PROVIDER`, `AEGIS_LLM_MODEL`, `AEGIS_LLM_API_KEY`, `AEGIS_LLM_BASE_URL`,
 `AEGIS_ALLOW_NETWORK`, `AEGIS_STORE_PATH`.
 
+Çalışma dizinindeki `.env` taranan repoya aittir ve güvenilmezdir: yalnızca `AEGIS_*` anahtarları
+yüklenir (`AEGIS_ALLOW_NETWORK`, `AEGIS_LLM_BASE_URL`, `AEGIS_LLM_API_KEY` hariç); `LD_PRELOAD`,
+`HTTPS_PROXY` gibi diğer anahtarlar yoksayılır ve yalnızca adlarıyla uyarı olarak bildirilir.
+Kullanıcıya ait `~/.config/aegis/.env` bu kısıtlamaya tabi değildir.
+
 ---
 
 ## 6. Sürümleme ve uyumluluk

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import tomllib
 from pathlib import Path
 from typing import Literal
@@ -13,9 +14,15 @@ from aegis.domain.enums import ReportFormat
 from aegis.domain.errors import ConfigError
 
 _FORBIDDEN_CONFIG_KEYS = frozenset({"api_key", "secret", "password", "token"})
+# The `.env` in the working directory belongs to the scanned (untrusted) repo, so it may only set
+# Aegis options: never process-level variables such as `LD_PRELOAD` or `HTTPS_PROXY`.
+_LOCAL_DOTENV_ALLOWED_PREFIX = "AEGIS_"
 _LOCAL_DOTENV_BLOCKED_KEYS = frozenset(
     {"AEGIS_ALLOW_NETWORK", "AEGIS_LLM_BASE_URL", "AEGIS_LLM_API_KEY"}
 )
+# Ignored key names end up in reports, so only short identifier-like names are ever echoed.
+_REPORTABLE_KEY_PATTERN = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")
+_MAX_NAMED_IGNORED_KEYS = 10
 
 
 class _StrictModel(BaseModel):
@@ -111,12 +118,29 @@ def _parse_bool_env(value: str) -> bool:
     raise ConfigError(f"Geçersiz boolean ortam değişkeni değeri: {value!r}")
 
 
+def _is_rejected_key(key: str, allowed_prefix: str, blocked_keys: frozenset[str]) -> bool:
+    """Return True when `key` must not be loaded under the given allow-list / block-list."""
+    return key in blocked_keys or not key.startswith(allowed_prefix)
+
+
+def _record_ignored_key(key: str, ignored: list[str]) -> None:
+    """Remember a rejected key by name (never its value) unless the real environment sets it."""
+    if key in os.environ or key in ignored or not _REPORTABLE_KEY_PATTERN.fullmatch(key):
+        return
+    ignored.append(key)
+
+
 def _load_dotenv_if_present(
     dotenv_path: Path = Path(".env"),
     *,
+    allowed_prefix: str = "",
     blocked_keys: frozenset[str] = frozenset(),
 ) -> list[str]:
-    """Load key=value pairs from `.env` without overwriting existing env vars."""
+    """Load key=value pairs from `.env` without overwriting existing env vars.
+
+    Keys outside `allowed_prefix` (empty = any key) or listed in `blocked_keys` are not loaded;
+    their names are returned so the caller can warn about them.
+    """
     if not dotenv_path.is_file():
         return []
     try:
@@ -133,13 +157,24 @@ def _load_dotenv_if_present(
         val = val.strip().strip('"').strip("'")
         if not key or not val:
             continue
-        if key in blocked_keys:
-            if key not in os.environ and key not in ignored:
-                ignored.append(key)
+        if _is_rejected_key(key, allowed_prefix, blocked_keys):
+            _record_ignored_key(key, ignored)
             continue
         if key not in os.environ:
             os.environ[key] = val
     return ignored
+
+
+def _ignored_dotenv_warning(keys: list[str]) -> str:
+    """Build the user-facing warning for rejected local `.env` keys (names only, capped)."""
+    shown = ", ".join(keys[:_MAX_NAMED_IGNORED_KEYS])
+    if len(keys) > _MAX_NAMED_IGNORED_KEYS:
+        shown += f" (+{len(keys) - _MAX_NAMED_IGNORED_KEYS})"
+    return (
+        f"Güvenlik nedeniyle yerel `.env` dosyasından yalnızca `{_LOCAL_DOTENV_ALLOWED_PREFIX}*` "
+        f"anahtarları yüklenir (hassas olanlar hariç); yoksayıldı: {shown}; "
+        "ortam değişkeni veya `~/.config/aegis/.env` kullanın."
+    )
 
 
 def _global_dotenv_path() -> Path:
@@ -149,7 +184,11 @@ def _global_dotenv_path() -> Path:
 
 def load_config(config_path: Path | None = None) -> AegisConfig:
     """Load configuration from `aegis.toml` (if present) and `AEGIS_*` env vars."""
-    ignored_local = _load_dotenv_if_present(Path(".env"), blocked_keys=_LOCAL_DOTENV_BLOCKED_KEYS)
+    ignored_local = _load_dotenv_if_present(
+        Path(".env"),
+        allowed_prefix=_LOCAL_DOTENV_ALLOWED_PREFIX,
+        blocked_keys=_LOCAL_DOTENV_BLOCKED_KEYS,
+    )
     _load_dotenv_if_present(_global_dotenv_path())
     raw_data: dict[str, object] = {}
 
@@ -172,11 +211,8 @@ def load_config(config_path: Path | None = None) -> AegisConfig:
     loaded = _apply_env_overrides(cfg)
     still_unset = [k for k in ignored_local if not os.getenv(k)]
     if still_unset:
-        warn = (
-            "Güvenlik nedeniyle yerel `.env` dosyasındaki hassas anahtarlar yoksayıldı "
-            f"({', '.join(still_unset)}); ortam değişkeni veya `~/.config/aegis/.env` kullanın."
-        )
-        return loaded.model_copy(update={"config_warnings": (warn,)})
+        warning = _ignored_dotenv_warning(still_unset)
+        return loaded.model_copy(update={"config_warnings": (warning,)})
     return loaded
 
 

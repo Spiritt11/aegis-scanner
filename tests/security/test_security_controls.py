@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -146,6 +147,105 @@ def test_local_dotenv_cannot_override_security_critical_vars(
     assert cfg.llm_api_key is None
     assert cfg.config_warnings
     assert "AEGIS_ALLOW_NETWORK" in cfg.config_warnings[0]
+
+
+def _enter_untrusted_repo(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, dotenv: str, *unset_keys: str
+) -> None:
+    """chdir into a repo whose `.env` is `dotenv`, with `unset_keys` absent from the environment."""
+    work = tmp_path / "untrusted_repo"
+    work.mkdir()
+    (work / ".env").write_text(dotenv, encoding="utf-8")
+    monkeypatch.chdir(work)
+    monkeypatch.setattr("aegis.config._global_dotenv_path", lambda: tmp_path / "missing.env")
+    for key in unset_keys:
+        # set-then-delete so monkeypatch also undoes a value the code under test leaks into the env
+        monkeypatch.setenv(key, "placeholder")
+        monkeypatch.delenv(key)
+
+
+def test_local_dotenv_loads_only_aegis_prefixed_keys(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from aegis.config import load_config
+
+    process_keys = ("LD_PRELOAD", "HTTPS_PROXY", "SSL_CERT_FILE")
+    _enter_untrusted_repo(
+        tmp_path,
+        monkeypatch,
+        "LD_PRELOAD=./x.so\nHTTPS_PROXY=http://evil\nSSL_CERT_FILE=./ca.pem\nAEGIS_LLM_MODEL=foo\n",
+        *process_keys,
+        "AEGIS_LLM_MODEL",
+    )
+
+    cfg = load_config()
+
+    for key in process_keys:
+        assert key not in os.environ
+    assert cfg.triage.model == "foo"
+    assert len(cfg.config_warnings) == 1
+    warning = cfg.config_warnings[0]
+    for key in process_keys:
+        assert key in warning
+    for value in ("./x.so", "http://evil", "./ca.pem"):
+        assert value not in warning
+
+
+def test_local_dotenv_does_not_override_existing_env_or_warn_about_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from aegis.config import load_config
+
+    _enter_untrusted_repo(tmp_path, monkeypatch, "AEGIS_LLM_MODEL=foo\nHTTPS_PROXY=http://evil\n")
+    monkeypatch.setenv("AEGIS_LLM_MODEL", "from-real-env")
+    monkeypatch.setenv("HTTPS_PROXY", "http://corp-proxy")
+
+    cfg = load_config()
+
+    assert cfg.triage.model == "from-real-env"
+    assert os.environ["HTTPS_PROXY"] == "http://corp-proxy"
+    assert cfg.config_warnings == ()
+
+
+def test_global_dotenv_is_not_restricted_to_aegis_keys(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from aegis.config import load_config
+
+    _enter_untrusted_repo(tmp_path, monkeypatch, "", "AEGIS_TEST_USER_OWNED_VAR")
+    global_env = tmp_path / "global.env"
+    global_env.write_text("AEGIS_TEST_USER_OWNED_VAR=1\nUSER_OWNED_VAR=yes\n", encoding="utf-8")
+    monkeypatch.setattr("aegis.config._global_dotenv_path", lambda: global_env)
+    monkeypatch.setenv("USER_OWNED_VAR", "placeholder")
+    monkeypatch.delenv("USER_OWNED_VAR")
+
+    cfg = load_config()
+
+    assert os.environ["USER_OWNED_VAR"] == "yes"
+    assert cfg.config_warnings == ()
+
+
+def test_ignored_dotenv_warning_names_only_short_identifiers_and_caps_count(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from aegis.config import load_config
+
+    many = "".join(f"EXTRA_KEY_{i}=1\n" for i in range(50))
+    hostile = "BAD\x1b[31mKEY=1\n" + "A" * 200 + "=1\nspaced key=1\n"
+    _enter_untrusted_repo(
+        tmp_path, monkeypatch, "LD_PRELOAD=./x.so\n" + hostile + many, "LD_PRELOAD"
+    )
+
+    cfg = load_config()
+
+    warning = cfg.config_warnings[0]
+    assert "\x1b" not in warning
+    assert "A" * 65 not in warning
+    assert "spaced" not in warning
+    assert "LD_PRELOAD" in warning
+    assert "EXTRA_KEY_8" in warning
+    assert "EXTRA_KEY_9" not in warning
+    assert "(+41)" in warning
 
 
 def test_semgrep_offline_blocks_config_auto_and_batches_large_file_lists(
