@@ -1,6 +1,6 @@
 # Şu anki durum
 
-> Son güncelleme: **2026-12-06**. Her oturum sonunda baştan güncellenir.
+> Son güncelleme: **2026-12-06** (şef + alt ajanlar). Her oturum sonunda baştan güncellenir.
 
 ## Kapsam kararı (güncel: 2026-11-18, D9)
 **Proje devam ediyor; ölçerek ilerleniyor.** Tespit/rapor iyileştirmeleri benchmark skoruyla (`benchmarks/`,
@@ -11,13 +11,18 @@
 (`--no-llm`); online triage PyGoat 16/17, DVPWA 5/5 anahtar maddede `true_positive`.** v0.1.0'dan beri PR #5–#13
 `main`'de (ayrıntı: CHANGELOG `[0.2.0]`, HISTORY). Sürüm `release/v0.2.0` PR'ı ile çıkarıldı (merge sonrası tag +
 GitHub release). Güncel PR/dal/tag durumu için `gh pr list`, `git branch -a`, `git tag` (bu metin o PR açıkken yazıldı).
-Bekleyen karar: D-P4 (Google faturalandırması). Sıradaki işler: NEXT.md. 2026-11-21: `aegis_exposure` + vulpy online triage `feat/exposure-metadata` dalında / PR'da
-(vulpy `bad/` online TP 6/11 → 9/11).
+Bekleyen kararlar: D-P4 (Google faturalandırması), D-P5, D-P6 (DECISIONS.md). Sıradaki işler: NEXT.md.
+2026-11-21: `aegis_exposure` + vulpy online triage PR #15 ile `main`'e girdi (vulpy `bad/` online TP 6/11 → 9/11).
+**2026-11-30: kod incelemesi (59/100) ve 9 hata düzeltmesi; 2026-12-06'da `main`'in (PR #17) üstüne noreply yazarla
+`fix/review-findings-public` dalı olarak taşındı — PR açılacak** (CHANGELOG `[Unreleased]`; düzeltilmeyen bulgular NEXT.md B2).
 Oturum adları: **şef** (koordinatör/doğrulayıcı); uygulayıcı gerektiğinde **ajan_1** (ayrı worktree'de alt ajan).
 
 ## Repo ve dal
-- **2026-12-06: repo public** (`Spiritt11/aegis-scanner`); `LICENSE` (MIT) + `SECURITY.md` `chore/public-release` PR'ında.
-  Commit e-postası: GitHub noreply (`git config --global user.email`); gerçek e-postayı commit'lere yazma.
+- **2026-12-06: repo public** (`Spiritt11/aegis-scanner`); `LICENSE` (MIT) + `SECURITY.md` PR #17 ile `main`'de; saha denemesi
+  notlarındaki kişi ifadesi "anonim" olarak düzeltildi. Commit e-postası: GitHub noreply (`git config --global user.email`);
+  gerçek e-postayı commit'lere yazma (eski commit'lerdeki e-posta geçmişte kalır; force-push yapılmadı).
+- Dal: `fix/review-findings-public` (PR açılacak). Yerel `fix/review-findings` dalının commit'leri eski e-postayla
+  yazılmıştı; içerik `main`'in (PR #17) üstüne, her commit noreply yazarla yeniden uygulandı (doğrusal geçmiş).
 - GitHub: `Spiritt11/aegis-scanner` (remote `origin`), varsayılan dal `main`.
 - **Güncel durum için her zaman kontrol et:** `git fetch && git log --oneline -5 origin/main`,
   `gh pr list --state all --limit 5`, `git tag`. Bu dosyadaki bilgi yazıldığı anın görüntüsüdür.
@@ -25,7 +30,7 @@ Oturum adları: **şef** (koordinatör/doğrulayıcı); uygulayıcı gerektiğin
 
 ## Kalite durumu (v0.2.0)
 - `scripts/lint.sh`: ruff + `mypy --strict` + import-linter → temiz.
-- `scripts/test.sh`: 265 test (`feat/exposure-metadata`, 2026-11-21); CI 3.11–3.15 + dogfood yeşil. CI (3.11–3.15 + dogfood) PR #6'da yeşil.
+- `scripts/test.sh`: 367 test, kapsama %94 (`fix/review-findings-public`, 2026-12-06; `main`'de önce 265); lint temiz. CI 3.11–3.15 + dogfood: PR açılınca bakılacak (bu dalda henüz çalışmadı).
 - Qodo: PR #3'teki 17 bulgunun hepsi resolved. PR #5 tur 1: 5 bulgu düzeltildi. PR #6 tur 1: 4 düzeltildi + 1 yanlış alarm; tur 2: 2 düzeltildi; son commit `7795b41` 0 bulgu, 7/7 thread resolved. PR #7: ilk turda 0 bulgu. PR #8 tur 1: 1 bulgu düzeltildi; `2a4b506` 0 bulgu. PR #9: iç inceleme 1 + Qodo 7 bulgu düzeltildi; `a4645d4` 0 bulgu → merge. PR #10: şef 1 + Qodo 3 bulgu düzeltildi; `68c80d6` 0 bulgu → merge.
 - Triage ölçümü (`scripts/triage_eval.py`, `gemini-3.5-flash-lite`): 14/14 (2026-11-18).
 
@@ -52,7 +57,9 @@ Oturum adları: **şef** (koordinatör/doğrulayıcı); uygulayıcı gerektiğin
   Sahibi saha denemelerinde `gemini-3.5-flash-lite` kullandı.
 
 ## Açık / yarım işler
-- Yok. Sahibi yeni özellik istemiyor (okul projesi). Yalnızca sahibi isterse hata düzeltme/doküman.
+- `fix/review-findings-public`: PR açılacak (CI + Qodo). Düzeltilmeyen inceleme bulguları NEXT.md **B2**'de; onay gerektirenler
+  DECISIONS.md D-P5 / D-P6.
+- Sahibi yeni özellik istemiyor (okul projesi). Yalnızca sahibi isterse hata düzeltme/doküman.
 - Bilinen sınırlamalar: ücretsiz Gemini katmanında 429 → bazı bulgular "Doğrulanamadı" olabilir
   (`triage.jobs=1`, `triage.request_delay_sec` artırılarak azaltılır); Semgrep'in kuralı olmayan mantık
   açıkları (ör. SSRF) bulunamaz — tasarım gereği (D1).

@@ -318,6 +318,30 @@ PR #1 (`full-review`) yalnızca Qodo'ya tüm kodu inceletmek için açılıp kap
 - Qodo tur 3 (`06e285a`): 1 bulgu (LESSONS 100) — `O_RDONLY | flags` okuma sayılıyordu → okuma bayrakları izin listesi,
   geri kalan her şey yazma. LLM'siz skorlar aynı ve deterministik; `--test` 18/18.
 
+### 2026-11-30 — şef + 4 alt ajan (orkestra) — kod incelemesi (59/100) ve 9 hata düzeltmesi (fix/review-findings)
+- Sahibinin isteğiyle tüm kod tabanı incelendi: 3 inceleme ajanı puanladı — Doğruluk 5, Güvenlik 5, Mimari 8,
+  Okunabilirlik 6, DRY 5, OOP 6, Test 7 → ağırlıklı **59/100**. Düzeltilmeyen bulgular NEXT.md "B2"de.
+- 2 kritik + 7 önemli hata 4 paralel pakette (ayrı worktree'lerde) düzeltildi:
+  - **P1 (`cae356b`)** — Semgrep `semgrep login` olmadan `extra.lines` yerine "requires login" döndürüyor; parmak izi bu
+    yer tutucudan hesaplanıyordu (kural + dosya + sıra). Artık eşleşen satırlar kaynak dosyadan okunuyor.
+  - **P2 (`f5935eb`)** — taranan reponun yerel `.env`'i yalnızca üç AEGIS anahtarını engelliyordu (`LD_PRELOAD`,
+    `HTTPS_PROXY`… ortama giriyordu); artık yalnızca `AEGIS_*` yükleniyor (allow-list).
+  - **P3** (`6b93c6e`, `7d77e44`, `d3ac091`, `3332163`, `79f6353`, `7a04fe4`) — 4xx yeniden denenmiyor (429/5xx/529 deneniyor);
+    geçici rezervasyon çakışması bütçeyi kalıcı kilitlemiyor; `Infinity`/`1e999` token sayısı `OverflowError` ile taramayı
+    çökertiyordu, rezervasyon her yolda serbest; `package.json` biçimi (liste/null/aşırı iç içe) çökertiyordu + runtime
+    bilgisi sınırlandı; `severity_adjustment` yalnızca nihai `true_positive`'da (`policy-12`).
+  - **P4** (`7c55d3c`, `b98f66f`, `62dc7a4`, `71486e2`) — `aegis triage` istemci kurulamazsa exit 2; tüm raporlar
+    `render_report` içinde tek noktadan redakte ediliyor (Markdown hiç redakte edilmiyordu; title/warnings hiçbir biçimde
+    değildi); `index rebuild` indeksi silmeden önce kontrol ediyor + hata çıkış kodu.
+- P4'te 1 düzeltme turu: `rebuild` ChromaDB kurulu değilken eski indeksi önce silip sonra hata veriyordu ve
+  `EnrichmentError` (`exit_code` 0) yüzünden exit 0 dönüyordu → içe aktarma kontrolü `clear()` öncesine alındı, hata exit 1.
+- Şef gerçek Semgrep 1.185.0 ile parmak izi kaymasını eski ve yeni kodda uçtan uca doğruladı.
+- Entegrasyon (ajan): dört dal sırayla `--no-ff` birleştirildi (P1 → P2 → P3 → P4), içerik değiştirilmedi. P2 ve P4 ikisi de
+  `tests/security/test_security_controls.py`'ye dokundu; git çakışmasız birleştirdi, iki tarafın testleri de duruyor.
+  `scripts/lint.sh` (ruff format/check, mypy --strict, import-linter 2/2) temiz; `scripts/test.sh` **367 test** geçti
+  (265 → 367), kapsama %94. `policy-12` nedeniyle önbellekteki LLM kararları yeniden triage edilir; parmak izleri bir kez
+  değişir (CHANGELOG `[Unreleased]`).
+
 ### 2026-12-06 — Claude Code — Repo public hazırlığı (`chore/public-release`)
 - Sahibinin isteği: repo public yapılacak. Denetim: gerçek `.env` anahtarı ve özel LLM sunucu adresi hiçbir dal/tag
   geçmişinde, PR gövdesinde ve yorumunda yok; desen eşleşmeleri yalnızca sahte test değerleri; benchmark JSON'larında
