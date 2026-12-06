@@ -19,7 +19,7 @@
 - İkinci benchmark: başka bir kasıtlı açıklı Python uygulaması (ör. DVPWA) ile genelleme kontrolü.
 - `websockets.serve` için `origins=` eksikliği kuralı (saha denemesi 4).
 
-## B2 — Kod incelemesinden (2026-11-30, 59/100) çıkan, `fix/review-findings`'te DÜZELTİLMEYEN önemli bulgular
+## B2 — Kod incelemesinden (2026-11-30, 59/100) çıkan, `fix/review-findings-public`'te DÜZELTİLMEYEN önemli bulgular
 > 9 hata düzeltildi (HISTORY.md). Aşağıdakiler bilerek dışarıda kaldı; her biri tek satır. "Onay gerekir" yazanlara
 > sahibine sormadan başlama (DECISIONS.md D-P5, D-P6).
 - Bağlam boşken LLM çağrılıyor ve sonuç önbelleğe yazılıyor; medium/low FP kanıtsız kabul (`enrich/triage.py`,
