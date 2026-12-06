@@ -287,7 +287,13 @@ def test_semgrep_offline_blocks_config_auto_and_batches_large_file_lists(
 def test_sarif_redacts_secrets_uses_effective_severity_and_marks_suppressions() -> None:
     import json
 
-    from aegis.domain.enums import ScanMode, SeverityAdjustment, TriageStatus, Verdict
+    from aegis.domain.enums import (
+        ReportFormat,
+        ScanMode,
+        SeverityAdjustment,
+        TriageStatus,
+        Verdict,
+    )
     from aegis.domain.models import (
         ANALYST_MODEL_ID,
         RunMetadata,
@@ -295,7 +301,7 @@ def test_sarif_redacts_secrets_uses_effective_severity_and_marks_suppressions() 
         ScanSummary,
         TriageVerdict,
     )
-    from aegis.reporting.sarif import render_sarif
+    from aegis.reporting import render_report
 
     finding = Finding(
         fingerprint="sha256:sarif-test",
@@ -327,7 +333,7 @@ def test_sarif_redacts_secrets_uses_effective_severity_and_marks_suppressions() 
         findings=[finding],
     )
 
-    sarif = json.loads(render_sarif(result))
+    sarif = json.loads(render_report(result, ReportFormat.SARIF))
     entry = sarif["runs"][0]["results"][0]
     assert "sk-ant-secretvalue" not in entry["message"]["text"]
     assert "[REDACTED:ANTHROPIC_KEY]" in entry["message"]["text"]
@@ -351,9 +357,9 @@ def test_redact_masks_unquoted_secret_assignments() -> None:
 def test_json_report_redacts_message_snippets_and_triage_fields() -> None:
     import json
 
-    from aegis.domain.enums import ScanMode, TriageStatus, Verdict
+    from aegis.domain.enums import ReportFormat, ScanMode, TriageStatus, Verdict
     from aegis.domain.models import Evidence, RunMetadata, ScanResult, ScanSummary, TriageVerdict
-    from aegis.reporting.json_report import render_json
+    from aegis.reporting import render_report
 
     finding = Finding(
         fingerprint="sha256:json-redact",
@@ -388,7 +394,7 @@ def test_json_report_redacts_message_snippets_and_triage_fields() -> None:
         summary=ScanSummary(total=1, by_severity={"high": 1}, by_verdict={"true_positive": 1}),
         findings=[finding],
     )
-    rendered = render_json(result)
+    rendered = render_report(result, ReportFormat.JSON)
     assert "supersecretvalue99" not in rendered
     assert "sk-ant-secretvalue1234567890" not in rendered
     assert "mysecretpass" not in rendered
