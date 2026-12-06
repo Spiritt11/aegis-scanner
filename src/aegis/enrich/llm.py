@@ -155,9 +155,11 @@ def _seconds_until_http_date(value: str) -> float | None:
         return None
 
 
-# Rate limiting (429) and overloaded/failing servers (5xx) need the same, longer backoff; a
-# transient network error keeps the short one. `Retry-After` is defined for 429 and 503.
-_SLOW_BACKOFF_STATUSES = frozenset({429, 500, 502, 503, 504})
+# The only HTTP statuses worth another attempt: rate limiting (429) and overloaded/failing servers
+# (5xx). They share the longer backoff; a transient network error keeps the short one. Every other
+# error status (401, 403, 404, 400, ...) is final: retrying cannot change it and only burns the
+# retry delays for each finding. `Retry-After` is defined for 429 and 503.
+_RETRYABLE_STATUSES = frozenset({429, 500, 502, 503, 504})
 _RETRY_AFTER_STATUSES = frozenset({429, 503})
 
 
@@ -177,7 +179,7 @@ def _raw_retry_delay(attempt: int, exc: Exception) -> float:
             retry_after = _parse_retry_after(exc.response.headers.get("Retry-After"))
             if retry_after is not None:
                 return retry_after
-        if status in _SLOW_BACKOFF_STATUSES:
+        if status in _RETRYABLE_STATUSES:
             return float(min(_MAX_RETRY_DELAY_SEC, 2.0 * (2**attempt)))
     return float(min(15.0, 1.0 * (2**attempt)))
 
@@ -218,6 +220,20 @@ class RequestPacer:
             await asyncio.sleep(delay)
 
 
+def _check_status(resp: httpx.Response) -> None:
+    """Raise `HTTPStatusError` for a retryable status, `EnrichmentError` for any other error.
+
+    The final message carries the status code only: not the URL (it may hold a key as a query
+    parameter), not the request headers and not the response body.
+    """
+    if resp.status_code in _RETRYABLE_STATUSES:
+        raise httpx.HTTPStatusError(f"HTTP {resp.status_code}", request=resp.request, response=resp)
+    if not resp.is_success:
+        raise EnrichmentError(
+            f"LLM API çağrısı başarısız (HTTP {resp.status_code}, yeniden denenmedi)"
+        )
+
+
 async def _post_with_retries(
     url: str,
     *,
@@ -234,13 +250,7 @@ async def _post_with_retries(
                 if pacer is not None:
                     await pacer.wait_turn()
                 resp = await client.post(url, headers=headers, json=payload)
-                if resp.status_code in (429, 500, 502, 503, 504):
-                    raise httpx.HTTPStatusError(
-                        f"HTTP {resp.status_code}",
-                        request=resp.request,
-                        response=resp,
-                    )
-                resp.raise_for_status()
+                _check_status(resp)
                 data = resp.json()
                 if not isinstance(data, dict):
                     raise EnrichmentError("LLM yanıtı JSON nesnesi değil.")

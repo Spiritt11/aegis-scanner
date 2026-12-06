@@ -631,6 +631,78 @@ def test_post_with_retries_waits_as_told_on_503(monkeypatch: pytest.MonkeyPatch)
     assert slept == [5.0, 4.0]
 
 
+@pytest.mark.parametrize("status", [400, 401, 403, 404, 422])
+def test_client_errors_fail_fast_without_retry_and_without_leaking_secrets(
+    monkeypatch: pytest.MonkeyPatch, status: int
+) -> None:
+    # A wrong key (401/403), model (404) or payload (400) never heals: retrying cost four requests
+    # and 1 + 2 + 4 s of backoff per finding. The final message must not echo the URL (a key may be
+    # a query parameter), the headers or the response body.
+    from aegis.enrich.llm import _post_with_retries
+
+    requests: list[httpx.Request] = []
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(status, json={"error": "bad key sk-body-secret"})
+
+    _mock_httpx(monkeypatch, _handler)
+    slept: list[float] = []
+
+    async def _record_sleep(delay: float) -> None:
+        slept.append(delay)
+
+    monkeypatch.setattr("aegis.enrich.llm.asyncio.sleep", _record_sleep)
+    with pytest.raises(EnrichmentError) as caught:
+        asyncio.run(
+            _post_with_retries(
+                "https://example.com/v1/chat?key=SECRET-QUERY-KEY",
+                headers={"Authorization": "Bearer SECRET-HEADER-TOKEN"},
+                payload={},
+            )
+        )
+    assert len(requests) == 1
+    assert slept == []
+    message = str(caught.value)
+    assert str(status) in message
+    for secret in ("SECRET-QUERY-KEY", "SECRET-HEADER-TOKEN", "sk-body-secret", "example.com"):
+        assert secret not in message
+
+
+@pytest.mark.parametrize("status", [429, 500, 502, 503, 504])
+def test_retryable_statuses_are_still_retried(monkeypatch: pytest.MonkeyPatch, status: int) -> None:
+    from aegis.enrich.llm import _post_with_retries
+
+    responses = [
+        httpx.Response(status, json={}),
+        httpx.Response(status, json={}),
+        httpx.Response(200, json={"ok": True}),
+    ]
+    _mock_httpx(monkeypatch, lambda request: responses.pop(0))
+    _no_sleep(monkeypatch)
+    data = asyncio.run(_post_with_retries("https://example.com", headers={}, payload={}))
+    assert data == {"ok": True}
+    assert responses == []
+
+
+def test_transport_errors_are_still_retried(monkeypatch: pytest.MonkeyPatch) -> None:
+    from aegis.enrich.llm import _post_with_retries
+
+    attempts = {"count": 0}
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        attempts["count"] += 1
+        if attempts["count"] < 3:
+            raise httpx.ConnectError("connection refused", request=request)
+        return httpx.Response(200, json={"ok": True})
+
+    _mock_httpx(monkeypatch, _handler)
+    _no_sleep(monkeypatch)
+    data = asyncio.run(_post_with_retries("https://example.com", headers={}, payload={}))
+    assert data == {"ok": True}
+    assert attempts["count"] == 3
+
+
 def test_retry_after_accepts_http_dates() -> None:
     # Qodo PR #10: RFC 9110 allows `Retry-After: <HTTP-date>`; only delay-seconds was parsed.
     from datetime import UTC, datetime, timedelta
