@@ -128,5 +128,8 @@ Lint and tests did not catch any of these; each one shipped and was found in ext
     built in one place and tested through *every* writer and field? After merging parallel branches, `grep` for
     the same constant/helper defined twice and the same value read through two paths; reduce to one definition
     in its own commit, then run the full lint and test (no textual conflict does not mean no semantic one).
+37. **Tests inherit the hook's environment:** git exports `GIT_DIR` (and more) to hooks, and `GIT_DIR` beats
+    `git -C <dir>`. Does a test that runs real git (or code that does) start from a scrubbed `GIT_*` environment
+    (`tests/conftest.py` autouse fixture), so it cannot init, commit or tag in the developer's own repository?
 
 For each new behavior, write at least one test for the edge case, not only the happy path.

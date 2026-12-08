@@ -412,8 +412,16 @@ PR #1 (`full-review`) yalnızca Qodo'ya tüm kodu inceletmek için açılıp kap
   `budget_from_config` tek yerde; (c) `cli.py` `--audit-dir` varsayılanları `DEFAULT_AUDIT_DIR` kullanıyor. Docs
   (API/ARCHITECTURE/DATABASE/SECURITY) ve CHANGELOG `[Unreleased]` güncellendi. Karar kaydı: DECISIONS.md D12.
 - Doğrulama (son düzenlemeden sonra): `scripts/lint.sh` (ruff format/check, mypy --strict, import-linter 2/2) temiz;
-  `scripts/test.sh` **695 test** geçti (367 → 695), kapsama %95 (`domain`/`app` ≥ %85: `app/triage_pipeline.py` %89,
+  `scripts/test.sh` **696 test** geçti (367 → 696), kapsama %95 (`domain`/`app` ≥ %85: `app/triage_pipeline.py` %89,
   `domain/*` %100); dogfood (`aegis scan src --no-llm --fail-on high`) exit 0.
+- **Düzeltme turu (aynı gün): hook'ta `GIT_DIR` sızıntısı.** git, hook'lara `GIT_DIR` verir; pre-push'un çalıştırdığı test
+  takımı bunu miras alınca `git -C <tmp>` onu ezip gerçek depoyu etkiliyordu (`test_changed_only_filter` fixture'ı sahte repoyu
+  gerçek depoda `init` + `commit` + `tag base` yaptı: `fix/b2-bugs` ucu 5 sahte "initial" commit ileri gitti, paylaşılan
+  yapılandırmada `core.bare=true` oldu, `base` etiketi çıktı). Düzeltme yalnızca testlerde: `tests/conftest.py` autouse
+  fixture'ı her testte `GIT_*` değişkenlerini siliyor; `tests/unit/test_git_env_isolation.py` kancayı `GIT_DIR` sahte bir
+  depoyu gösterirken doğruluyor. Üretim kodu (`detection/runner.py`) değişmedi. Hasar onarımı: dal ucu `3eaed11`'e
+  geri alındı (`reset --mixed`), `base` etiketi silindi; **`core.bare=true` paylaşılan `.git/config`'te kaldı** (ajan
+  onarım yetkisi yok) — `git config core.bare false` ile düzeltilmeli. 696 test.
 - Düzeltilmeyenler NEXT.md B2'de kaldı: D-P5/D-P6 (onay gerekir), maliyet modeli, `index rebuild` disk dolu sınırı, büyük
   refaktör. Yeni not: `index stats` / `index clear` `ConfigError`'ı yakalamıyor (traceback).
 
