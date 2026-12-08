@@ -7,13 +7,14 @@ from aegis.detection.runner import (
     compute_repo_id,
     resolve_targets,
 )
-from aegis.detection.semgrep import SemgrepRunner
+from aegis.detection.semgrep import SemgrepRunner, has_rule_files
 
 __all__ = [
     "DetectionBackend",
     "SemgrepRunner",
     "TargetResolution",
     "compute_repo_id",
+    "has_rule_files",
     "normalize_semgrep_results",
     "resolve_targets",
 ]

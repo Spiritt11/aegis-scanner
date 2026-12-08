@@ -18,6 +18,7 @@ from aegis.detection import (
     DetectionBackend,
     SemgrepRunner,
     compute_repo_id,
+    has_rule_files,
     normalize_semgrep_results,
     resolve_targets,
 )
@@ -98,16 +99,6 @@ def _build_summary(findings: list[Finding]) -> ScanSummary:
     return ScanSummary(total=len(findings), by_severity=by_sev, by_verdict=by_verdict)
 
 
-_RULE_FILE_SUFFIXES = frozenset({".yml", ".yaml"})
-
-
-def _has_rule_files(path: Path) -> bool:
-    """Whether `path` is a Semgrep rule file or a directory holding at least one."""
-    if path.is_file():
-        return path.suffix in _RULE_FILE_SUFFIXES
-    return any(p.is_file() and p.suffix in _RULE_FILE_SUFFIXES for p in path.rglob("*"))
-
-
 def _resolve_rules_dir(explicit: Path | None, default: Path) -> Path | None:
     """Rules directory for the detector; `None` lets the detector pick registry/bundled rules.
 
@@ -119,7 +110,7 @@ def _resolve_rules_dir(explicit: Path | None, default: Path) -> Path | None:
         return default if default.exists() else None
     if not explicit.exists():
         raise ConfigError(f"`--rules` dizini bulunamadı: {explicit}")
-    if not _has_rule_files(explicit):
+    if not has_rule_files(explicit):
         raise ConfigError(
             f"`--rules` yolunda Semgrep kural dosyası (*.yml, *.yaml) yok: {explicit}"
         )

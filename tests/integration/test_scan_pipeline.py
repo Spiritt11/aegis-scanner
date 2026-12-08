@@ -558,6 +558,25 @@ def test_explicit_rules_dir_with_rule_files_is_passed_to_the_detector(tmp_path: 
     assert backend.scans == [root / "myrules"]
 
 
+def test_explicit_single_rule_file_is_accepted_and_a_non_rule_file_is_not(tmp_path: Path) -> None:
+    from aegis.domain.errors import ConfigError
+
+    root = _setup_sample_workspace(tmp_path)
+    rule_file = root / "one.yml"
+    rule_file.write_text("rules: []\n", encoding="utf-8")
+    notes = root / "notes.txt"
+    notes.write_text("not a rule\n", encoding="utf-8")
+    backend = _RulesRecordingSemgrep({"results": [], "errors": []})
+
+    _no_llm_scan(root, backend, rule_file)
+    assert backend.scans == [rule_file]
+
+    with pytest.raises(ConfigError, match="notes.txt") as excinfo:
+        _no_llm_scan(root, backend, notes)
+    assert excinfo.value.exit_code == 2
+    assert backend.scans == [rule_file]  # the bad path never reached the detector
+
+
 def test_default_rules_dir_stays_optional(tmp_path: Path) -> None:
     # Only a directory the user named explicitly must exist; the configured default is optional.
     root = _setup_sample_workspace(tmp_path)

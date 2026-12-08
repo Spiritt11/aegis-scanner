@@ -1075,6 +1075,15 @@ def test_has_rule_files_and_bundled_rules_dir_share_one_definition(
     assert not semgrep_module.has_rule_files(empty / "helper.py")
     assert semgrep_module.has_rule_files(nested)
 
+    # A single file counts when it is a rule file (`aegis scan --rules one.yml`).
+    (empty / "one.yml").write_text("rules: []\n", encoding="utf-8")
+    assert semgrep_module.has_rule_files(empty / "one.yml")
+    assert not semgrep_module.has_rule_files(empty / "helper.py")
+    (empty / "one.yml").unlink()
+    # ... but a directory that merely has a rule-file name is not one.
+    (empty / "named.yaml").mkdir()
+    assert not semgrep_module.has_rule_files(empty)
+
     # `bundled_rules_dir` goes through the same check (so `.yaml` counts, a code dir does not).
     monkeypatch.setattr(semgrep_module, "_PACKAGED_RULES_DIR", empty)
     monkeypatch.setattr(semgrep_module, "_CHECKOUT_RULES_DIR", nested)

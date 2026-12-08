@@ -21,18 +21,24 @@ _PACKAGED_RULES_DIR = Path(__file__).resolve().parents[1] / "_rules"
 _CHECKOUT_RULES_DIR = Path(__file__).resolve().parents[3] / "rules"
 
 
-_RULE_FILE_GLOBS = ("*.yml", "*.yaml")
+# What counts as a Semgrep rule file: the single definition. `has_rule_files` is built on it, and
+# the detector's fallback, the bundled-rules lookup and `aegis scan --rules` all use that.
+_RULE_FILE_SUFFIXES = (".yml", ".yaml")
 
 
 def _iter_rule_files(directory: Path) -> Iterator[Path]:
-    """Semgrep rule files (`*.yml` / `*.yaml`) anywhere below `directory`."""
-    for pattern in _RULE_FILE_GLOBS:
-        yield from directory.rglob(pattern)
+    """Semgrep rule files anywhere below `directory`."""
+    for suffix in _RULE_FILE_SUFFIXES:
+        for path in directory.rglob(f"*{suffix}"):
+            if path.is_file():  # a directory may be named `x.yml`
+                yield path
 
 
-def has_rule_files(directory: Path) -> bool:
-    """True when `directory` exists and holds at least one Semgrep rule file."""
-    return directory.is_dir() and next(_iter_rule_files(directory), None) is not None
+def has_rule_files(path: Path) -> bool:
+    """True when `path` is a Semgrep rule file, or a directory holding at least one."""
+    if path.is_file():
+        return path.suffix in _RULE_FILE_SUFFIXES
+    return path.is_dir() and next(_iter_rule_files(path), None) is not None
 
 
 def bundled_rules_dir() -> Path | None:
@@ -114,7 +120,7 @@ def _usable_rules_dir(rules_dir: Path | None, root: Path | None) -> tuple[Path |
     """
     if rules_dir is None or not rules_dir.exists():
         return None, None
-    if rules_dir.is_file() or has_rule_files(rules_dir):
+    if has_rule_files(rules_dir):
         return rules_dir, None
     notice = (
         f"'{_target_arg(rules_dir, root)}' içinde .yml/.yaml kural dosyası yok; "
