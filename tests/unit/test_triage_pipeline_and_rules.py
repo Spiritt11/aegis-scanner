@@ -553,3 +553,64 @@ def test_triage_without_repo_id_skips_the_repo_scoped_lookup(tmp_path: Path) -> 
     assert store.queries == []
     assert all(f.triage.status is TriageStatus.TRIAGED for f in result.findings)
     assert not any("must not be used" in p for p in llm.prompts)
+
+
+class _MemoryCollection:
+    """In-memory stand-in for the Chroma collection (id -> metadata)."""
+
+    def __init__(self) -> None:
+        self.metadata: dict[str, dict[str, Any]] = {}
+
+    def count(self) -> int:
+        return len(self.metadata)
+
+    def upsert(self, *, ids: list[str], documents: list[str], metadatas: list[Any]) -> None:
+        self.metadata.update(dict(zip(ids, metadatas, strict=True)))
+
+    def get(self, *, ids: list[str], include: list[str] | None = None) -> dict[str, Any]:
+        found = [i for i in ids if i in self.metadata]
+        return {"ids": found, "metadatas": [self.metadata[i] for i in found]}
+
+    def query(self, **kwargs: Any) -> dict[str, Any]:
+        return {"documents": [[]]}
+
+
+def test_a_later_llm_scan_does_not_overwrite_the_analyst_decision_in_the_index(
+    tmp_path: Path,
+) -> None:
+    report_path = _write_initial_report(tmp_path)
+    target = json.loads(report_path.read_text(encoding="utf-8"))["findings"][0]
+    collection = _MemoryCollection()
+    store = DecisionStore(tmp_path / ".aegis" / "chroma", enabled=True)
+    store._collection = collection
+    audit = AuditLog(tmp_path / ".aegis" / "audit")
+    doc_id = f"{target['metadata']['repo_id']}:{target['fingerprint']}"
+
+    run_triage(
+        AegisConfig(),
+        TriageRequest(
+            report_path=report_path,
+            workspace_root=tmp_path,
+            fingerprint=target["fingerprint"],
+            verdict=Verdict.FALSE_POSITIVE,
+            rationale="Verified safe in middleware",
+        ),
+        store=store,
+        audit_log=audit,
+    )
+    assert collection.metadata[doc_id]["model_id"] == "analyst"
+
+    run_scan(  # the LLM triages the same finding and calls `upsert_findings` for it
+        AegisConfig(),
+        ScanRequest(targets=["app"], workspace_root=tmp_path),
+        backend=_FakeSemgrep(),
+        llm_client=_ScriptedLLM(),
+        store=store,
+        audit_log=audit,
+        scanned_at="2026-11-14T00:00:00Z",
+    )
+
+    assert collection.metadata[doc_id]["model_id"] == "analyst"
+    assert collection.metadata[doc_id]["verdict"] == "false_positive"
+    other = {k: v for k, v in collection.metadata.items() if k != doc_id}
+    assert other and all(m["model_id"] == "fake-gpt-4o-mini" for m in other.values())
