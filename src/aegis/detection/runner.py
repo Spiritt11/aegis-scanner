@@ -13,6 +13,8 @@ from typing import Any, Protocol
 
 from aegis.domain.errors import TargetError
 
+_GIT_TIMEOUT_SEC = 10
+
 _LANGUAGE_EXTENSIONS: dict[str, frozenset[str]] = {
     "python": frozenset({".py"}),
     "javascript": frozenset({".js", ".jsx", ".mjs", ".cjs"}),
@@ -116,44 +118,55 @@ def _is_excluded(rel_posix: str, exclude_patterns: list[str]) -> bool:
     return _matching_pattern(rel_posix, exclude_patterns) is not None
 
 
-def _git_changed_files(root: Path, baseline: str | None) -> set[Path] | None:
-    git_bin = shutil.which("git")
-    if git_bin is None:
-        raise TargetError("git komutu bulunamadı.")
-    if baseline is None:
-        args = [git_bin, "-C", str(root), "diff", "--name-only", "--relative", "HEAD"]
-    else:
-        args = [
-            git_bin,
-            "-C",
-            str(root),
-            "diff",
-            "--name-only",
-            "--relative",
-            f"{baseline}...HEAD",
-        ]
+def _validate_baseline(baseline: str) -> None:
+    """Reject a `--baseline` value git would take for an option (`--output=x`) or ignore (empty).
+
+    The value is placed at the start of a git argument (`<baseline>...HEAD`), so a leading `-`
+    would be parsed as a git option. A leading-dash check works on every git version, unlike
+    `--end-of-options` (git >= 2.24).
+    """
+    if not baseline.strip() or baseline.startswith("-") or "\0" in baseline:
+        raise TargetError(f"Geçersiz git baseline değeri: {baseline!r}")
+
+
+def _git_listed_paths(git_bin: str, root: Path, args: list[str], label: str) -> set[Path]:
+    """Run `git -C root <args>` that prints NUL-separated paths; return them resolved."""
     try:
         proc = subprocess.run(  # noqa: S603
-            args,
+            [git_bin, "-C", str(root), *args],
             shell=False,
             capture_output=True,
-            text=True,
-            timeout=10,
+            timeout=_GIT_TIMEOUT_SEC,
             check=False,
         )
     except (OSError, subprocess.SubprocessError) as exc:
         raise TargetError(f"Git diff çalıştırılamadı: {exc}") from exc
 
     if proc.returncode != 0:
-        stderr = proc.stderr.strip() or "bilinmeyen git hatası"
-        raise TargetError(f"Git baseline/diff çözümlenemedi ({baseline or 'HEAD'}): {stderr}")
+        stderr = proc.stderr.decode("utf-8", errors="replace").strip() or "bilinmeyen git hatası"
+        raise TargetError(f"Git baseline/diff çözümlenemedi ({label}): {stderr}")
 
-    changed: set[Path] = set()
-    for line in proc.stdout.splitlines():
-        line = line.strip()
-        if line:
-            changed.add((root / line).resolve())
-    return changed
+    # NUL-separated (`-z`): git prints non-ASCII names as quoted octal escapes otherwise, which
+    # never match a real path. `surrogateescape` keeps names that are not valid UTF-8 intact.
+    names = proc.stdout.decode("utf-8", errors="surrogateescape").split("\0")
+    return {(root / name).resolve() for name in names if name}
+
+
+def _git_changed_files(root: Path, baseline: str | None) -> set[Path]:
+    """Files changed since `baseline` (committed), or since HEAD incl. untracked files."""
+    git_bin = shutil.which("git")
+    if git_bin is None:
+        raise TargetError("git komutu bulunamadı.")
+    if baseline is not None:
+        _validate_baseline(baseline)
+        diff = ["diff", "--name-only", "-z", "--relative", f"{baseline}...HEAD"]
+        return _git_listed_paths(git_bin, root, diff, baseline)
+
+    diff = ["diff", "--name-only", "-z", "--relative", "HEAD"]
+    changed = _git_listed_paths(git_bin, root, diff, "HEAD")
+    # `git diff HEAD` never lists untracked files, so a brand-new file would be skipped.
+    untracked = ["ls-files", "--others", "--exclude-standard", "-z"]
+    return changed | _git_listed_paths(git_bin, root, untracked, "HEAD")
 
 
 _NO_FILES_WARNING = (
