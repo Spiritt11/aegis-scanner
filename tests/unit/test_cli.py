@@ -382,12 +382,9 @@ def _capture_scan(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 
 
 def _effective_limits(captured: dict[str, Any]) -> tuple[float, int, int]:
-    """(usd, tokens, jobs) the scan pipeline would use: request value, else configured value."""
-    cfg, req = captured["cfg"], captured["req"]
-    usd = req.budget_usd if req.budget_usd is not None else cfg.budget.usd
-    tokens = req.budget_tokens if req.budget_tokens is not None else cfg.budget.tokens
-    jobs = req.jobs if req.jobs is not None else cfg.triage.jobs
-    return usd, tokens, jobs
+    """(usd, tokens, jobs) the scan pipeline would use: read from the config it was handed."""
+    cfg = captured["cfg"]
+    return cfg.budget.usd, cfg.budget.tokens, cfg.triage.jobs
 
 
 @pytest.mark.parametrize(
@@ -475,7 +472,7 @@ def test_cli_scan_lang_flag_beats_config(
     (isolated_config_env / "aegis.toml").write_text('[triage]\nlang = "tr"\n', encoding="utf-8")
 
     def _effective_lang() -> str:
-        return str(captured["req"].lang or captured["cfg"].triage.lang)
+        return str(captured["cfg"].triage.lang)
 
     assert runner.invoke(app, ["scan", "src", "--no-llm", "--quiet"]).exit_code == 0
     assert _effective_lang() == "tr"
@@ -510,6 +507,26 @@ def test_cli_triage_rejects_out_of_range_jobs(
     assert res.exit_code == 2
     assert "Hata:" in res.output
     assert not called
+
+
+def test_cli_triage_jobs_flag_reaches_the_config(
+    isolated_config_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[tuple[Any, Any]] = []
+
+    def _fake_run_triage(cfg: Any, req: Any) -> ScanResult:
+        seen.append((cfg, req))
+        return _sample_result()
+
+    monkeypatch.setattr("aegis.cli.run_triage", _fake_run_triage)
+    report = isolated_config_env / "report.json"
+    report.write_text("{}", encoding="utf-8")
+
+    assert runner.invoke(app, ["triage", str(report)]).exit_code == 0
+    assert runner.invoke(app, ["triage", str(report), "--jobs", "5"]).exit_code == 0
+
+    assert [cfg.triage.jobs for cfg, _ in seen] == [2, 5]  # default, then the flag
+    assert not hasattr(seen[0][1], "jobs")  # the request no longer carries a second, raw copy
 
 
 def test_resolve_targets_exclude_vendor(tmp_path: Path) -> None:

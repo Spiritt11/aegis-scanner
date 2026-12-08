@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 from pathlib import Path
@@ -10,7 +11,7 @@ from typing import Any
 import pytest
 
 from aegis.app import ScanRequest, evaluate_fail_on, run_scan
-from aegis.config import AegisConfig
+from aegis.config import AegisConfig, apply_cli_overrides
 from aegis.domain.enums import FailOnThreshold, ReportFormat, TriageStatus, Verdict
 from aegis.enrich.llm import LLMResult
 from aegis.persistence import AuditLog, DecisionStore
@@ -147,6 +148,8 @@ def test_audit_cache_reuses_triaged_findings_and_reports_progress(tmp_path: Path
         Path("tests/fixtures/semgrep/sample_findings.json").read_text(encoding="utf-8")
     )
     cfg = AegisConfig()
+    cfg_tr = apply_cli_overrides(cfg, lang="tr")  # what `--lang tr` does
+    cfg_en = apply_cli_overrides(cfg, lang="en")
 
     valid_json = json.dumps(
         {
@@ -164,8 +167,8 @@ def test_audit_cache_reuses_triaged_findings_and_reports_progress(tmp_path: Path
 
     # First run populates audit cache
     run_scan(
-        cfg,
-        ScanRequest(targets=["app"], workspace_root=root, lang="tr"),
+        cfg_tr,
+        ScanRequest(targets=["app"], workspace_root=root),
         backend=_FakeSemgrep(raw),
         llm_client=_FakeLLM([valid_json, valid_json]),
         store=store,
@@ -175,8 +178,8 @@ def test_audit_cache_reuses_triaged_findings_and_reports_progress(tmp_path: Path
     # Second run in the same language with empty LLM responses should hit cache with 0 tokens
     progress_msgs: list[str] = []
     res2 = run_scan(
-        cfg,
-        ScanRequest(targets=["app"], workspace_root=root, lang="tr"),
+        cfg_tr,
+        ScanRequest(targets=["app"], workspace_root=root),
         backend=_FakeSemgrep(raw),
         llm_client=_FakeLLM([]),
         store=store,
@@ -190,8 +193,8 @@ def test_audit_cache_reuses_triaged_findings_and_reports_progress(tmp_path: Path
     # A different language must not reuse Turkish verdicts (rationale would be in Turkish).
     en_progress: list[str] = []
     res3 = run_scan(
-        cfg,
-        ScanRequest(targets=["app"], workspace_root=root, lang="en"),
+        cfg_en,
+        ScanRequest(targets=["app"], workspace_root=root),
         backend=_FakeSemgrep(raw),
         llm_client=_FakeLLM([valid_json, valid_json]),
         store=store,
@@ -651,3 +654,80 @@ def test_corrupt_audit_record_is_a_cache_miss_not_a_crash(
     assert all(f.triage.status is TriageStatus.TRIAGED for f in res.findings)
     assert all(f.triage.rationale.endswith("Fresh triage") for f in res.findings)
     assert all(f.triage.confidence == 0.9 for f in res.findings)
+
+
+class _ConcurrencyProbeLLM(_FakeLLM):
+    """Fake LLM that records how many calls were in flight at the same time."""
+
+    def __init__(self, response: str) -> None:
+        super().__init__([])
+        self._response = response
+        self.in_flight = 0
+        self.max_in_flight = 0
+
+    async def complete_json(
+        self, system: str, user: str, schema: dict[str, Any], max_tokens: int = 1500
+    ) -> LLMResult:
+        self.in_flight += 1
+        self.max_in_flight = max(self.max_in_flight, self.in_flight)
+        try:
+            await asyncio.sleep(0.02)  # let the other finding's call start meanwhile
+        finally:
+            self.in_flight -= 1
+        return LLMResult(
+            raw_text=_cite_prompt_file(self._response, user), tokens_used=250, cost_usd=0.0001
+        )
+
+
+_TP_VERDICT = json.dumps(
+    {
+        "verdict": "true_positive",
+        "confidence": 0.9,
+        "severity_adjustment": "keep",
+        "rationale": "Reachable",
+        "evidence": [{"file": "app/db.py", "lines": "1", "kind": "source"}],
+    }
+)
+
+
+def _scan_with_probe_llm(root: Path, cfg: AegisConfig) -> tuple[Any, _ConcurrencyProbeLLM]:
+    raw = json.loads(
+        Path("tests/fixtures/semgrep/sample_findings.json").read_text(encoding="utf-8")
+    )
+    llm = _ConcurrencyProbeLLM(_TP_VERDICT)
+    result = run_scan(
+        cfg,
+        ScanRequest(targets=["app"], workspace_root=root, no_cache=True),
+        backend=_FakeSemgrep(raw),
+        llm_client=llm,
+        store=DecisionStore(root / ".aegis" / "chroma", enabled=False),
+        audit_log=AuditLog(root / ".aegis" / "audit"),
+    )
+    return result, llm
+
+
+@pytest.mark.parametrize(("jobs", "expected_max"), [(1, 1), (2, 2)])
+def test_scan_triage_concurrency_comes_from_the_config(
+    tmp_path: Path, jobs: int, expected_max: int
+) -> None:
+    # `--jobs` is merged into the config by the CLI; the pipeline reads `triage.jobs` only.
+    root = _setup_sample_workspace(tmp_path)
+
+    result, llm = _scan_with_probe_llm(root, apply_cli_overrides(AegisConfig(), jobs=jobs))
+
+    assert len(result.findings) == 2
+    assert llm.max_in_flight == expected_max
+
+
+def test_scan_budget_comes_from_the_config(tmp_path: Path) -> None:
+    root = _setup_sample_workspace(tmp_path)
+
+    uncapped, _ = _scan_with_probe_llm(root, AegisConfig())
+    assert uncapped.run.budget.exceeded is False
+
+    # What `--budget-tokens 300` does: the first call (250 tokens) fits, the second cannot.
+    capped, _ = _scan_with_probe_llm(
+        root, apply_cli_overrides(AegisConfig(), jobs=1, budget_tokens=300)
+    )
+    assert capped.run.budget.exceeded is True
+    assert capped.run.budget.tokens_used <= 300

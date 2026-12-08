@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from aegis import __version__
-from aegis.app.triage_batch import TriageRun, triage_and_record
+from aegis.app.triage_batch import TriageRun, budget_from_config, triage_and_record
 from aegis.config import AegisConfig
 from aegis.detection import (
     DetectionBackend,
@@ -39,14 +39,18 @@ from aegis.domain.models import (
     ScanSummary,
     TriageVerdict,
 )
-from aegis.enrich import BudgetGuard, LLMClient, build_llm_client, triage_prompt_version
+from aegis.enrich import LLMClient, build_llm_client
 from aegis.persistence import AuditLog, DecisionStore
 from aegis.persistence.audit import DEFAULT_AUDIT_DIR, utc_now_iso
 
 
 @dataclass(frozen=True)
 class ScanRequest:
-    """Parameters for a single scan execution."""
+    """Parameters for a single scan execution.
+
+    LLM limits and language (`--jobs`, `--budget-*`, `--lang`) are not here: the CLI merges them
+    into the validated `AegisConfig` (`apply_cli_overrides`), the one place the pipeline reads.
+    """
 
     targets: list[str]
     workspace_root: Path | None = None
@@ -55,11 +59,7 @@ class ScanRequest:
     baseline: str | None = None
     changed_only: bool = False
     rules_dir: Path | None = None
-    jobs: int | None = None
-    budget_usd: float | None = None
-    budget_tokens: int | None = None
     no_cache: bool = False
-    lang: str | None = None
     exclude_tests: bool | None = None
     exclude_vendor: bool = False
 
@@ -243,8 +243,8 @@ def _triage_with_llm(findings: list[Finding], run: TriageRun, *, use_cache: bool
     if pending:
         if on_progress is not None:
             on_progress(
-                f"{len(pending)} bulgu LLM ({run.client.model_id}, jobs={run.jobs}) "
-                "ile triyajlanıyor..."
+                f"{len(pending)} bulgu LLM ({run.client.model_id}, "
+                f"jobs={run.config.triage.jobs}) ile triyajlanıyor..."
             )
         asyncio.run(triage_and_record(pending, run))
     try:
@@ -328,12 +328,7 @@ def run_scan(
     if on_progress is not None:
         on_progress(f"Semgrep tamamlandı: {len(findings)} bulgu bulundu.")
 
-    budget = BudgetGuard(
-        max_usd=request.budget_usd if request.budget_usd is not None else config.budget.usd,
-        max_tokens=(
-            request.budget_tokens if request.budget_tokens is not None else config.budget.tokens
-        ),
-    )
+    budget = budget_from_config(config)
 
     run_llm = True
     if request.offline:
@@ -357,7 +352,6 @@ def run_scan(
         client = _client_or_mark_unverified(config, llm_client, triageable, warnings)
         if client is not None:
             used_model = client.model_id
-            lang = request.lang or config.triage.lang
             run = TriageRun(
                 root=resolution.root,
                 config=config,
@@ -365,9 +359,6 @@ def run_scan(
                 budget=budget,
                 audit_log=audit_log or AuditLog(resolution.root / DEFAULT_AUDIT_DIR),
                 store=store or DecisionStore(Path(config.store.path), enabled=config.store.enabled),
-                lang=lang,
-                prompt_version=triage_prompt_version(lang),
-                jobs=request.jobs if request.jobs is not None else config.triage.jobs,
                 warnings=warnings,
                 on_progress=on_progress,
             )

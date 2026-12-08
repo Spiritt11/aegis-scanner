@@ -23,6 +23,7 @@ from aegis.enrich import (
     extract_context,
     extract_project_runtime_info,
     triage_finding,
+    triage_prompt_version,
 )
 from aegis.persistence import AuditLog, AuditRecord, DecisionStore
 from aegis.persistence.audit import utc_now_iso
@@ -72,9 +73,18 @@ def build_audit_record(
     )
 
 
+def budget_from_config(config: AegisConfig) -> BudgetGuard:
+    """Spend guard for one run, limited by `[budget]` (`--budget-*` flags are merged into it)."""
+    return BudgetGuard(max_usd=config.budget.usd, max_tokens=config.budget.tokens)
+
+
 @dataclass(frozen=True)
 class TriageRun:
-    """Settings and sinks for one triage pass (`warnings` is appended to, not copied)."""
+    """Settings and sinks for one triage pass (`warnings` is appended to, not copied).
+
+    Language, concurrency and thresholds come from `config.triage` only: `config` is the single
+    validated source (`aegis.toml`, environment, then `apply_cli_overrides`).
+    """
 
     root: Path
     config: AegisConfig
@@ -82,11 +92,13 @@ class TriageRun:
     budget: BudgetGuard
     audit_log: AuditLog
     store: DecisionStore
-    lang: str
-    prompt_version: str
-    jobs: int
     warnings: list[str]
     on_progress: Callable[[str], None] | None = None
+
+    @property
+    def prompt_version(self) -> str:
+        """Version of the prompt a verdict is cached under (cached per language)."""
+        return triage_prompt_version(self.config.triage.lang)
 
 
 def _similar_decisions(finding: Finding, run: TriageRun) -> list[str]:
@@ -117,7 +129,7 @@ async def _triage_one(finding: Finding, run: TriageRun, runtime_info: str) -> Tr
         budget=run.budget,
         min_confidence=run.config.triage.min_confidence,
         similar_decisions=_similar_decisions(finding, run),
-        lang=run.lang,
+        lang=run.config.triage.lang,
         runtime_info=runtime_info,
     )
     finding.triage = outcome.verdict
@@ -125,8 +137,8 @@ async def _triage_one(finding: Finding, run: TriageRun, runtime_info: str) -> Tr
 
 
 async def triage_and_record(findings: list[Finding], run: TriageRun) -> None:
-    """Triage `findings` concurrently (at most `run.jobs` at once) and audit every verdict."""
-    semaphore = asyncio.Semaphore(max(1, run.jobs))
+    """Triage `findings` concurrently (at most `triage.jobs` at once) and audit every verdict."""
+    semaphore = asyncio.Semaphore(run.config.triage.jobs)
     runtime_info = extract_project_runtime_info(run.root)
     total = len(findings)
     completed = 0

@@ -11,6 +11,7 @@ from typing import Any
 from aegis.app.triage_batch import (
     AUDIT_EVENT_ANALYST_OVERRIDE,
     TriageRun,
+    budget_from_config,
     build_audit_record,
     triage_and_record,
 )
@@ -31,23 +32,20 @@ from aegis.domain.models import (
     ScanSummary,
     TriageVerdict,
 )
-from aegis.enrich import BudgetGuard, LLMClient, build_llm_client, redact, triage_prompt_version
+from aegis.enrich import LLMClient, build_llm_client, redact
 from aegis.persistence import AuditLog, DecisionStore
 from aegis.persistence.audit import DEFAULT_AUDIT_DIR
 
 
 @dataclass(frozen=True)
 class TriageRequest:
-    """Parameters for `aegis triage`."""
+    """Parameters for `aegis triage` (`--jobs` lives in the config; see `ScanRequest`)."""
 
     report_path: Path
     workspace_root: Path | None = None
     fingerprint: str | None = None
     verdict: Verdict | None = None
     rationale: str = ""
-    jobs: int | None = None
-    budget_usd: float | None = None
-    budget_tokens: int | None = None
 
 
 def _load_scan_result(report_path: Path) -> ScanResult:
@@ -287,17 +285,9 @@ def run_triage(
         root=root,
         config=config,
         client=llm_client or _build_client_or_config_error(config),
-        budget=BudgetGuard(
-            max_usd=request.budget_usd if request.budget_usd is not None else config.budget.usd,
-            max_tokens=(
-                request.budget_tokens if request.budget_tokens is not None else config.budget.tokens
-            ),
-        ),
+        budget=budget_from_config(config),
         audit_log=active_audit,
         store=active_store,
-        lang=config.triage.lang,
-        prompt_version=triage_prompt_version(config.triage.lang),
-        jobs=request.jobs if request.jobs is not None else config.triage.jobs,
         warnings=result.warnings,
     )
     asyncio.run(triage_and_record(pending, run))
