@@ -5,8 +5,9 @@ from __future__ import annotations
 import os
 import re
 import tomllib
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Literal
+from typing import Literal, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -69,7 +70,9 @@ class TriageConfig(_StrictModel):
 
 
 class BudgetConfig(_StrictModel):
-    usd: float = Field(default=0.25, ge=0.0)
+    """LLM spend limits. `0` means "no limit" (`BudgetGuard`); negative or non-finite is invalid."""
+
+    usd: float = Field(default=0.25, ge=0.0, allow_inf_nan=False)
     tokens: int = Field(default=100_000, ge=0)
 
 
@@ -122,6 +125,38 @@ def _check_forbidden_toml_keys(data: object, prefix: str = "") -> None:
     elif isinstance(data, list):
         for item in data:
             _check_forbidden_toml_keys(item, prefix)
+
+
+def _describe_validation_error(exc: ValidationError, section: str = "") -> str:
+    """Summarize a validation error as `section.field: message` (never the rejected value)."""
+    prefix = (section,) if section else ()
+    return "; ".join(
+        f"{'.'.join(str(part) for part in (*prefix, *err['loc']))}: {err['msg']}"
+        for err in exc.errors(include_url=False)
+    )
+
+
+_ModelT = TypeVar("_ModelT", bound=BaseModel)
+# Where an override came from, for error messages.
+_FROM_ENV = "Ortam değişkeni"
+_FROM_CLI = "Komut satırı"
+
+
+def _with_updates(
+    model: _ModelT, updates: Mapping[str, object], *, source: str, section: str
+) -> _ModelT:
+    """Return `model` (the `section` table of the config) with `updates` applied and re-validated.
+
+    The single path for values that do not come from `aegis.toml` (environment variables and
+    command-line flags), so they obey exactly the limits the file does.
+    """
+    if not updates:
+        return model
+    try:
+        return type(model).model_validate({**model.model_dump(), **updates})
+    except ValidationError as exc:
+        detail = _describe_validation_error(exc, section)
+        raise ConfigError(f"{source} doğrulama hatası: {detail}") from exc
 
 
 def _parse_bool_env(value: str) -> bool:
@@ -221,7 +256,9 @@ def load_config(config_path: Path | None = None) -> AegisConfig:
     try:
         cfg = AegisConfig.model_validate(raw_data)
     except ValidationError as exc:
-        raise ConfigError(f"Yapılandırma doğrulama hatası: {exc}") from exc
+        raise ConfigError(
+            f"Yapılandırma doğrulama hatası: {_describe_validation_error(exc)}"
+        ) from exc
 
     loaded = _apply_env_overrides(cfg)
     still_unset = [k for k in ignored_local if not os.getenv(k)]
@@ -229,6 +266,34 @@ def load_config(config_path: Path | None = None) -> AegisConfig:
         warning = _ignored_dotenv_warning(still_unset)
         return loaded.model_copy(update={"config_warnings": (warning,)})
     return loaded
+
+
+def _given(**flags: object) -> dict[str, object]:
+    """Keep only the flags the user actually passed."""
+    return {name: value for name, value in flags.items() if value is not None}
+
+
+def apply_cli_overrides(
+    cfg: AegisConfig,
+    *,
+    jobs: int | None = None,
+    budget_usd: float | None = None,
+    budget_tokens: int | None = None,
+) -> AegisConfig:
+    """Layer command-line flag values over `cfg` (CLI flag > `aegis.toml` > default).
+
+    A flag that was not given (`None`) leaves the configured value alone. Given values pass
+    through the same models as the file, so one set of limits (budget >= 0 and finite, jobs 1..32)
+    covers every entry point; a violation raises `ConfigError` (exit code 2).
+    """
+    triage = _with_updates(cfg.triage, _given(jobs=jobs), source=_FROM_CLI, section="triage")
+    budget = _with_updates(
+        cfg.budget,
+        _given(usd=budget_usd, tokens=budget_tokens),
+        source=_FROM_CLI,
+        section="budget",
+    )
+    return cfg.model_copy(update={"triage": triage, "budget": budget})
 
 
 def _read_toml(path: Path) -> dict[str, object]:
@@ -257,22 +322,13 @@ def _apply_env_overrides(cfg: AegisConfig) -> AegisConfig:
     if allow_net := os.getenv("AEGIS_ALLOW_NETWORK"):
         updates_security["allow_network"] = _parse_bool_env(allow_net)
 
-    try:
-        triage = cfg.triage.model_copy(update=updates_triage) if updates_triage else cfg.triage
-        if updates_triage:
-            triage = TriageConfig.model_validate(triage.model_dump())
-        store = cfg.store.model_copy(update=updates_store) if updates_store else cfg.store
-        security = (
-            cfg.security.model_copy(update=updates_security) if updates_security else cfg.security
-        )
-    except ValidationError as exc:
-        raise ConfigError(f"Ortam değişkeni doğrulama hatası: {exc}") from exc
-
     return cfg.model_copy(
         update={
-            "triage": triage,
-            "store": store,
-            "security": security,
+            "triage": _with_updates(cfg.triage, updates_triage, source=_FROM_ENV, section="triage"),
+            "store": _with_updates(cfg.store, updates_store, source=_FROM_ENV, section="store"),
+            "security": _with_updates(
+                cfg.security, updates_security, source=_FROM_ENV, section="security"
+            ),
             "llm_api_key": os.getenv("AEGIS_LLM_API_KEY") or None,
             "llm_base_url": os.getenv("AEGIS_LLM_BASE_URL") or None,
         }

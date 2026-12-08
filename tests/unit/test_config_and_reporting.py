@@ -111,6 +111,62 @@ def test_config_rejects_environment_only_fields_in_toml(
     assert _SECRET not in excinfo.value.message
 
 
+@pytest.mark.parametrize(
+    "toml_body",
+    [
+        pytest.param("[budget]\nusd = inf\n", id="usd-inf"),
+        pytest.param("[budget]\nusd = -inf\n", id="usd-minus-inf"),
+        pytest.param("[budget]\nusd = nan\n", id="usd-nan"),
+        pytest.param("[budget]\nusd = -0.5\n", id="usd-negative"),
+        pytest.param("[budget]\ntokens = -1\n", id="tokens-negative"),
+        pytest.param("[triage]\njobs = 0\n", id="jobs-zero"),
+        pytest.param("[triage]\njobs = 33\n", id="jobs-too-many"),
+    ],
+)
+def test_config_rejects_unusable_budget_and_jobs(isolated_config_env: Path, toml_body: str) -> None:
+    cfg_file = isolated_config_env / "aegis.toml"
+    cfg_file.write_text(toml_body, encoding="utf-8")
+    with pytest.raises(ConfigError, match="doğrulama hatası"):
+        load_config(cfg_file)
+
+
+def test_config_accepts_zero_budget_as_unlimited(isolated_config_env: Path) -> None:
+    cfg_file = isolated_config_env / "aegis.toml"
+    cfg_file.write_text("[budget]\nusd = 0\ntokens = 0\n", encoding="utf-8")
+    cfg = load_config(cfg_file)
+    assert (cfg.budget.usd, cfg.budget.tokens) == (0.0, 0)
+
+
+def test_budget_guard_treats_zero_limits_as_unlimited() -> None:
+    # Pins the documented meaning of `0` (API.md, aegis.toml.example, `--budget-*` help).
+    async def _run() -> None:
+        guard = BudgetGuard(max_usd=0, max_tokens=0)
+        await guard.record(10**9, 1000.0)
+        assert await guard.can_spend(10**9) is True
+        assert guard.summary().exceeded is False
+
+    asyncio.run(_run())
+
+
+def test_apply_cli_overrides_layers_valid_flags_and_keeps_the_original(
+    isolated_config_env: Path,
+) -> None:
+    from aegis.config import apply_cli_overrides
+
+    base = load_config()
+    layered = apply_cli_overrides(base, jobs=8, budget_usd=0.5)
+    assert (layered.triage.jobs, layered.budget.usd, layered.budget.tokens) == (8, 0.5, 100_000)
+    assert (base.triage.jobs, base.budget.usd) == (2, 0.25)  # not mutated
+    assert apply_cli_overrides(base) == base  # no flags given: nothing changes
+
+    with pytest.raises(ConfigError, match="Komut satırı"):
+        apply_cli_overrides(base, jobs=0)
+    with pytest.raises(ConfigError, match="Komut satırı"):
+        apply_cli_overrides(base, budget_usd=float("nan"))
+    with pytest.raises(ConfigError, match="Komut satırı"):
+        apply_cli_overrides(base, budget_tokens=-1)
+
+
 def test_budget_guard_stops_when_exceeded() -> None:
     async def _run() -> None:
         guard = BudgetGuard(max_usd=0.01, max_tokens=1000)

@@ -11,7 +11,7 @@ from rich.console import Console
 
 from aegis import __version__
 from aegis.app import ScanRequest, TriageRequest, evaluate_fail_on, run_scan, run_triage
-from aegis.config import load_config
+from aegis.config import apply_cli_overrides, load_config
 from aegis.detection import SemgrepRunner
 from aegis.domain.enums import FailOnThreshold, ReportFormat, Verdict
 from aegis.domain.errors import AegisError, ConfigError, ScannerError
@@ -32,6 +32,11 @@ app.add_typer(rules_app, name="rules")
 app.add_typer(index_app, name="index")
 app.add_typer(audit_app, name="audit")
 app.add_typer(config_app, name="config")
+
+
+_JOBS_HELP = "LLM eşzamanlılık sınırı (1-32; varsayılan: triage.jobs)."
+_BUDGET_USD_HELP = "USD bütçe sınırı (>= 0; 0 = sınırsız; varsayılan: budget.usd)."
+_BUDGET_TOKENS_HELP = "Token bütçe sınırı (>= 0; 0 = sınırsız; varsayılan: budget.tokens)."
 
 
 def _exit_with_error(exc: AegisError) -> NoReturn:
@@ -66,12 +71,10 @@ def scan(
         bool, typer.Option("--changed-only", help="Yalnızca git diff dosyaları.")
     ] = False,
     rules: Annotated[Path | None, typer.Option("--rules", help="Ek Semgrep kural dizini.")] = None,
-    jobs: Annotated[int | None, typer.Option("--jobs", help="LLM eşzamanlılık sınırı.")] = None,
-    budget_usd: Annotated[
-        float | None, typer.Option("--budget-usd", help="USD bütçe sınırı.")
-    ] = None,
+    jobs: Annotated[int | None, typer.Option("--jobs", help=_JOBS_HELP)] = None,
+    budget_usd: Annotated[float | None, typer.Option("--budget-usd", help=_BUDGET_USD_HELP)] = None,
     budget_tokens: Annotated[
-        int | None, typer.Option("--budget-tokens", help="Token bütçe sınırı.")
+        int | None, typer.Option("--budget-tokens", help=_BUDGET_TOKENS_HELP)
     ] = None,
     no_cache: Annotated[bool, typer.Option("--no-cache", help="Audit önbelleğini atla.")] = False,
     exclude_tests: Annotated[
@@ -93,7 +96,12 @@ def scan(
 ) -> None:
     """Verilen hedefleri tara ve rapor üret."""
     try:
-        cfg = load_config(config_file)
+        cfg = apply_cli_overrides(
+            load_config(config_file),
+            jobs=jobs,
+            budget_usd=budget_usd,
+            budget_tokens=budget_tokens,
+        )
         targets = paths or cfg.scan.targets
         req = ScanRequest(
             targets=targets,
@@ -102,9 +110,6 @@ def scan(
             baseline=baseline,
             changed_only=changed_only,
             rules_dir=rules,
-            jobs=jobs,
-            budget_usd=budget_usd,
-            budget_tokens=budget_tokens,
             no_cache=no_cache,
             exclude_tests=exclude_tests,
             exclude_vendor=exclude_vendor,
@@ -150,17 +155,16 @@ def triage(
     ] = None,
     rationale: Annotated[str, typer.Option("--rationale", help="Karar gerekçesi.")] = "",
     output: Annotated[Path | None, typer.Option("--output", help="Güncel JSON çıktısı.")] = None,
-    jobs: Annotated[int | None, typer.Option("--jobs", help="LLM eşzamanlılık sınırı.")] = None,
+    jobs: Annotated[int | None, typer.Option("--jobs", help=_JOBS_HELP)] = None,
 ) -> None:
     """Mevcut JSON raporu üzerinde LLM triyajı veya manuel analist kararı uygula."""
     try:
-        cfg = load_config(config_file)
+        cfg = apply_cli_overrides(load_config(config_file), jobs=jobs)
         req = TriageRequest(
             report_path=report,
             fingerprint=fingerprint,
             verdict=verdict,
             rationale=rationale,
-            jobs=jobs,
         )
         updated = run_triage(cfg, req)
         rendered = render_report(updated, ReportFormat.JSON)

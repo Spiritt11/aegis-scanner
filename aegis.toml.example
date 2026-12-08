@@ -19,13 +19,13 @@ enabled = true
 provider = "openai"            # openai | anthropic | ollama
 model = "gpt-4o-mini"
 max_context_lines = 200
-jobs = 4
+jobs = 4                      # 1-32; aralık dışı değer ConfigError (CLI: --jobs aynı kuraldan geçer)
 min_confidence = 0.6
 request_delay_sec = 0.5       # her LLM HTTP isteği (retry'lar dahil) arası asgari bekleme
 
-[budget]
-usd = 0.25
-tokens = 100000
+[budget]                      # >= 0 ve sonlu olmalı; negatif / NaN / inf ConfigError (CLI: --budget-* aynı)
+usd = 0.25                    # 0 = SINIRSIZ ("harcama yok" DEĞİL; LLM'siz çalışmak için --no-llm kullanın)
+tokens = 100000               # 0 = SINIRSIZ
 
 [store]
 path = ".aegis/chroma"
