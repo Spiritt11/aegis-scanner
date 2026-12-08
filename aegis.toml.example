@@ -5,7 +5,7 @@ version = 1
 targets = ["src"]
 exclude = ["tests/fixtures", "**/node_modules/**", "**/.venv/**"]
 max_file_size_kb = 512
-languages = ["python", "javascript", "typescript"]
+languages = ["python", "javascript", "typescript"]   # boş olamaz; yalnızca bu üçü (yazım hatası ConfigError verir)
 rules_dir = "rules"
 exclude_tests = true          # testler varsayılan olarak hariç; açıkça verilen test hedefleri yine taranır
 

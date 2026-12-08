@@ -45,6 +45,7 @@ aegis version                            # sürüm + araç sürümleri
 | `--jobs` | int (1–32) | `triage.jobs` (`2`) | LLM eşzamanlılık üst sınırı; aralık dışı → exit 2 |
 | `--budget-usd` | float (>= 0) | `budget.usd` (`0.25`) | LLM maliyet bütçesi. **`0` = sınırsız** |
 | `--budget-tokens` | int (>= 0) | `budget.tokens` (`100000`) | LLM token bütçesi. **`0` = sınırsız** |
+| `--lang` | `en`\|`tr` | `triage.lang` (`en`) | Triyaj açıklamalarının dili; başka değer → exit 2 |
 | `--quiet` / `-q` | bayrak | kapalı | Yalnızca rapor, ilerleme yok |
 | `--verbose` / `-v` | bayrak | kapalı | Ayrıntılı log (secret'lar redakte) |
 
@@ -62,7 +63,8 @@ aegis version                            # sürüm + araç sürümleri
 
 **Sayısal seçeneklerin doğrulaması.** `--jobs`, `--budget-usd` ve `--budget-tokens` değerleri
 `aegis.toml` ile **aynı** kurallardan geçer (CLI bayrağı > `aegis.toml` > varsayılan): `--jobs`
-1–32 dışındaysa, bütçe negatif / `NaN` / `inf` ise tarama başlamaz ve exit `2` döner.
+1–32 dışındaysa, bütçe negatif / `NaN` / `inf` ise veya `--lang` `en`/`tr` değilse tarama başlamaz
+ve exit `2` döner.
 
 **Bütçe `0` = sınırsız.** `--budget-usd 0` / `--budget-tokens 0` (veya `budget.usd = 0` /
 `budget.tokens = 0`) "harcama yok" demek **değildir**: ilgili sınır hiç uygulanmaz (`BudgetGuard`).
@@ -245,7 +247,7 @@ version = 1
 targets = ["src"]
 exclude = ["tests/fixtures", "**/node_modules/**"]
 max_file_size_kb = 512
-languages = ["python", "javascript", "typescript"]
+languages = ["python", "javascript", "typescript"]   # boş olamaz; yalnızca bu üçü, başka değer ConfigError
 rules_dir = "rules"
 exclude_tests = true          # testler varsayılan olarak hariç; açıkça verilen test hedefleri yine taranır
 

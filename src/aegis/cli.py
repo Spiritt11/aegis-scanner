@@ -91,7 +91,9 @@ def scan(
             help="Vendor, dist/build ve küçültülmüş (*.min.js) dosyaları hariç tut.",
         ),
     ] = False,
-    lang: Annotated[str | None, typer.Option("--lang", help="Triyaj dili (en|tr).")] = None,
+    lang: Annotated[
+        str | None, typer.Option("--lang", help="Triyaj dili (en|tr; varsayılan: triage.lang).")
+    ] = None,
     quiet: Annotated[bool, typer.Option("--quiet", "-q", help="Yalnızca rapor çıktısı.")] = False,
 ) -> None:
     """Verilen hedefleri tara ve rapor üret."""
@@ -101,6 +103,7 @@ def scan(
             jobs=jobs,
             budget_usd=budget_usd,
             budget_tokens=budget_tokens,
+            lang=lang,
         )
         targets = paths or cfg.scan.targets
         req = ScanRequest(
@@ -113,7 +116,6 @@ def scan(
             no_cache=no_cache,
             exclude_tests=exclude_tests,
             exclude_vendor=exclude_vendor,
-            lang=lang,
         )
         err_console = Console(stderr=True)
         progress_cb = None if quiet else (lambda msg: err_console.print(f"[dim]{msg}[/dim]"))

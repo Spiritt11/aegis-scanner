@@ -165,6 +165,49 @@ def test_apply_cli_overrides_layers_valid_flags_and_keeps_the_original(
         apply_cli_overrides(base, budget_usd=float("nan"))
     with pytest.raises(ConfigError, match="Komut satırı"):
         apply_cli_overrides(base, budget_tokens=-1)
+    with pytest.raises(ConfigError, match="triage.lang"):
+        apply_cli_overrides(base, lang="fr")
+    assert apply_cli_overrides(base, lang="tr").triage.lang == "tr"
+
+
+_SUPPORTED_LIST = "python, javascript, typescript"
+
+
+@pytest.mark.parametrize(
+    ("languages", "expected_in_message"),
+    [
+        pytest.param('["pyhton"]', _SUPPORTED_LIST, id="typo"),
+        pytest.param('["python", "ruby"]', _SUPPORTED_LIST, id="one-unsupported-among-valid"),
+        pytest.param("[]", "at least 1 item", id="empty"),
+        pytest.param("[1]", "valid string", id="not-a-string"),
+    ],
+)
+def test_config_rejects_unknown_or_empty_scan_languages(
+    isolated_config_env: Path, languages: str, expected_in_message: str
+) -> None:
+    # A typo matched no file extension, so the scan "succeeded" with zero files and zero findings.
+    cfg_file = isolated_config_env / "aegis.toml"
+    cfg_file.write_text(f"[scan]\nlanguages = {languages}\n", encoding="utf-8")
+    with pytest.raises(ConfigError, match="scan.languages") as excinfo:
+        load_config(cfg_file)
+    assert expected_in_message in excinfo.value.message
+
+
+def test_config_normalizes_scan_language_case(isolated_config_env: Path) -> None:
+    cfg_file = isolated_config_env / "aegis.toml"
+    cfg_file.write_text('[scan]\nlanguages = ["Python", " TypeScript "]\n', encoding="utf-8")
+    assert load_config(cfg_file).scan.languages == ["python", "typescript"]
+
+
+def test_supported_languages_match_what_detection_can_scan() -> None:
+    # `config` may not import `detection` (layering), so the list lives in both places; this keeps
+    # them from drifting apart (a language accepted by config but never scanned is a silent no-op).
+    from aegis.config import SUPPORTED_LANGUAGES
+    from aegis.detection import normalize, runner
+
+    assert set(SUPPORTED_LANGUAGES) == set(runner._LANGUAGE_EXTENSIONS)
+    assert set(SUPPORTED_LANGUAGES) == set(normalize._EXT_LANGUAGE_MAP.values())
+    assert AegisConfig().scan.languages == list(SUPPORTED_LANGUAGES)
 
 
 def test_budget_guard_stops_when_exceeded() -> None:

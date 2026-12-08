@@ -454,6 +454,51 @@ def test_cli_scan_accepts_zero_budget_meaning_unlimited(
     assert _effective_limits(captured)[:2] == (0.0, 0)
 
 
+@pytest.mark.parametrize("lang", ["fr", "TR", "", "turkish"])
+def test_cli_scan_rejects_unknown_lang(
+    isolated_config_env: Path, monkeypatch: pytest.MonkeyPatch, lang: str
+) -> None:
+    # `--lang` was a free string: anything but exactly "tr" silently meant English.
+    captured = _capture_scan(monkeypatch)
+
+    res = runner.invoke(app, ["scan", "src", "--no-llm", "--quiet", "--lang", lang])
+
+    assert res.exit_code == 2
+    assert "triage.lang" in res.output
+    assert not captured
+
+
+def test_cli_scan_lang_flag_beats_config(
+    isolated_config_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    captured = _capture_scan(monkeypatch)
+    (isolated_config_env / "aegis.toml").write_text('[triage]\nlang = "tr"\n', encoding="utf-8")
+
+    def _effective_lang() -> str:
+        return str(captured["req"].lang or captured["cfg"].triage.lang)
+
+    assert runner.invoke(app, ["scan", "src", "--no-llm", "--quiet"]).exit_code == 0
+    assert _effective_lang() == "tr"
+    assert runner.invoke(app, ["scan", "src", "--no-llm", "--quiet", "--lang", "en"]).exit_code == 0
+    assert _effective_lang() == "en"
+
+
+def test_cli_scan_with_unknown_configured_language_fails_instead_of_scanning_nothing(
+    isolated_config_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    captured = _capture_scan(monkeypatch)
+    (isolated_config_env / "aegis.toml").write_text(
+        '[scan]\nlanguages = ["pyhton"]\n', encoding="utf-8"
+    )
+
+    res = runner.invoke(app, ["scan", "src", "--no-llm", "--quiet"])
+
+    assert res.exit_code == 2
+    assert "scan.languages" in res.output
+    assert "python, javascript, typescript" in res.output
+    assert not captured
+
+
 def test_cli_triage_rejects_out_of_range_jobs(
     isolated_config_env: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -7,9 +7,9 @@ import re
 import tomllib
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Literal, TypeVar
+from typing import Annotated, Literal, TypeVar
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError
 
 from aegis.domain.enums import ReportFormat
 from aegis.domain.errors import ConfigError
@@ -19,6 +19,9 @@ _SECRET_CONFIG_KEYS = frozenset({"api_key", "secret", "password", "token"})
 # where requests go, and the warnings end up in reports, so a (scanned-repo) `aegis.toml` must
 # not be able to set them.
 _ENV_ONLY_CONFIG_KEYS = frozenset({"llm_api_key", "llm_base_url", "config_warnings"})
+# Languages `scan.languages` accepts. Keep in step with `detection.runner._LANGUAGE_EXTENSIONS`
+# (the config layer must not import `detection`; a unit test compares the two).
+SUPPORTED_LANGUAGES: tuple[str, ...] = ("python", "javascript", "typescript")
 # The `.env` in the working directory belongs to the scanned (untrusted) repo, so it may only set
 # Aegis options: never process-level variables such as `LD_PRELOAD` or `HTTPS_PROXY`.
 _LOCAL_DOTENV_ALLOWED_PREFIX = "AEGIS_"
@@ -36,6 +39,17 @@ class _StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
 
+def _known_language(value: str) -> str:
+    """Normalize a language name and reject anything `detection` cannot scan."""
+    language = value.strip().lower()
+    if language not in SUPPORTED_LANGUAGES:
+        raise ValueError(f"Desteklenmeyen dil; desteklenenler: {', '.join(SUPPORTED_LANGUAGES)}")
+    return language
+
+
+LanguageName = Annotated[str, AfterValidator(_known_language)]
+
+
 class SchemaConfig(_StrictModel):
     version: int = 1
 
@@ -46,7 +60,10 @@ class ScanConfig(_StrictModel):
         default_factory=lambda: ["tests/fixtures", "**/node_modules/**", "**/.venv/**"]
     )
     max_file_size_kb: int = Field(default=512, ge=1)
-    languages: list[str] = Field(default_factory=lambda: ["python", "javascript", "typescript"])
+    # Non-empty and checked: a typo would otherwise match no file and give a silent, empty scan.
+    languages: list[LanguageName] = Field(
+        default_factory=lambda: list(SUPPORTED_LANGUAGES), min_length=1
+    )
     rules_dir: str = "rules"
     semgrep_timeout_sec: int = Field(default=120, ge=5)
     exclude_tests: bool = True
@@ -279,14 +296,17 @@ def apply_cli_overrides(
     jobs: int | None = None,
     budget_usd: float | None = None,
     budget_tokens: int | None = None,
+    lang: str | None = None,
 ) -> AegisConfig:
     """Layer command-line flag values over `cfg` (CLI flag > `aegis.toml` > default).
 
     A flag that was not given (`None`) leaves the configured value alone. Given values pass
-    through the same models as the file, so one set of limits (budget >= 0 and finite, jobs 1..32)
-    covers every entry point; a violation raises `ConfigError` (exit code 2).
+    through the same models as the file, so one set of limits (budget >= 0 and finite, jobs 1..32,
+    lang `en` or `tr`) covers every entry point; a violation raises `ConfigError` (exit code 2).
     """
-    triage = _with_updates(cfg.triage, _given(jobs=jobs), source=_FROM_CLI, section="triage")
+    triage = _with_updates(
+        cfg.triage, _given(jobs=jobs, lang=lang), source=_FROM_CLI, section="triage"
+    )
     budget = _with_updates(
         cfg.budget,
         _given(usd=budget_usd, tokens=budget_tokens),
