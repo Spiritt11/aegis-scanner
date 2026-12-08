@@ -452,3 +452,37 @@ def test_audit_cache_is_not_reused_when_the_rule_exposure_changes(tmp_path: Path
         **common,
     )
     assert any("Önbellekten" in m for m in progress2)
+
+
+def test_code_package_named_rules_does_not_abort_the_scan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # `rules/` is the default rules directory, but a scanned repository can hold an unrelated code
+    # package of that name. It used to disable `--config auto`, Semgrep exited 7, scan aborted.
+    import subprocess
+
+    from aegis.detection.semgrep import SemgrepRunner
+
+    root = _setup_sample_workspace(tmp_path)
+    (root / "rules").mkdir()
+    (root / "rules" / "__init__.py").write_text("RULES = []\n", encoding="utf-8")
+    configs: list[str] = []
+
+    def _fake_run(args: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        if "--json" not in args:  # `semgrep --version`, `git remote get-url origin`
+            return subprocess.CompletedProcess(args, 0, stdout="1.60.0\n", stderr="")
+        configs.extend(args[i + 1] for i, a in enumerate(args) if a == "--config")
+        return subprocess.CompletedProcess(args, 0, stdout='{"results": [], "errors": []}')
+
+    monkeypatch.setattr("shutil.which", lambda _: "/usr/bin/semgrep")
+    monkeypatch.setattr("subprocess.run", _fake_run)
+
+    result = run_scan(
+        AegisConfig(),
+        ScanRequest(targets=["app"], workspace_root=root, no_llm=True),
+        backend=SemgrepRunner(allow_network=True),
+        scanned_at="2026-11-14T00:00:00Z",
+    )
+
+    assert configs[0] == "auto"
+    assert any("'rules' içinde .yml/.yaml kural dosyası yok" in w for w in result.warnings)
