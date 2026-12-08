@@ -262,3 +262,16 @@ def test_verdict_from_cache_accepts_confidence_within_unit_interval(
 
     assert verdict.verdict is Verdict.TRUE_POSITIVE
     assert verdict.confidence == confidence
+
+
+def test_utc_now_iso_is_a_utc_timestamp_with_z_suffix() -> None:
+    from datetime import datetime
+
+    from aegis.persistence.audit import DEFAULT_AUDIT_DIR, utc_now_iso
+
+    stamp = utc_now_iso()
+
+    assert stamp.endswith("Z") and "+" not in stamp
+    offset = datetime.fromisoformat(stamp).utcoffset()
+    assert offset is not None and offset.total_seconds() == 0
+    assert AuditLog().audit_dir == DEFAULT_AUDIT_DIR == Path(".aegis/audit")

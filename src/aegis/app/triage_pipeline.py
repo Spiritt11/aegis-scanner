@@ -4,11 +4,16 @@ from __future__ import annotations
 
 import asyncio
 import json
-from dataclasses import dataclass
-from datetime import UTC, datetime
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
+from aegis.app.triage_batch import (
+    AUDIT_EVENT_ANALYST_OVERRIDE,
+    TriageRun,
+    build_audit_record,
+    triage_and_record,
+)
 from aegis.config import AegisConfig
 from aegis.detection import compute_repo_id
 from aegis.domain.enums import ScanMode, Severity, SeverityAdjustment, TriageStatus, Verdict
@@ -26,16 +31,9 @@ from aegis.domain.models import (
     ScanSummary,
     TriageVerdict,
 )
-from aegis.enrich import (
-    BudgetGuard,
-    LLMClient,
-    build_llm_client,
-    extract_context,
-    redact,
-    triage_finding,
-    triage_prompt_version,
-)
-from aegis.persistence import AuditLog, AuditRecord, DecisionStore
+from aegis.enrich import BudgetGuard, LLMClient, build_llm_client, redact, triage_prompt_version
+from aegis.persistence import AuditLog, DecisionStore
+from aegis.persistence.audit import DEFAULT_AUDIT_DIR
 
 
 @dataclass(frozen=True)
@@ -197,6 +195,59 @@ def _build_client_or_config_error(config: AegisConfig) -> LLMClient:
         raise ConfigError(f"LLM istemcisi başlatılamadı: {exc.message}") from exc
 
 
+def _refresh_summary(result: ScanResult) -> ScanResult:
+    """Recount the verdicts of `result` after triage changed them."""
+    result.summary = ScanSummary(
+        total=len(result.findings),
+        by_severity=result.summary.by_severity,
+        by_verdict=_recompute_verdict_summary(result.findings),
+    )
+    return result
+
+
+def _apply_analyst_override(
+    result: ScanResult,
+    request: TriageRequest,
+    *,
+    root: Path,
+    audit_log: AuditLog,
+    store: DecisionStore,
+) -> None:
+    """Record the analyst's verdict for `request.fingerprint` on the report, audit log and index."""
+    if request.verdict is None:
+        raise ConfigError("`--fingerprint` ile birlikte `--verdict` belirtilmelidir.")
+    matched = [f for f in result.findings if f.fingerprint == request.fingerprint]
+    if not matched:
+        raise TargetError(f"Bulgu bulunamadı: {request.fingerprint}")
+
+    safe_rationale = redact(request.rationale or "Analyst manual override")
+    for f in matched:
+        f.triage = TriageVerdict(
+            status=TriageStatus.TRIAGED,
+            verdict=request.verdict,
+            confidence=1.0,
+            severity_adjustment=SeverityAdjustment.KEEP,
+            rationale=safe_rationale,
+            model_id=ANALYST_MODEL_ID,
+            schema_ok=True,
+        )
+        record = build_audit_record(
+            f,
+            event=AUDIT_EVENT_ANALYST_OVERRIDE,
+            prompt_hash="manual",
+            tokens=0,
+            cost_usd=0.0,
+            schema_ok=True,
+        )
+        if not record.repo_id:  # a hand-edited report: key the record to this checkout instead
+            record = replace(record, repo_id=compute_repo_id(root))
+        audit_log.append(record)
+    try:
+        store.upsert_findings(matched)
+    except EnrichmentError as exc:
+        result.warnings.append(f"ChromaDB yazımı atlandı: {exc.message}")
+
+
 def run_triage(
     config: AegisConfig,
     request: TriageRequest,
@@ -208,61 +259,14 @@ def run_triage(
     """Apply analyst override or LLM triage to an existing JSON `ScanResult`."""
     result = _load_scan_result(request.report_path)
     root = (request.workspace_root or Path.cwd()).resolve()
-    active_audit = audit_log or AuditLog(root / ".aegis" / "audit")
+    active_audit = audit_log or AuditLog(root / DEFAULT_AUDIT_DIR)
     active_store = store or DecisionStore(Path(config.store.path), enabled=config.store.enabled)
 
     if request.fingerprint is not None:
-        if request.verdict is None:
-            raise ConfigError("`--fingerprint` ile birlikte `--verdict` belirtilmelidir.")
-        matched = [f for f in result.findings if f.fingerprint == request.fingerprint]
-        if not matched:
-            raise TargetError(f"Bulgu bulunamadı: {request.fingerprint}")
-
-        safe_rationale = redact(request.rationale or "Analyst manual override")
-        for f in matched:
-            f.triage = TriageVerdict(
-                status=TriageStatus.TRIAGED,
-                verdict=request.verdict,
-                confidence=1.0,
-                severity_adjustment=SeverityAdjustment.KEEP,
-                rationale=safe_rationale,
-                model_id=ANALYST_MODEL_ID,
-                schema_ok=True,
-            )
-            active_audit.append(
-                AuditRecord(
-                    ts=datetime.now(UTC).isoformat().replace("+00:00", "Z"),
-                    event="analyst_override",
-                    fingerprint=f.fingerprint,
-                    rule_id=f.rule_id,
-                    verdict=request.verdict.value,
-                    confidence=1.0,
-                    model_id=ANALYST_MODEL_ID,
-                    prompt_hash="manual",
-                    tokens=0,
-                    cost_usd=0.0,
-                    evidence=[],
-                    schema_ok=True,
-                    repo_id=f.metadata.repo_id or compute_repo_id(root),
-                    file_path=f.location.file,
-                    severity=f.severity.value,
-                    cwe=f.cwe,
-                    language=f.language,
-                    semgrep_version=f.metadata.semgrep_version,
-                    rationale=safe_rationale,
-                )
-            )
-        try:
-            active_store.upsert_findings(matched)
-        except EnrichmentError as exc:
-            result.warnings.append(f"ChromaDB yazımı atlandı: {exc.message}")
-
-        result.summary = ScanSummary(
-            total=len(result.findings),
-            by_severity=result.summary.by_severity,
-            by_verdict=_recompute_verdict_summary(result.findings),
+        _apply_analyst_override(
+            result, request, root=root, audit_log=active_audit, store=active_store
         )
-        return result
+        return _refresh_summary(result)
 
     # Filter first: a report without triageable findings needs neither network nor a client.
     pending = [
@@ -271,12 +275,7 @@ def run_triage(
         if f.triage.status is not TriageStatus.TRIAGED and not f.is_informational()
     ]
     if not pending:
-        result.summary = ScanSummary(
-            total=len(result.findings),
-            by_severity=result.summary.by_severity,
-            by_verdict=_recompute_verdict_summary(result.findings),
-        )
-        return result
+        return _refresh_summary(result)
 
     if not config.security.allow_network and llm_client is None:
         raise ConfigError(
@@ -284,75 +283,26 @@ def run_triage(
             "LLM triyajı için AEGIS_ALLOW_NETWORK=true ayarlayın."
         )
 
-    client = llm_client or _build_client_or_config_error(config)
-    budget = BudgetGuard(
-        max_usd=request.budget_usd if request.budget_usd is not None else config.budget.usd,
-        max_tokens=(
-            request.budget_tokens if request.budget_tokens is not None else config.budget.tokens
+    run = TriageRun(
+        root=root,
+        config=config,
+        client=llm_client or _build_client_or_config_error(config),
+        budget=BudgetGuard(
+            max_usd=request.budget_usd if request.budget_usd is not None else config.budget.usd,
+            max_tokens=(
+                request.budget_tokens if request.budget_tokens is not None else config.budget.tokens
+            ),
         ),
+        audit_log=active_audit,
+        store=active_store,
+        lang=config.triage.lang,
+        prompt_version=triage_prompt_version(config.triage.lang),
+        jobs=request.jobs if request.jobs is not None else config.triage.jobs,
+        warnings=result.warnings,
     )
-    jobs = request.jobs if request.jobs is not None else config.triage.jobs
-    lang = config.triage.lang
-    prompt_version = triage_prompt_version(lang)
-
-    async def _run() -> None:
-        sem = asyncio.Semaphore(max(1, jobs))
-
-        async def _one(finding: Finding) -> None:
-            async with sem:
-                ctx = extract_context(
-                    root, finding.location, max_lines=config.triage.max_context_lines
-                )
-                outcome = await triage_finding(
-                    finding,
-                    ctx,
-                    client=client,
-                    budget=budget,
-                    min_confidence=config.triage.min_confidence,
-                    lang=lang,
-                )
-                finding.triage = outcome.verdict
-                active_audit.append(
-                    AuditRecord(
-                        ts=datetime.now(UTC).isoformat().replace("+00:00", "Z"),
-                        event="triage",
-                        fingerprint=finding.fingerprint,
-                        rule_id=finding.rule_id,
-                        verdict=outcome.verdict.verdict.value if outcome.verdict.verdict else None,
-                        confidence=outcome.verdict.confidence,
-                        model_id=outcome.verdict.model_id,
-                        prompt_hash=outcome.prompt_hash,
-                        tokens=outcome.tokens_used,
-                        cost_usd=outcome.cost_usd,
-                        evidence=[
-                            {"kind": e.kind, "file": e.file, "lines": e.lines}
-                            for e in outcome.verdict.evidence
-                        ],
-                        schema_ok=outcome.schema_ok,
-                        repo_id=finding.metadata.repo_id,
-                        file_path=finding.location.file,
-                        severity=finding.severity.value,
-                        cwe=finding.cwe,
-                        language=finding.language,
-                        semgrep_version=finding.metadata.semgrep_version,
-                        rationale=outcome.verdict.rationale,
-                        prompt_version=prompt_version,
-                        exposure=finding.exposure,
-                    )
-                )
-
-        await asyncio.gather(*(_one(f) for f in pending))
-
-    if pending:
-        asyncio.run(_run())
-        try:
-            active_store.upsert_findings(pending, prompt_version=prompt_version)
-        except EnrichmentError as exc:
-            result.warnings.append(f"ChromaDB yazımı atlandı: {exc.message}")
-
-    result.summary = ScanSummary(
-        total=len(result.findings),
-        by_severity=result.summary.by_severity,
-        by_verdict=_recompute_verdict_summary(result.findings),
-    )
-    return result
+    asyncio.run(triage_and_record(pending, run))
+    try:
+        active_store.upsert_findings(pending, prompt_version=run.prompt_version)
+    except EnrichmentError as exc:
+        result.warnings.append(f"ChromaDB yazımı atlandı: {exc.message}")
+    return _refresh_summary(result)

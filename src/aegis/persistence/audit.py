@@ -8,6 +8,14 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
+DEFAULT_AUDIT_DIR = Path(".aegis/audit")
+"""Audit log directory, relative to the scanned project root."""
+
+
+def utc_now_iso() -> str:
+    """Current UTC time as ISO-8601 with a `Z` suffix: the timestamp format of audit records."""
+    return datetime.now(UTC).isoformat().replace("+00:00", "Z")
+
 
 @dataclass(frozen=True)
 class AuditRecord:
@@ -43,7 +51,7 @@ class AuditRecord:
 class AuditLog:
     """Append-only JSONL audit log manager under `.aegis/audit/`."""
 
-    def __init__(self, audit_dir: Path = Path(".aegis/audit")) -> None:
+    def __init__(self, audit_dir: Path = DEFAULT_AUDIT_DIR) -> None:
         self._dir = audit_dir
 
     @property
