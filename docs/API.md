@@ -270,6 +270,10 @@ fail_on_lower_of_high = false  # LLM high/critical düşüremez; bu bayrak ileri
 
 **Şema katıdır:** bilinmeyen alan `ConfigError` üretir (yazım hatası sessizce yok sayılmaz).
 Secret alanı **yoktur**; `api_key` yazılırsa config reddedilir ve env'e yönlendirilir.
+`llm_api_key`, `llm_base_url` ve `config_warnings` yalnızca ortam değişkenlerinden / Aegis'in
+kendisinden gelir; `aegis.toml`'da (herhangi bir tabloda) yazılırsa `ConfigError` (exit 2) verilir.
+Doğrulama hata mesajları reddedilen değeri göstermez (ör. yanlış alana yapıştırılmış bir API
+anahtarı), yalnızca alan yolunu ve nedenini yazar; `AegisConfig` `repr()`'i anahtarı içermez.
 
 Ortam değişkenleri (env, öncelikli):
 `AEGIS_LLM_PROVIDER`, `AEGIS_LLM_MODEL`, `AEGIS_LLM_API_KEY`, `AEGIS_LLM_BASE_URL`,

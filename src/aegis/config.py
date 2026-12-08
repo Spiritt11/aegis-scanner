@@ -13,7 +13,11 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from aegis.domain.enums import ReportFormat
 from aegis.domain.errors import ConfigError
 
-_FORBIDDEN_CONFIG_KEYS = frozenset({"api_key", "secret", "password", "token"})
+_SECRET_CONFIG_KEYS = frozenset({"api_key", "secret", "password", "token"})
+# Fields of `AegisConfig` that are filled from the environment only: the key and base URL steer
+# where requests go, and the warnings end up in reports, so a (scanned-repo) `aegis.toml` must
+# not be able to set them.
+_ENV_ONLY_CONFIG_KEYS = frozenset({"llm_api_key", "llm_base_url", "config_warnings"})
 # The `.env` in the working directory belongs to the scanned (untrusted) repo, so it may only set
 # Aegis options: never process-level variables such as `LD_PRELOAD` or `HTTPS_PROXY`.
 _LOCAL_DOTENV_ALLOWED_PREFIX = "AEGIS_"
@@ -26,7 +30,9 @@ _MAX_NAMED_IGNORED_KEYS = 10
 
 
 class _StrictModel(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    # `hide_input_in_errors`: a validation error must never echo the offending value (it may be an
+    # API key pasted into the wrong field), neither in the message nor in a chained traceback.
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
 
 class SchemaConfig(_StrictModel):
@@ -88,25 +94,34 @@ class AegisConfig(_StrictModel):
     store: StoreConfig = Field(default_factory=StoreConfig)
     security: SecurityConfig = Field(default_factory=SecurityConfig)
 
-    # Populated strictly from environment variables (never from aegis.toml)
-    llm_api_key: str | None = Field(default=None, exclude=True)
-    llm_base_url: str | None = Field(default=None, exclude=True)
+    # Populated strictly from environment variables (never from aegis.toml; see
+    # `_ENV_ONLY_CONFIG_KEYS`). `repr=False` keeps the key and URL (may embed credentials) out of
+    # `repr()`, logs and tracebacks; `exclude=True` keeps them out of dumps.
+    llm_api_key: str | None = Field(default=None, exclude=True, repr=False)
+    llm_base_url: str | None = Field(default=None, exclude=True, repr=False)
     config_warnings: tuple[str, ...] = Field(default=(), exclude=True)
 
 
-def _check_no_secrets_in_toml(data: object, prefix: str = "") -> None:
+def _check_forbidden_toml_keys(data: object, prefix: str = "") -> None:
+    """Reject secret keys and environment-only fields anywhere in the TOML (never echo a value)."""
     if isinstance(data, dict):
         for key, value in data.items():
             full_key = f"{prefix}.{key}" if prefix else str(key)
-            if str(key).lower() in _FORBIDDEN_CONFIG_KEYS:
+            name = str(key).lower()
+            if name in _SECRET_CONFIG_KEYS:
                 raise ConfigError(
                     f"Config dosyasında secret alanı yasak ({full_key}). "
                     "Lütfen AEGIS_LLM_API_KEY ortam değişkenini kullanın."
                 )
-            _check_no_secrets_in_toml(value, full_key)
+            if name in _ENV_ONLY_CONFIG_KEYS:
+                raise ConfigError(
+                    f"Config dosyasında {full_key} alanı yasak; bu değer yalnızca "
+                    "ortam değişkenlerinden okunur (AEGIS_LLM_API_KEY, AEGIS_LLM_BASE_URL)."
+                )
+            _check_forbidden_toml_keys(value, full_key)
     elif isinstance(data, list):
         for item in data:
-            _check_no_secrets_in_toml(item, prefix)
+            _check_forbidden_toml_keys(item, prefix)
 
 
 def _parse_bool_env(value: str) -> bool:
@@ -201,7 +216,7 @@ def load_config(config_path: Path | None = None) -> AegisConfig:
         if default_path.exists():
             raw_data = _read_toml(default_path)
 
-    _check_no_secrets_in_toml(raw_data)
+    _check_forbidden_toml_keys(raw_data)
 
     try:
         cfg = AegisConfig.model_validate(raw_data)

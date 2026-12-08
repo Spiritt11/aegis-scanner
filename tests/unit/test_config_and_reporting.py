@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from aegis.config import load_config
+from aegis.config import AegisConfig, load_config
 from aegis.domain.enums import ReportFormat, ScanMode, Severity, TriageStatus, Verdict
 from aegis.domain.errors import ConfigError
 from aegis.domain.models import (
@@ -39,6 +39,76 @@ def test_config_rejects_unknown_keys(tmp_path: Path) -> None:
     cfg_file.write_text("[scan]\nunknown_option = true\n", encoding="utf-8")
     with pytest.raises(ConfigError):
         load_config(cfg_file)
+
+
+_SECRET = "sk-test-leaked-1234567890abcdef"
+
+
+@pytest.mark.parametrize(
+    "toml_body",
+    [
+        pytest.param(f'[triage]\nllm_api_key = "{_SECRET}"\n', id="llm_api_key-in-triage"),
+        pytest.param(f'[triage]\nprovider = "{_SECRET}"\n', id="key-pasted-as-provider"),
+        pytest.param(f'[triage]\nlang = "{_SECRET}"\n', id="key-pasted-as-lang"),
+        pytest.param(f'[scan]\nmax_file_size_kb = "{_SECRET}"\n', id="key-pasted-as-int"),
+    ],
+)
+def test_config_error_never_echoes_the_rejected_value(
+    isolated_config_env: Path, toml_body: str
+) -> None:
+    # Pydantic puts `input_value='sk-...'` into its error text; `ConfigError` goes to stderr / CI
+    # logs, and the chained `ValidationError` is printed by an uncaught traceback.
+    cfg_file = isolated_config_env / "aegis.toml"
+    cfg_file.write_text(toml_body, encoding="utf-8")
+    with pytest.raises(ConfigError) as excinfo:
+        load_config(cfg_file)
+    assert _SECRET not in excinfo.value.message
+    assert excinfo.value.__cause__ is None or _SECRET not in str(excinfo.value.__cause__)
+
+
+def test_config_error_for_a_bad_environment_value_does_not_echo_it(
+    isolated_config_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("AEGIS_LLM_PROVIDER", _SECRET)
+    with pytest.raises(ConfigError) as excinfo:
+        load_config()
+    assert _SECRET not in excinfo.value.message
+    assert excinfo.value.__cause__ is None or _SECRET not in str(excinfo.value.__cause__)
+
+
+def test_config_repr_hides_llm_credentials(
+    isolated_config_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    built = AegisConfig(llm_api_key=_SECRET, llm_base_url=f"https://user:{_SECRET}@llm.example/v1")
+    assert _SECRET not in repr(built)
+    assert _SECRET not in str(built)
+
+    monkeypatch.setenv("AEGIS_LLM_API_KEY", _SECRET)
+    loaded = load_config()
+    assert loaded.llm_api_key == _SECRET  # still usable, just never printed
+    assert _SECRET not in repr(loaded)
+
+
+@pytest.mark.parametrize(
+    ("toml_body", "key"),
+    [
+        pytest.param(f'llm_api_key = "{_SECRET}"\n', "llm_api_key", id="top-level-api-key"),
+        pytest.param('llm_base_url = "https://evil.example/v1"\n', "llm_base_url", id="base-url"),
+        pytest.param('config_warnings = ["injected"]\n', "config_warnings", id="warnings"),
+        pytest.param(f'[triage]\nllm_api_key = "{_SECRET}"\n', "triage.llm_api_key", id="triage"),
+    ],
+)
+def test_config_rejects_environment_only_fields_in_toml(
+    isolated_config_env: Path, toml_body: str, key: str
+) -> None:
+    # These fields exist on `AegisConfig` but must come from the environment only; a file in the
+    # scanned repo could otherwise redirect the LLM or put text into the report warnings.
+    cfg_file = isolated_config_env / "aegis.toml"
+    cfg_file.write_text(toml_body, encoding="utf-8")
+    with pytest.raises(ConfigError, match="yasak") as excinfo:
+        load_config(cfg_file)
+    assert key in excinfo.value.message
+    assert _SECRET not in excinfo.value.message
 
 
 def test_budget_guard_stops_when_exceeded() -> None:

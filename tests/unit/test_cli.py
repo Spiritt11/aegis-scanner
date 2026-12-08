@@ -93,6 +93,19 @@ def test_cli_config_validate_and_show(tmp_path: Path) -> None:
     assert res_err.exit_code == 2
 
 
+@pytest.mark.parametrize("field", ["llm_api_key", "provider"])
+def test_cli_config_error_does_not_echo_a_key_written_into_aegis_toml(
+    isolated_config_env: Path, field: str
+) -> None:
+    secret = "sk-test-leaked-1234567890abcdef"
+    cfg = isolated_config_env / "aegis.toml"
+    cfg.write_text(f'[triage]\n{field} = "{secret}"\n', encoding="utf-8")
+
+    res = runner.invoke(app, ["config", "validate", "--config", str(cfg)])
+    assert res.exit_code == 2
+    assert secret not in res.output
+
+
 def test_cli_rules_and_audit_prune(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
 
