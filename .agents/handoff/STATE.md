@@ -1,6 +1,6 @@
 # Şu anki durum
 
-> Son güncelleme: **2026-12-06** (şef + alt ajanlar). Her oturum sonunda baştan güncellenir.
+> Son güncelleme: **2026-12-08** (şef + alt ajanlar + entegrasyon ajanı). Her oturum sonunda baştan güncellenir.
 
 ## Kapsam kararı (güncel: 2026-11-18, D9)
 **Proje devam ediyor; ölçerek ilerleniyor.** Tespit/rapor iyileştirmeleri benchmark skoruyla (`benchmarks/`,
@@ -11,7 +11,8 @@
 (`--no-llm`); online triage PyGoat 16/17, DVPWA 5/5 anahtar maddede `true_positive`.** v0.2.0'dan sonra `main`'e PR #15
 (`aegis_exposure`; vulpy `bad/` online TP 6/11 → 9/11), PR #16 (orkestra skill'i), PR #17 (public hazırlığı) ve PR #18
 (2026-11-30 kod incelemesinin 2 kritik + 7 önemli hata düzeltmesi, d26e8bf) girdi; değişiklikler CHANGELOG `[Unreleased]`'da
-(henüz sürüm çıkarılmadı). Bekleyen sahip kararları: D-P4 (Google
+(henüz sürüm çıkarılmadı). **2026-12-08: B2 hata düzeltme turu (dört paket + entegrasyon) yerel `fix/b2-bugs` dalında hazır,
+henüz push edilmedi / PR açılmadı** (HISTORY.md 2026-12-08). Bekleyen sahip kararları: D-P4 (Google
 faturalandırması), D-P5 (boş bağlamda LLM / kanıtsız medium/low FP), D-P6 (`aegis.toml` ve `.aegis/audit` güven sınırı)
 (DECISIONS.md). Sıradaki işler: NEXT.md.
 Oturum adları: **şef** (koordinatör/doğrulayıcı); uygulayıcı gerektiğinde **ajan_1** (ayrı worktree'de alt ajan).
@@ -22,15 +23,21 @@ Bu düzen `.agents/skills/orkestra/` skill'inde yazılı (şef yalnızca kontrol
   `SECURITY.md` PR #17 ile `main`'de. Commit e-postası: GitHub noreply (`git config user.email`); gerçek e-postayı commit'lere
   yazma (eski commit'lerdeki e-posta geçmişte kalır; force-push yapılmadı). PR #16'nın tek commit'i eski e-postayla yazılmıştı;
   sahibi commit'e dokunulmamasını istedi, `main` ile çakışma noreply bir merge commit'iyle çözüldü.
-- **Dal durumu (2026-12-06): uzakta yalnızca `main`** (`d26e8bf`). Merge edilmiş tüm uzak dallar, ajan worktree'leri
+- **Dal durumu (2026-12-08):** uzakta yalnızca `main` (`3166b85`). Yerelde **`fix/b2-bugs`** (`origin/main` üstünde A, B, C, D
+  paketlerinin `--no-ff` birleşimi + tekrar temizliği + docs/CHANGELOG/handoff); **push edilmedi, PR yok** — sıradaki adım
+  pre-push (lint + test + dogfood), bağımsız inceleme ve PR (sahibinin onayıyla). Paket dalları (`fix/b2-config-cli`,
+  `fix/b2-detection`, `fix/b2-app-persistence`, `fix/b2-redact-prompt`) yereldedir; `fix/b2-bugs` merge olunca silinebilir.
+- Önceki durum (2026-12-06): uzakta yalnızca `main` (`d26e8bf`). Merge edilmiş tüm uzak dallar, ajan worktree'leri
   ve eski yerel dallar silindi.
   `.claude/worktrees/` `.gitignore`'da. Etiketler: `v0.1.0`, `v0.2.0`.
 - **Güncel durum için her zaman kontrol et:** `git fetch && git log --oneline -5 origin/main`,
   `gh pr list --state all --limit 5`, `git tag`. Bu dosyadaki bilgi yazıldığı anın görüntüsüdür.
 
-## Kalite durumu (`main`, 2026-12-06)
-- `scripts/lint.sh`: ruff + `mypy --strict` + import-linter → temiz.
-- `scripts/test.sh`: **367 test, kapsama %94** (PR #18 öncesi 265). CI (3.11–3.15 + dogfood) PR #18'de yeşil.
+## Kalite durumu
+- `main` (2026-12-06): 367 test, kapsama %94, CI (3.11–3.15 + dogfood) PR #18'de yeşil.
+- **`fix/b2-bugs` (2026-12-08, yerel, CI'dan geçmedi):** `scripts/lint.sh` (ruff + `mypy --strict` + import-linter 2/2) temiz;
+  `scripts/test.sh`: **695 test, kapsama %95**; dogfood (`aegis scan src --no-llm --fail-on high`) exit 0. Python 3.15.2'de
+  çalıştırıldı; 3.11–3.14 yalnızca CI'da görülecek.
 - **Qodo planı bitti (sahibi, 2026-12-06): şu an Qodo yok** — PR'lara `qodo-code-review[bot]` incelemesi gelmiyor, `/review`
   işe yaramıyor. PR ön kontrolü: bağımsız inceleme alt ajanı (orkestra skill'i "Bağımsız inceleme") + şefin diff okuması +
   lint/test + pre-push (dogfood) + CI (DECISIONS.md D11).
@@ -61,7 +68,8 @@ Bu düzen `.agents/skills/orkestra/` skill'inde yazılı (şef yalnızca kontrol
   Sahibi saha denemelerinde `gemini-3.5-flash-lite` kullandı.
 
 ## Açık / yarım işler
-- Düzeltilmeyen kod incelemesi bulguları: NEXT.md **B2**; onay gerektirenler DECISIONS.md D-P5 / D-P6.
+- Düzeltilmeyen kod incelemesi bulguları: NEXT.md **B2** (2026-12-08'de düzeltilebilir olanlar `fix/b2-bugs`'ta; kalanlar:
+  onay gerektirenler DECISIONS.md D-P5 / D-P6, maliyet modeli, disk-dolu sınırı, büyük refaktör, `index stats/clear`).
 - Sahibi yeni özellik istemiyor (okul projesi). Yalnızca sahibi isterse hata düzeltme/doküman.
 - Bilinen sınırlamalar: ücretsiz Gemini katmanında 429 → bazı bulgular "Doğrulanamadı" olabilir
   (`triage.jobs=1`, `triage.request_delay_sec` artırılarak azaltılır); Semgrep'in kuralı olmayan mantık

@@ -81,7 +81,9 @@ Lint and tests did not catch any of these; each one shipped and was found in ext
     part a pattern needs (a token prefix, a PEM BEGIN line) and leak the rest.
 23. **Regex cost on bigger untrusted input:** When a regex starts running on larger or attacker-controlled
     text (whole files instead of snippets), time it on crafted input. Lazy `[\s\S]*?` with a fixed
-    suffix, and unbounded runs that restart at every word boundary, can turn quadratic.
+    suffix, and unbounded runs that restart at every word boundary, can turn quadratic. So can a fix
+    that makes a pattern case/whitespace-tolerant: `<\s*/?\s*tag\s*>` (two adjacent `\s*`) took ~4 s on
+    `<` plus 40,000 spaces; re-measure after every widening.
 24. **Determinism of external tools:** Does a subprocess (Semgrep, git) produce the same output on identical
     input? Parallelism, timeouts or network-fetched configs can make results flap; run it twice before
     comparing "before vs after". Every user-facing command (e.g. `rules validate --strict`) needs a test.
@@ -111,5 +113,20 @@ Lint and tests did not catch any of these; each one shipped and was found in ext
 32. **Shape of parsed repo files:** Is every JSON/TOML file read from the scanned repo (`package.json`) checked
     for type (object vs list/`null`) and depth (`RecursionError`), and is what reaches the LLM bounded
     *after* redaction?
+33. **One validation path:** Can the same value reach the pipeline from `aegis.toml`, an environment variable,
+    a CLI flag *and* a request/DTO field? All of them must pass the same model (`_with_updates`,
+    `apply_cli_overrides`); a raw copy on `ScanRequest` is a second, unvalidated path (negative, `nan`, `inf`,
+    `0`, out-of-range). Test every entry point with every invalid kind of value.
+34. **Explicit input fails loudly:** Does a path, language or flag the user named (`--rules`, `scan.languages`,
+    `--lang`, a file target) that is missing, empty or filtered out end as `ConfigError` (exit 2) or a warning
+    that names the reason? Only a *default* may be optional. (Item 1 came back in four places in one week.)
+35. **Machine format of external tools:** Is git/Semgrep output read in its machine form (`git ... -z`,
+    bytes decoded with `surrogateescape`), and does the chosen command cover what the feature promises
+    (`git diff HEAD` lists no untracked files; human output quotes non-ASCII names)? A user value that lands in
+    a tool's argument list is validated first (`--baseline=-x` would become a git option).
+36. **Copies drift; integration dedupes:** Is one record/step (audit record, triage loop, rule-file check)
+    built in one place and tested through *every* writer and field? After merging parallel branches, `grep` for
+    the same constant/helper defined twice and the same value read through two paths; reduce to one definition
+    in its own commit, then run the full lint and test (no textual conflict does not mean no semantic one).
 
 For each new behavior, write at least one test for the edge case, not only the happy path.

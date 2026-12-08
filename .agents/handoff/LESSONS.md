@@ -1,7 +1,7 @@
 # Dersler — harici incelemelerin bulduğu hatalar
 
 Qodo (`qodo-code-review[bot]`) şimdiye kadar **101 bulgu** verdi (PR #1: 28, PR #2: 7, PR #3: 17, PR #5: 5, PR #6: 7 — biri yanlış alarm, PR #7: 0, PR #8: 1, PR #9: 7 — biri push öncesi iç incelemede de bulunmuştu, PR #10: 3, PR #12: 2 — ikisi de redaction (karesel PEM taraması, 40 karakterlik etiket sınırı), PR #13: 15, PR #15: 9). Hiçbirini
-ruff/mypy/testler yakalamadı. Ayrıca 2026-11-30'da push öncesi **iç kod incelemesi** (3 inceleme ajanı) 2 kritik + 7 önemli hata buldu; onlar Qodo sayısına dahil değil, aşağıda `İ1–İ10` olarak. Bu hatalardan çıkan *türler* kontrol listesi olarak
+ruff/mypy/testler yakalamadı. Ayrıca 2026-11-30'da push öncesi **iç kod incelemesi** (3 inceleme ajanı) 2 kritik + 7 önemli hata buldu; onlar Qodo sayısına dahil değil, aşağıda `İ1–İ10` olarak. 2026-12-08'deki B2 düzeltme turunun (4 paket + entegrasyon) dersleri "B2 turu" bölümünde. Bu hatalardan çıkan *türler* kontrol listesi olarak
 [`.agents/skills/code-review/SKILL.md`](../skills/code-review/SKILL.md)'de; kod yazmadan ve push'tan
 önce o listeyle diff'i incele.
 
@@ -41,6 +41,21 @@ ruff/mypy/testler yakalamadı. Düzeltilmeyenler: NEXT.md B2.
 
 Ek: P4'te bir düzeltme turu gerekti — İ10'un ilk düzeltmesi yalnızca "kayıt yok" durumunu kapatmıştı; ChromaDB'siz yol hâlâ önce
 siliyordu ve exit 0 dönüyordu. Yıkıcı bir adımı düzeltirken **tüm başarısızlık nedenlerini** (eksik bağımlılık, boş girdi, devre dışı) say.
+
+## B2 turu (2026-12-08, `fix/b2-bugs`) — 2026-11-30 incelemesinin düzeltilebilir bulguları, 4 paket + entegrasyon
+
+Hatalar yeni değil (İ-incelemesinden), ama düzeltirken çıkan dersler aşağıda; yeni *türler* `code-review` SKILL.md madde 33–36'da.
+
+| Konu | Kök neden | Ders |
+|---|---|---|
+| Ayraç etiketi regex'i `<\s*/?\s*untrusted_code\s*>` karesel | İki bitişik `\s*` (arada isteğe bağlı `/`): `<` + N boşlukta her `\s*` yeniden deniyor. Ölçüm: `"<" + " " * 40_000` ≈ 4,3 sn (5 000: 0,07 sn → 20 000: 1,09 sn → 40 000: 4,28 sn, karesel); düzeltilmiş `<\s*(?:/\s*)?untrusted_code\s*>` 400 000 boşlukta 0,009 sn | "Büyük/küçük harf ve iç boşluktan bağımsız eşle" diye regex'i genişletirken **boşluk kümelerini bitişik bırakma**; her genişletmeden sonra kötü girdiyle süre ölç (SKILL madde 23'ün somut örneği). Kendi yazdığın düzeltme de karesel olabilir |
+| `--budget-usd -1` / `nan` / `inf`, `--jobs 0`, `--lang fr`, `scan.languages=["pyhton"]` sessizce geçiyordu | Aynı değer üç yoldan geliyordu (`aegis.toml` → pydantic, env → elle, CLI → `ScanRequest` alanı); yalnızca ilki doğrulanıyordu | **Dosya, ortam ve CLI aynı doğrulama yolundan geçer** (`_with_updates` + `apply_cli_overrides`). Request/DTO'ya ham bir kopya koyma: ikinci, doğrulanmamış yol olur. Entegrasyonda bu yüzden `ScanRequest.jobs/budget_*/lang` silindi |
+| `--rules ./yanlis`, `scan README.md`, `scan.languages` yazım hatası: yeşil, boş sonuç | "Sessiz boş başarı" (SKILL 1) aynı hafta 4 farklı yerde tekrar etti (`--rules`, dil listesi, `--lang`, adıyla verilen dosya) | **Kullanıcının açıkça verdiği girdi yüksek sesle başarısız olur** (`ConfigError`/exit 2) ya da nedeniyle uyarı verir; yalnızca *varsayılan* girdi isteğe bağlıdır. Her yeni seçenek için "geçersiz değer" testi yaz |
+| `scan` ve `triage` audit kaydını ayrı kuruyordu; `triage` `remediation` / `severity_adjustment` yazmıyordu | Kopyalanan blok ayrıştı; hata yalnızca *sonraki* bir `scan` önbellekten okuyunca görünüyordu | Bir kaydı üreten kod tek yerde olsun (`triage_batch.build_audit_record`); testte **her yazan yol × her alan** kontrol edilsin, yalnızca yazanın kendi testi yetmez |
+| `--changed-only`: ASCII olmayan dosya adı atlanıyor, yeni (izlenmeyen) dosya atlanıyor | `git diff --name-only` insan biçimi: ASCII dışı adları `"\303\274..."` diye alıntılar; `git diff HEAD` izlenmeyenleri hiç listelemez | Harici aracın **makine biçimini** oku (`-z`, baytları `surrogateescape` ile çöz); aracın "değişen"/"listele" komutunun kapsamını kontrol et (izlenmeyen, yoksayılan). Kullanıcı değerini araca vermeden önce doğrula (`--baseline=-x` git seçeneği olurdu) |
+| Analist kararı bir sonraki `scan`'de Chroma'da LLM kararıyla eziliyordu | Doküman kimliği `repo_id:fingerprint`; `upsert` sonuncuyu yazıyor | Otomatik yazım, insan kararının üstüne `upsert` ile **yazmadan önce** mevcut kaydı denetlemeli (SKILL 5'in somut örneği); hem yazma hem yeniden kurma (`rebuild`) yolunu ele al |
+| `password = request.form["password"]` gibi kod `[REDACTED:SECRET]"password"]` olarak kesiliyordu | Ad bazlı desen değer kısmını da yutuyordu; secret'ı *okuyan* ifade secret'ın kendisi sanıldı | Maskele ama veri akışını bırak (SKILL 8): çağrı, indeks, öznitelik zinciri değer değildir. Aynı turda eksik tarafı da kapat (JSON/dict, `cfg["x"] = ...`, Basic auth) ve her desen için süre testi yaz |
+| Entegrasyon: iki paket aynı kavramı ayrı tanımladı (`_has_rule_files` + sabit / `has_rule_files`; `request.jobs` / `config.triage.jobs`) | Paralel paketler birbirini görmeden aynı ihtiyacı çözdü; ayrı ayrı incelenince ikisi de "temiz" | **Paralel paketleri birleştirirken tekrar ara:** aynı sabit/yardımcıyı iki yerde tanımlayan, aynı değeri iki yoldan okuyan yerleri `grep` ile bul ve tek tanıma indir (ayrı commit). Birleşim sonrası **tam** lint + test; metin çakışması yoksa bile anlamsal çakışma olabilir |
 
 ## PR #15 (2026-11-21) — tur 1: 2 bulgu, ikisi de düzeltildi
 

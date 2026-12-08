@@ -377,3 +377,43 @@ PR #1 (`full-review`) yalnızca Qodo'ya tüm kodu inceletmek için açılıp kap
   lint/test + pre-push (dogfood) + CI olarak kaldı (DECISIONS.md D11). Handoff (STATE/NEXT/DECISIONS/README) buna göre
   güncellendi (`docs/handoff-2026-12-06`); ürün kodu değişmedi.
 - Bekleyen sahip kararları değişmedi: D-P4, D-P5, D-P6.
+
+### 2026-12-08 — şef + alt ajanlar (orkestra) — B2 hata düzeltme turu, dört paket + entegrasyon (`fix/b2-bugs`)
+- Amaç: NEXT.md B2'deki (2026-11-30 kod incelemesi) düzeltilebilir bulgular. Sahibinin kararı bekleyen maddelere (D-P5, D-P6)
+  dokunulmadı. Dört paket ayrı worktree'lerde Sonnet 5.5 xhigh alt ajanlarıyla yapıldı, her biri bağımsız inceleme ajanından
+  geçti; sonra bir entegrasyon ajanı hepsini `origin/main` (`3166b85`) üstünde tek dalda birleştirdi.
+  - **A `fix/b2-config-cli`** (`6435b3a`, `5622a30`, `560c574`, `0d6f905`) — `ConfigError`/`AegisConfig.__repr__` API
+    anahtarını göstermiyor, doğrulama hataları reddedilen değeri yazmıyor, `llm_api_key`/`llm_base_url`/`config_warnings`
+    TOML'da yasak; `--jobs`/`--budget-usd`/`--budget-tokens`/`--lang` `aegis.toml` ile aynı modellerden geçiyor
+    (`apply_cli_overrides`, tek doğrulama yolu; negatif/NaN/inf bütçe ve `--jobs 0` exit 2); `scan.languages` bilinmeyen/boş
+    olamaz (`SUPPORTED_LANGUAGES`); `AEGIS_ALLOW_NETWORK` hata mesajı değeri yazmıyor.
+  - **B `fix/b2-detection`** (`820c9b3`, `d7d6391`, `0bd7702`) — adıyla verilen ve filtreye takılan dosya uyarı veriyor,
+    "hiç dosya taranmadı" uyarısı; `--changed-only`/`--baseline` NUL ayrımlı (`-z`) okuyor, ASCII olmayan ve izlenmeyen
+    dosyalar artık atlanmıyor, `--baseline` değeri doğrulanıyor; kural dosyası içermeyen `rules/` dizini yok sayılıyor
+    (Semgrep exit 7 ile tarama çöküyordu), `has_rule_files`.
+  - **C `fix/b2-app-persistence`** (`a262b0b`, `f2bd57b`, `ea2987c`, `e2faabb`) — açık `--rules` yolu yoksa/kural içermiyorsa
+    `ConfigError` (exit 2); bozuk audit kaydı önbellek kaçırması (çökme yok); `app/triage_batch.py`: scan ve triage'ın ortak
+    audit kaydı (`build_audit_record`) ve eşzamanlı triage adımı (`triage` komutunun yazdığı kayıtta `remediation` /
+    `severity_adjustment` eksikti) ve `triage` artık runtime bilgisi + geçmiş kararları da veriyor; `DecisionStore`
+    analist kararı LLM kararıyla ezilmiyor.
+  - **D `fix/b2-redact-prompt`** (`dadd676`, `1b59bfb`) — `redact()`: JSON/dict biçimli secret, `cfg["x"] = "..."`,
+    `Authorization: Basic` maskeleniyor; yalnızca secret *okuyan* kod (`password = request.form["password"]`) artık
+    kesilmiyor; BEGIN'i olup END'i olmayan PEM sonuna kadar maskeleniyor. Güvenilir prompt başlığındaki `rule_id` / `cwe` /
+    dosya yolu temizleniyor (kontrol karakteri, ayraç etiketi, 500 karakter); ayraç eşleşmesi büyük/küçük harf ve iç
+    boşluktan bağımsız ve doğrusal zamanlı.
+- **Entegrasyon (`fix/b2-bugs`, henüz push edilmedi, PR bekliyor):** A, B, C, D sırayla `--no-ff` birleştirildi. Tek çakışma:
+  `tests/integration/test_scan_pipeline.py` (B ve C ikisi de dosyanın sonuna test ekledi) — iki taraf da korundu. Ayrı
+  commit'lerle yinelenen tanımlar kaldırıldı: (a) C'nin `scan_pipeline._has_rule_files` / `_RULE_FILE_SUFFIXES` kopyası
+  silindi, B'nin `detection.semgrep.has_rule_files` tek tanım oldu (tek `*.yml`/`*.yaml` dosyasını da kabul ediyor,
+  `x.yml` adlı dizini saymıyor; `aegis.detection`'dan dışa aktarılıyor; açık `--rules` hatası ConfigError, varsayılan boş
+  `rules/` dizini yalnızca detector uyarısı — çift uyarı yok); (b) A'dan sonra `ScanRequest`/`TriageRequest`'teki
+  `jobs`/`budget_usd`/`budget_tokens`/`lang` ikinci, doğrulanmamış yol olduğu için silindi; `TriageRun` da `lang`/`jobs`/
+  `prompt_version` kopyalarını taşımıyor (`config.triage.*` okunuyor, `prompt_version` türetilmiş özellik),
+  `budget_from_config` tek yerde; (c) `cli.py` `--audit-dir` varsayılanları `DEFAULT_AUDIT_DIR` kullanıyor. Docs
+  (API/ARCHITECTURE/DATABASE/SECURITY) ve CHANGELOG `[Unreleased]` güncellendi. Karar kaydı: DECISIONS.md D12.
+- Doğrulama (son düzenlemeden sonra): `scripts/lint.sh` (ruff format/check, mypy --strict, import-linter 2/2) temiz;
+  `scripts/test.sh` **695 test** geçti (367 → 695), kapsama %95 (`domain`/`app` ≥ %85: `app/triage_pipeline.py` %89,
+  `domain/*` %100); dogfood (`aegis scan src --no-llm --fail-on high`) exit 0.
+- Düzeltilmeyenler NEXT.md B2'de kaldı: D-P5/D-P6 (onay gerekir), maliyet modeli, `index rebuild` disk dolu sınırı, büyük
+  refaktör. Yeni not: `index stats` / `index clear` `ConfigError`'ı yakalamıyor (traceback).
+
