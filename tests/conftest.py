@@ -10,6 +10,20 @@ from pathlib import Path
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def _scrub_inherited_git_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Remove every inherited `GIT_*` variable before a test runs.
+
+    Git exports `GIT_DIR` (and friends) to hooks, so the suite run by `scripts/hooks/pre-push`
+    inherits it. `GIT_DIR` overrides `git -C <dir>`: a test that builds a throwaway repository would
+    then init, commit and tag in the *real* one (branch moved, `core.bare` flipped, stray tag).
+    `compute_repo_id` and `--changed-only` also run git against test directories. One definition for
+    the whole suite; production code keeps git's normal semantics.
+    """
+    for name in [key for key in os.environ if key.startswith("GIT_")]:
+        monkeypatch.delenv(name)
+
+
 @pytest.fixture
 def chromadb_installed(monkeypatch: pytest.MonkeyPatch) -> None:
     """Stand-in for the optional `store` extra (ChromaDB) being importable.
