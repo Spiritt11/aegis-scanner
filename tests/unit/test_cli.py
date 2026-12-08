@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 from typer.testing import CliRunner
@@ -91,6 +92,19 @@ def test_cli_config_validate_and_show(tmp_path: Path) -> None:
     missing = tmp_path / "missing.toml"
     res_err = runner.invoke(app, ["config", "validate", "--config", str(missing)])
     assert res_err.exit_code == 2
+
+
+@pytest.mark.parametrize("field", ["llm_api_key", "provider"])
+def test_cli_config_error_does_not_echo_a_key_written_into_aegis_toml(
+    isolated_config_env: Path, field: str
+) -> None:
+    secret = "sk-test-leaked-1234567890abcdef"
+    cfg = isolated_config_env / "aegis.toml"
+    cfg.write_text(f'[triage]\n{field} = "{secret}"\n', encoding="utf-8")
+
+    res = runner.invoke(app, ["config", "validate", "--config", str(cfg)])
+    assert res.exit_code == 2
+    assert secret not in res.output
 
 
 def test_cli_rules_and_audit_prune(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -352,6 +366,150 @@ def test_cli_scan_forwards_exclude_tests(monkeypatch: pytest.MonkeyPatch) -> Non
     res_def = runner.invoke(app, ["scan", "src", "--no-llm", "--quiet"])
     assert res_def.exit_code == 0
     assert captured["exclude_tests"] is None
+
+
+def _capture_scan(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    """Replace `run_scan` with a stub that records the `(config, request)` the CLI built."""
+    captured: dict[str, Any] = {}
+
+    def _fake_run_scan(cfg: Any, req: Any, **kwargs: object) -> ScanResult:
+        captured["cfg"] = cfg
+        captured["req"] = req
+        return _sample_result()
+
+    monkeypatch.setattr("aegis.cli.run_scan", _fake_run_scan)
+    return captured
+
+
+def _effective_limits(captured: dict[str, Any]) -> tuple[float, int, int]:
+    """(usd, tokens, jobs) the scan pipeline would use: request value, else configured value."""
+    cfg, req = captured["cfg"], captured["req"]
+    usd = req.budget_usd if req.budget_usd is not None else cfg.budget.usd
+    tokens = req.budget_tokens if req.budget_tokens is not None else cfg.budget.tokens
+    jobs = req.jobs if req.jobs is not None else cfg.triage.jobs
+    return usd, tokens, jobs
+
+
+@pytest.mark.parametrize(
+    "flags",
+    [
+        pytest.param(["--budget-usd", "-1"], id="negative-usd"),
+        pytest.param(["--budget-usd", "-0.01"], id="slightly-negative-usd"),
+        pytest.param(["--budget-usd", "nan"], id="nan-usd"),
+        pytest.param(["--budget-usd", "inf"], id="inf-usd"),
+        pytest.param(["--budget-usd", "-inf"], id="minus-inf-usd"),
+        pytest.param(["--budget-tokens", "-5"], id="negative-tokens"),
+        pytest.param(["--jobs", "0"], id="jobs-zero"),
+        pytest.param(["--jobs", "-1"], id="jobs-negative"),
+        pytest.param(["--jobs", "33"], id="jobs-too-many"),
+    ],
+)
+def test_cli_scan_rejects_unusable_limits(
+    isolated_config_env: Path, monkeypatch: pytest.MonkeyPatch, flags: list[str]
+) -> None:
+    # `BudgetGuard` reads `max <= 0` as "no limit" and NaN fails every comparison, so a negative or
+    # NaN budget silently removed the cost cap; `--jobs` was clamped by `max(1, jobs)`.
+    captured = _capture_scan(monkeypatch)
+
+    res = runner.invoke(app, ["scan", "src", "--no-llm", "--quiet", *flags])
+
+    assert res.exit_code == 2
+    assert "Hata:" in res.output
+    assert not captured, "the scan must not start with an unusable limit"
+
+
+def test_cli_scan_applies_valid_limits_with_cli_over_toml_over_default(
+    isolated_config_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    captured = _capture_scan(monkeypatch)
+
+    assert runner.invoke(app, ["scan", "src", "--no-llm", "--quiet"]).exit_code == 0
+    assert _effective_limits(captured) == (0.25, 100_000, 2)  # built-in defaults
+
+    cfg_file = isolated_config_env / "aegis.toml"
+    cfg_file.write_text(
+        "[budget]\nusd = 1.5\ntokens = 2000\n[triage]\njobs = 3\n", encoding="utf-8"
+    )
+    assert runner.invoke(app, ["scan", "src", "--no-llm", "--quiet"]).exit_code == 0
+    assert _effective_limits(captured) == (1.5, 2000, 3)  # aegis.toml beats the defaults
+
+    res = runner.invoke(
+        app, ["scan", "src", "--no-llm", "--quiet", "--budget-usd", "0.5", "--jobs", "8"]
+    )
+    assert res.exit_code == 0
+    assert _effective_limits(captured) == (0.5, 2000, 8)  # a flag beats aegis.toml; others defer
+
+
+def test_cli_scan_accepts_zero_budget_meaning_unlimited(
+    isolated_config_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # `0` has always meant "no limit" (`BudgetGuard`); it is documented, not an error.
+    captured = _capture_scan(monkeypatch)
+
+    res = runner.invoke(
+        app, ["scan", "src", "--no-llm", "--quiet", "--budget-usd", "0", "--budget-tokens", "0"]
+    )
+
+    assert res.exit_code == 0
+    assert _effective_limits(captured)[:2] == (0.0, 0)
+
+
+@pytest.mark.parametrize("lang", ["fr", "TR", "", "turkish"])
+def test_cli_scan_rejects_unknown_lang(
+    isolated_config_env: Path, monkeypatch: pytest.MonkeyPatch, lang: str
+) -> None:
+    # `--lang` was a free string: anything but exactly "tr" silently meant English.
+    captured = _capture_scan(monkeypatch)
+
+    res = runner.invoke(app, ["scan", "src", "--no-llm", "--quiet", "--lang", lang])
+
+    assert res.exit_code == 2
+    assert "triage.lang" in res.output
+    assert not captured
+
+
+def test_cli_scan_lang_flag_beats_config(
+    isolated_config_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    captured = _capture_scan(monkeypatch)
+    (isolated_config_env / "aegis.toml").write_text('[triage]\nlang = "tr"\n', encoding="utf-8")
+
+    def _effective_lang() -> str:
+        return str(captured["req"].lang or captured["cfg"].triage.lang)
+
+    assert runner.invoke(app, ["scan", "src", "--no-llm", "--quiet"]).exit_code == 0
+    assert _effective_lang() == "tr"
+    assert runner.invoke(app, ["scan", "src", "--no-llm", "--quiet", "--lang", "en"]).exit_code == 0
+    assert _effective_lang() == "en"
+
+
+def test_cli_scan_with_unknown_configured_language_fails_instead_of_scanning_nothing(
+    isolated_config_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    captured = _capture_scan(monkeypatch)
+    (isolated_config_env / "aegis.toml").write_text(
+        '[scan]\nlanguages = ["pyhton"]\n', encoding="utf-8"
+    )
+
+    res = runner.invoke(app, ["scan", "src", "--no-llm", "--quiet"])
+
+    assert res.exit_code == 2
+    assert "scan.languages" in res.output
+    assert "python, javascript, typescript" in res.output
+    assert not captured
+
+
+def test_cli_triage_rejects_out_of_range_jobs(
+    isolated_config_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    called: list[object] = []
+    monkeypatch.setattr("aegis.cli.run_triage", lambda cfg, req: called.append(req))
+
+    res = runner.invoke(app, ["triage", "report.json", "--jobs", "0"])
+
+    assert res.exit_code == 2
+    assert "Hata:" in res.output
+    assert not called
 
 
 def test_resolve_targets_exclude_vendor(tmp_path: Path) -> None:
