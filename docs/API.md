@@ -39,8 +39,8 @@ aegis version                            # sürüm + araç sürümleri
 | `--no-llm` | bayrak | kapalı | LLM katmanını tamamen atla |
 | `--offline` | bayrak | kapalı | Tüm ağ çağrılarını kapat (`--no-llm`'i içerir) |
 | `--baseline` | git ref | — | Yalnızca bu ref'e göre yeni/değişen bulgular |
-| `--changed-only` | bayrak | kapalı | Yalnızca git'te değişmiş dosyalar |
-| `--rules` | yol | `rules/` | Semgrep kural dizini. Hedefte yoksa (ve ağ açıksa) `--config auto` + Aegis'in kendi kuralları çalışır; çevrimdışı modda zorunludur |
+| `--changed-only` | bayrak | kapalı | Yalnızca `HEAD`'e göre değişmiş dosyalar; izlenmeyen (ve `.gitignore`'da olmayan) yeni dosyalar ile ASCII olmayan adlı dosyalar dahil |
+| `--rules` | yol | `rules/` | Semgrep kural dosyası (`*.yml`/`*.yaml`) ya da kural dosyası içeren dizin. **Açıkça verilen yol yoksa ya da kural dosyası içermiyorsa tarama başlamaz (exit 2).** Verilmezse `scan.rules_dir` (`rules/`) denenir; o dizin hedefte yoksa ya da kural dosyası içermiyorsa (ör. ilgisiz bir kod paketi) kullanılmaz (varsa raporda uyarı olarak yazılır) ve (ağ açıksa) `--config auto` + Aegis'in kendi kuralları çalışır; çevrimdışı modda yerel kural zorunludur |
 | `--exclude-tests` / `--include-tests` | bayrak | `scan.exclude_tests` (`true`) | Dizin taramasında bulunan test dosyalarını hariç tut / dahil et. Açıkça verilen test dosyası/dizini her zaman taranır |
 | `--jobs` | int (1–32) | `triage.jobs` (`2`) | LLM eşzamanlılık üst sınırı; aralık dışı → exit 2 |
 | `--budget-usd` | float (>= 0) | `budget.usd` (`0.25`) | LLM maliyet bütçesi. **`0` = sınırsız** |
@@ -65,6 +65,13 @@ aegis version                            # sürüm + araç sürümleri
 `aegis.toml` ile **aynı** kurallardan geçer (CLI bayrağı > `aegis.toml` > varsayılan): `--jobs`
 1–32 dışındaysa, bütçe negatif / `NaN` / `inf` ise veya `--lang` `en`/`tr` değilse tarama başlamaz
 ve exit `2` döner.
+
+**Hedef çözümleme.** Adıyla verilen bir dosya bir filtreye takılırsa (desteklenmeyen uzantı,
+`scan.exclude` kalıbı, `--exclude-vendor`, `--changed-only` / `--baseline`; açıkça verilen test
+dosyaları zaten taranır) neden raporda uyarı olarak yazılır; bir dizinin içinde bulunan dosyalar
+gürültü olmasın diye sessizce elenir. Hedeflerden hiç dosya kalmazsa ek olarak "Hiçbir dosya
+taranmadı" uyarısı yazılır (çıkış kodu değişmez). `--baseline` değeri boş olamaz ve `-` ile
+başlayamaz (git seçeneği sayılırdı; exit 2).
 
 **Bütçe `0` = sınırsız.** `--budget-usd 0` / `--budget-tokens 0` (veya `budget.usd = 0` /
 `budget.tokens = 0`) "harcama yok" demek **değildir**: ilgili sınır hiç uygulanmaz (`BudgetGuard`).

@@ -113,12 +113,20 @@ src/aegis/
 │   └── audit.py           # JSONL audit log (karar önbelleği kaynağı)
 └── app/
     ├── scan_pipeline.py
-    └── triage_pipeline.py
+    ├── triage_pipeline.py
+    └── triage_batch.py    # scan ve triage'ın ortak adımı: eşzamanlı LLM triyajı + audit kaydı (`build_audit_record`)
 ```
 
 **Neden `app/` ile `domain/` ayrı:** CLI'ı test etmeden pipeline'ı test edebilmek için.
 Her pipeline fonksiyonu `(Config, ScanRequest) -> ScanResult` imzasına sahiptir; CLI yalnızca
 DTO dönüşümü ve çıktı yazımı yapar.
+
+**Tek doğrulama yolu:** `jobs`, bütçe ve triyaj dili `aegis.toml`, ortam değişkenleri ve CLI
+bayraklarından (`--jobs`, `--budget-*`, `--lang`) gelebilir; hepsi `config.py` içinde aynı pydantic
+modellerinden geçerek `AegisConfig`'te birleşir (`apply_cli_overrides`). `ScanRequest` /
+`TriageRequest` bu değerleri taşımaz; pipeline'lar yalnızca `config.triage.*` ve `config.budget.*`
+okur. Audit kaydı da tek yerde kurulur (`triage_batch.build_audit_record`), böylece `scan`, `triage`
+ve analist override'ı aynı alanları yazar.
 
 ---
 

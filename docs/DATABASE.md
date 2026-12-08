@@ -68,7 +68,7 @@ Tek koleksiyon + metadata filtreleme (ADR-0002). Çoklu koleksiyon v0.2'ye ertel
 
 | Alan | Tip | Örnek | Amaç |
 |---|---|---|---|
-| `id` (Chroma id) | string | `sha256:fingerprint` | Tekillik; aynı bulgu tekrar yazılmaz |
+| `id` (Chroma id) | string | `repo_id:fingerprint` | Tekillik; aynı bulgu tekrar yazılmaz. **Analist kararı (`model_id = "analyst"`) bir LLM kararıyla ezilmez**; analist kararı LLM kararlarının ve eski analist kararlarının yerine geçer (`aegis index rebuild` de bulgu başına en yeni analist kaydını seçer) |
 | `document` | string | `"SQL injection in db.py:51..."` | Embedding kaynağı (kural + kod bağlamı özeti) |
 | `embedding` | float[] | sağlayıcıya bağlı | Semantik arama |
 | `metadata.rule_id` | string | `python.lang.security.audit.sqli` | Filtre |
@@ -132,7 +132,7 @@ ChromaDB bir *arama indeksidir*, doğruluk kaynağı değil. Doğruluk kaynağı
 | Secret | `redact()` sonrası yazılır; ham prompt **yazılmaz**, `prompt_hash` yazılır |
 | Saklama | Varsayılan sınırsız; `aegis audit prune --before DATE` ile |
 | Amaç | "Bu karar neden verildi?" sorusunu aylar sonra yanıtlayabilmek |
-| Önbellek | `scan`, bulgu başına **en son** şema-geçerli LLM kaydını yeniden kullanır; yalnızca `true_positive`/`false_positive` ise ve `prompt_version` güncel triage prompt'u/politikası **ve dili** (`tr`/`en`) ile eşleşiyorsa. `prompt_version`, tam render edilmiş prompt'un (system + kullanıcı şablonu + JSON şeması + dil talimatı) ve politika etiketinin hash'idir; herhangi biri değişince eski kararlar otomatik olarak yeniden triyajlanır. ChromaDB kararları da `prompt_version` ile saklanır; "benzer geçmiş kararlar" yalnızca güncel sürümden (ve analist kararlarından) gelir; daha yeni bir `uncertain` eski bir onayı geçersiz kılar. Analist kayıtları hiçbir zaman otomatik yeniden kullanılmaz. |
+| Önbellek | `scan`, bulgu başına **en son** şema-geçerli LLM kaydını yeniden kullanır; yalnızca `true_positive`/`false_positive` ise ve `prompt_version` güncel triage prompt'u/politikası **ve dili** (`tr`/`en`) ile eşleşiyorsa. `prompt_version`, tam render edilmiş prompt'un (system + kullanıcı şablonu + JSON şeması + dil talimatı) ve politika etiketinin hash'idir; herhangi biri değişince eski kararlar otomatik olarak yeniden triyajlanır. ChromaDB kararları da `prompt_version` ile saklanır; "benzer geçmiş kararlar" yalnızca güncel sürümden (ve analist kararlarından) gelir; daha yeni bir `uncertain` eski bir onayı geçersiz kılar. Analist kayıtları hiçbir zaman otomatik yeniden kullanılmaz. Elle düzenlenmiş ya da bozuk bir kayıt (ör. `confidence: "high"` / `NaN`, bilinmeyen `severity_adjustment`, liste olmayan `evidence`) önbellek kaçırması sayılır: bulgu yeniden triyajlanır, tarama çökmez. `scan` ve `triage` aynı alanları yazar (`remediation` ve `severity_adjustment` dahil; tek kurucu `build_audit_record`). |
 
 ---
 
