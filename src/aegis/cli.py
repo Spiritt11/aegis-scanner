@@ -16,6 +16,7 @@ from aegis.detection import SemgrepRunner
 from aegis.domain.enums import FailOnThreshold, ReportFormat, Verdict
 from aegis.domain.errors import AegisError, ConfigError, ScannerError
 from aegis.persistence import AuditLog, DecisionStore
+from aegis.persistence.audit import DEFAULT_AUDIT_DIR
 from aegis.reporting import render_report
 
 app = typer.Typer(
@@ -287,9 +288,9 @@ def index_clear(
 @index_app.command("rebuild")
 def index_rebuild(
     config_file: Annotated[Path | None, typer.Option("--config")] = None,
-    audit_dir: Annotated[Path, typer.Option("--audit-dir", help="Audit log dizini.")] = Path(
-        ".aegis/audit"
-    ),
+    audit_dir: Annotated[
+        Path, typer.Option("--audit-dir", help="Audit log dizini.")
+    ] = DEFAULT_AUDIT_DIR,
 ) -> None:
     """Audit log'dan ChromaDB indeksini yeniden inşa et."""
     try:
@@ -319,9 +320,9 @@ def index_rebuild(
 @audit_app.command("prune")
 def audit_prune(
     before: Annotated[str, typer.Option("--before", help="YYYY-MM-DD öncesi dosyaları sil.")],
-    audit_dir: Annotated[Path, typer.Option("--audit-dir", help="Audit log dizini.")] = Path(
-        ".aegis/audit"
-    ),
+    audit_dir: Annotated[
+        Path, typer.Option("--audit-dir", help="Audit log dizini.")
+    ] = DEFAULT_AUDIT_DIR,
 ) -> None:
     """Belirtilen tarihten eski audit dosyalarını temizle."""
     try:
