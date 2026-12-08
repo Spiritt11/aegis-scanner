@@ -8,6 +8,16 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
+from aegis.domain.models import ANALYST_MODEL_ID
+
+DEFAULT_AUDIT_DIR = Path(".aegis/audit")
+"""Audit log directory, relative to the scanned project root."""
+
+
+def utc_now_iso() -> str:
+    """Current UTC time as ISO-8601 with a `Z` suffix: the timestamp format of audit records."""
+    return datetime.now(UTC).isoformat().replace("+00:00", "Z")
+
 
 @dataclass(frozen=True)
 class AuditRecord:
@@ -43,7 +53,7 @@ class AuditRecord:
 class AuditLog:
     """Append-only JSONL audit log manager under `.aegis/audit/`."""
 
-    def __init__(self, audit_dir: Path = Path(".aegis/audit")) -> None:
+    def __init__(self, audit_dir: Path = DEFAULT_AUDIT_DIR) -> None:
         self._dir = audit_dir
 
     @property
@@ -76,7 +86,8 @@ class AuditLog:
                     continue
                 try:
                     item = json.loads(line)
-                except json.JSONDecodeError:
+                except (json.JSONDecodeError, RecursionError):
+                    # A corrupt line, or one nested deeper than the parser allows, is skipped.
                     continue
                 if isinstance(item, dict):
                     records.append(item)
@@ -92,7 +103,7 @@ class AuditLog:
           (e.g. from a `--no-cache` rerun) invalidates an older confirmed one.
         - When `prompt_version` is given, records produced under another triage prompt/policy
           (including legacy records without the field) are ignored.
-        - Analyst overrides (`model_id == "analyst"`) are intentionally excluded from
+        - Analyst overrides (`model_id == ANALYST_MODEL_ID`) are intentionally excluded from
           automatic cache reuse so a repository-committed `.aegis/audit` file cannot
           silently suppress high/critical findings.
         """
@@ -101,7 +112,7 @@ class AuditLog:
             if not rec.get("schema_ok"):
                 continue
             rec_model = rec.get("model_id")
-            if rec_model == "analyst":
+            if rec_model == ANALYST_MODEL_ID:
                 continue
             if model_id is not None and rec_model != model_id:
                 continue

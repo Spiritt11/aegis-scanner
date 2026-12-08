@@ -486,3 +486,149 @@ def test_code_package_named_rules_does_not_abort_the_scan(
 
     assert configs[0] == "auto"
     assert any("'rules' içinde .yml/.yaml kural dosyası yok" in w for w in result.warnings)
+
+
+class _RulesRecordingSemgrep(_FakeSemgrep):
+    """Fake backend that remembers whether (and with which rules) it was asked to scan."""
+
+    def __init__(self, payload: dict[str, Any]) -> None:
+        super().__init__(payload)
+        self.scans: list[Path | None] = []
+
+    def scan(
+        self,
+        files: list[Path],
+        *,
+        rules_dir: Path | None = None,
+        timeout_sec: int = 120,
+        root: Path | None = None,
+    ) -> dict[str, Any]:
+        self.scans.append(rules_dir)
+        return super().scan(files, rules_dir=rules_dir, timeout_sec=timeout_sec, root=root)
+
+
+def _no_llm_scan(root: Path, backend: _RulesRecordingSemgrep, rules: Path | None) -> Any:
+    return run_scan(
+        AegisConfig(),
+        ScanRequest(targets=["app"], workspace_root=root, no_llm=True, rules_dir=rules),
+        backend=backend,
+        scanned_at="2026-11-14T00:00:00Z",
+    )
+
+
+def test_explicit_rules_dir_that_does_not_exist_is_a_config_error(tmp_path: Path) -> None:
+    # A mistyped `--rules ./myrules` used to fall through to registry/bundled rules (network on)
+    # or to a misleading "offline needs rules" error, without ever naming the bad path.
+    from aegis.domain.errors import ConfigError
+
+    root = _setup_sample_workspace(tmp_path)
+    backend = _RulesRecordingSemgrep({"results": [], "errors": []})
+    typo = root / "myrules"
+
+    with pytest.raises(ConfigError, match="myrules") as excinfo:
+        _no_llm_scan(root, backend, typo)
+
+    assert excinfo.value.exit_code == 2
+    assert backend.scans == []  # nothing was scanned with other rules
+
+
+def test_explicit_rules_dir_without_rule_files_is_a_config_error(tmp_path: Path) -> None:
+    from aegis.domain.errors import ConfigError
+
+    root = _setup_sample_workspace(tmp_path)
+    empty = root / "emptyrules"
+    empty.mkdir()
+    (empty / "README.md").write_text("not a rule\n", encoding="utf-8")
+    backend = _RulesRecordingSemgrep({"results": [], "errors": []})
+
+    with pytest.raises(ConfigError, match="emptyrules"):
+        _no_llm_scan(root, backend, empty)
+    assert backend.scans == []
+
+
+def test_explicit_rules_dir_with_rule_files_is_passed_to_the_detector(tmp_path: Path) -> None:
+    root = _setup_sample_workspace(tmp_path)
+    rules = root / "myrules" / "nested"
+    rules.mkdir(parents=True)
+    (rules / "r.yaml").write_text("rules: []\n", encoding="utf-8")
+    backend = _RulesRecordingSemgrep({"results": [], "errors": []})
+
+    _no_llm_scan(root, backend, root / "myrules")
+
+    assert backend.scans == [root / "myrules"]
+
+
+def test_default_rules_dir_stays_optional(tmp_path: Path) -> None:
+    # Only a directory the user named explicitly must exist; the configured default is optional.
+    root = _setup_sample_workspace(tmp_path)
+    backend = _RulesRecordingSemgrep({"results": [], "errors": []})
+    _no_llm_scan(root, backend, None)
+    assert backend.scans == [None]
+
+    (root / "rules").mkdir()
+    _no_llm_scan(root, backend, None)
+    assert backend.scans == [None, root / "rules"]
+
+
+@pytest.mark.parametrize(
+    "corruption",
+    [
+        {"confidence": "high"},
+        {"confidence": float("nan")},
+        {"confidence": float("inf")},
+        {"confidence": 7},
+        {"severity_adjustment": "bogus"},
+        {"evidence": 5},
+    ],
+    ids=["str-confidence", "nan", "inf", "above-1", "bad-adjustment", "bad-evidence"],
+)
+def test_corrupt_audit_record_is_a_cache_miss_not_a_crash(
+    tmp_path: Path, corruption: dict[str, Any]
+) -> None:
+    root = _setup_sample_workspace(tmp_path)
+    raw = json.loads(
+        Path("tests/fixtures/semgrep/sample_findings.json").read_text(encoding="utf-8")
+    )
+    verdict = json.dumps(
+        {
+            "verdict": "true_positive",
+            "confidence": 0.9,
+            "severity_adjustment": "keep",
+            "rationale": "Fresh triage",
+            "evidence": [{"file": "app/db.py", "lines": "1", "kind": "source"}],
+        }
+    )
+    audit = AuditLog(root / ".aegis" / "audit")
+    store = DecisionStore(root / ".aegis" / "chroma", enabled=False)
+    run_scan(
+        AegisConfig(),
+        ScanRequest(targets=["app"], workspace_root=root),
+        backend=_FakeSemgrep(raw),
+        llm_client=_FakeLLM([verdict, verdict]),
+        store=store,
+        audit_log=audit,
+    )
+
+    # Damage every cached record the way a hand edit or a partial write could.
+    audit_file = sorted((root / ".aegis" / "audit").glob("*.jsonl"))[0]
+    damaged = []
+    for line in audit_file.read_text(encoding="utf-8").splitlines():
+        damaged.append(json.dumps({**json.loads(line), **corruption}))
+    audit_file.write_text("\n".join(damaged) + "\n", encoding="utf-8")
+
+    progress: list[str] = []
+    res = run_scan(
+        AegisConfig(),
+        ScanRequest(targets=["app"], workspace_root=root),
+        backend=_FakeSemgrep(raw),
+        llm_client=_FakeLLM([verdict, verdict]),
+        store=store,
+        audit_log=audit,
+        on_progress=progress.append,
+    )
+
+    assert res.run.budget.tokens_used > 0  # triaged again instead of trusting the bad records
+    assert not any("Önbellekten" in m for m in progress)
+    assert all(f.triage.status is TriageStatus.TRIAGED for f in res.findings)
+    assert all(f.triage.rationale.endswith("Fresh triage") for f in res.findings)
+    assert all(f.triage.confidence == 0.9 for f in res.findings)

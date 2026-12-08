@@ -210,3 +210,68 @@ def test_markdown_lists_informational_findings_outside_the_priority_table() -> N
     assert "py.compat" not in priority
     assert "<summary>Bilgilendirme (1)</summary>" in md
     assert "`py.compat` @ `app.py:1`" in md
+
+
+def test_audit_iter_records_skips_corrupt_and_too_deeply_nested_lines(tmp_path: Path) -> None:
+    # `json.loads` raises RecursionError (not JSONDecodeError) for a line nested too deeply.
+    audit_dir = tmp_path / "audit"
+    audit_dir.mkdir()
+    lines = ['{"fingerprint": "fp-1"}', "[" * 100_000, "not json", '{"fingerprint": "fp-2"}']
+    (audit_dir / "2026-12-01.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    records = AuditLog(audit_dir).iter_records()
+
+    assert [r["fingerprint"] for r in records] == ["fp-1", "fp-2"]
+
+
+_VALID_CACHED = {"verdict": "true_positive", "confidence": 0.9, "model_id": "m"}
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        {"verdict": None},
+        {"verdict": "maybe"},
+        {"confidence": "high"},
+        {"confidence": True},
+        {"confidence": float("nan")},
+        {"confidence": float("inf")},
+        {"confidence": -0.1},
+        {"confidence": 1.5},
+        {"confidence": 10**400},
+        {"severity_adjustment": "bogus"},
+        {"evidence": 5},
+    ],
+)
+def test_verdict_from_cache_rejects_invalid_records_with_value_error(
+    override: dict[str, object],
+) -> None:
+    from aegis.app.scan_pipeline import _verdict_from_cache
+
+    with pytest.raises(ValueError):
+        _verdict_from_cache({**_VALID_CACHED, **override})
+
+
+@pytest.mark.parametrize("confidence", [None, 0, 0.0, 0.5, 1, 1.0])
+def test_verdict_from_cache_accepts_confidence_within_unit_interval(
+    confidence: float | None,
+) -> None:
+    from aegis.app.scan_pipeline import _verdict_from_cache
+
+    verdict = _verdict_from_cache({**_VALID_CACHED, "confidence": confidence})
+
+    assert verdict.verdict is Verdict.TRUE_POSITIVE
+    assert verdict.confidence == confidence
+
+
+def test_utc_now_iso_is_a_utc_timestamp_with_z_suffix() -> None:
+    from datetime import datetime
+
+    from aegis.persistence.audit import DEFAULT_AUDIT_DIR, utc_now_iso
+
+    stamp = utc_now_iso()
+
+    assert stamp.endswith("Z") and "+" not in stamp
+    offset = datetime.fromisoformat(stamp).utcoffset()
+    assert offset is not None and offset.total_seconds() == 0
+    assert AuditLog().audit_dir == DEFAULT_AUDIT_DIR == Path(".aegis/audit")

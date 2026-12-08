@@ -27,41 +27,101 @@ def _import_chromadb() -> Any:
     return chromadb
 
 
+def _document_id(repo_id: str, fingerprint: str) -> str:
+    """Chroma id of a decision: scoped by repository so identical fingerprints never collide."""
+    return f"{repo_id}:{fingerprint}" if repo_id else fingerprint
+
+
+def _outranks(candidate: dict[str, Any], existing: dict[str, Any]) -> bool:
+    """Whether `candidate` is an analyst decision and `existing` (same id) is not.
+
+    A human verdict is the one thing an LLM verdict for the same finding must never replace,
+    in either direction of time: not in a later scan and not in an index rebuilt from the audit.
+    """
+    return candidate.get("model_id") == ANALYST_MODEL_ID and (
+        existing.get("model_id") != ANALYST_MODEL_ID
+    )
+
+
 def _audit_index_entries(
     records: list[dict[str, Any]],
 ) -> dict[str, tuple[str, dict[str, Any]]]:
-    """Map document id to `(document, metadata)`: the newest indexable audit record per id."""
+    """Map document id to `(document, metadata)`: the newest indexable audit record per id.
+
+    An analyst record wins over any LLM record for the same id, however old it is.
+    """
     entries: dict[str, tuple[str, dict[str, Any]]] = {}
-    for rec in reversed(records):
+    for rec in reversed(records):  # newest first
         fp = str(rec.get("fingerprint", ""))
         verdict = rec.get("verdict")
         repo_id = str(rec.get("repo_id", ""))
-        doc_id = f"{repo_id}:{fp}" if repo_id else fp
-        if not fp or doc_id in entries or not verdict:
+        if not fp or not verdict:
             continue
         document = (
             f"[{rec.get('rule_id', '')}] {rec.get('file_path', '')} "
             f"-> {verdict}: {rec.get('rationale', '')}"
         )
-        entries[doc_id] = (
-            document,
-            {
-                "rule_id": str(rec.get("rule_id", "")),
-                "cwe": str(rec.get("cwe") or ""),
-                "severity": str(rec.get("severity", "medium")),
-                "file_path": str(rec.get("file_path", "")),
-                "language": str(rec.get("language", "unknown")),
-                "verdict": str(verdict),
-                "confidence": float(rec.get("confidence") or 0.0),
-                "repo_id": str(rec.get("repo_id", "")),
-                "schema_version": _SCHEMA_VERSION,
-                "created_at": str(rec.get("ts", "")),
-                "model_id": str(rec.get("model_id") or ""),
-                "semgrep_version": str(rec.get("semgrep_version", "")),
-                "prompt_version": str(rec.get("prompt_version") or ""),
-            },
-        )
+        metadata = {
+            "rule_id": str(rec.get("rule_id", "")),
+            "cwe": str(rec.get("cwe") or ""),
+            "severity": str(rec.get("severity", "medium")),
+            "file_path": str(rec.get("file_path", "")),
+            "language": str(rec.get("language", "unknown")),
+            "verdict": str(verdict),
+            "confidence": float(rec.get("confidence") or 0.0),
+            "repo_id": repo_id,
+            "schema_version": _SCHEMA_VERSION,
+            "created_at": str(rec.get("ts", "")),
+            "model_id": str(rec.get("model_id") or ""),
+            "semgrep_version": str(rec.get("semgrep_version", "")),
+            "prompt_version": str(rec.get("prompt_version") or ""),
+        }
+        doc_id = _document_id(repo_id, fp)
+        existing = entries.get(doc_id)
+        if existing is None or _outranks(metadata, existing[1]):
+            entries[doc_id] = (document, metadata)
     return entries
+
+
+def _finding_entry(finding: Finding, prompt_version: str) -> tuple[str, str, dict[str, Any]]:
+    """`(id, document, metadata)` of a triaged finding."""
+    verdict = finding.triage.verdict
+    assert verdict is not None
+    document = (
+        f"[{finding.rule_id}] {finding.location.file}:{finding.location.start_line} "
+        f"-> {verdict.value}: {finding.triage.rationale}"
+    )
+    metadata = {
+        "rule_id": finding.rule_id,
+        "cwe": finding.cwe or "",
+        "severity": finding.severity.value,
+        "file_path": finding.location.file,
+        "language": finding.language,
+        "verdict": verdict.value,
+        "confidence": float(finding.triage.confidence or 0.0),
+        "repo_id": finding.metadata.repo_id,
+        "schema_version": _SCHEMA_VERSION,
+        "created_at": finding.metadata.scanned_at,
+        "model_id": finding.triage.model_id or "",
+        "semgrep_version": finding.metadata.semgrep_version,
+        "prompt_version": prompt_version,
+    }
+    return _document_id(finding.metadata.repo_id, finding.fingerprint), document, metadata
+
+
+def _drop_overwrites_of_analyst_decisions(
+    collection: Any, entries: dict[str, tuple[str, dict[str, Any]]]
+) -> None:
+    """Remove the non-analyst `entries` whose id already holds an analyst decision in the index."""
+    candidate_ids = [
+        i for i, (_, meta) in entries.items() if meta.get("model_id") != ANALYST_MODEL_ID
+    ]
+    if not candidate_ids:
+        return
+    stored = collection.get(ids=candidate_ids, include=["metadatas"])
+    for doc_id, meta in zip(stored.get("ids") or [], stored.get("metadatas") or [], strict=False):
+        if isinstance(meta, dict) and meta.get("model_id") == ANALYST_MODEL_ID:
+            entries.pop(doc_id, None)
 
 
 class DecisionStore:
@@ -146,10 +206,11 @@ class DecisionStore:
         return [str(d) for d in docs[0] if d]
 
     def upsert_findings(self, findings: list[Finding], *, prompt_version: str = "") -> int:
-        """Persist triaged findings in a single batch upsert.
+        """Persist triaged findings in a single batch upsert; returns how many were written.
 
         `prompt_version` is recorded for LLM decisions so similarity queries can ignore
-        decisions made under an older triage prompt/policy.
+        decisions made under an older triage prompt/policy. A decision an analyst already made
+        for the same finding is kept: an LLM verdict (e.g. from a later scan) does not replace it.
         """
         if not self._enabled:
             return 0
@@ -167,40 +228,24 @@ class DecisionStore:
 
         deduped: dict[str, tuple[str, dict[str, Any]]] = {}
         for f in triaged:
-            assert f.triage.verdict is not None
-            doc = (
-                f"[{f.rule_id}] {f.location.file}:{f.location.start_line} "
-                f"-> {f.triage.verdict.value}: {f.triage.rationale}"
-            )
-            meta = {
-                "rule_id": f.rule_id,
-                "cwe": f.cwe or "",
-                "severity": f.severity.value,
-                "file_path": f.location.file,
-                "language": f.language,
-                "verdict": f.triage.verdict.value,
-                "confidence": float(f.triage.confidence or 0.0),
-                "repo_id": f.metadata.repo_id,
-                "schema_version": _SCHEMA_VERSION,
-                "created_at": f.metadata.scanned_at,
-                "model_id": f.triage.model_id or "",
-                "semgrep_version": f.metadata.semgrep_version,
-                "prompt_version": prompt_version,
-            }
-            doc_id = (
-                f"{f.metadata.repo_id}:{f.fingerprint}" if f.metadata.repo_id else f.fingerprint
-            )
-            deduped[doc_id] = (doc, meta)
-
-        ids = list(deduped.keys())
-        documents = [pair[0] for pair in deduped.values()]
-        metadatas = [pair[1] for pair in deduped.values()]
+            doc_id, doc, meta = _finding_entry(f, prompt_version)
+            existing = deduped.get(doc_id)
+            # Later findings replace earlier ones, but an LLM verdict never replaces an analyst's.
+            if existing is None or not _outranks(existing[1], meta):
+                deduped[doc_id] = (doc, meta)
 
         try:
-            collection.upsert(ids=ids, documents=documents, metadatas=metadatas)
+            _drop_overwrites_of_analyst_decisions(collection, deduped)
+            if not deduped:
+                return 0
+            collection.upsert(
+                ids=list(deduped),
+                documents=[pair[0] for pair in deduped.values()],
+                metadatas=[pair[1] for pair in deduped.values()],
+            )
         except Exception as exc:
             raise EnrichmentError(f"ChromaDB yazımı başarısız ({self._path}): {exc}") from exc
-        return len(ids)
+        return len(deduped)
 
     def clear(self) -> None:
         """Remove local ChromaDB directory (audit log is preserved).

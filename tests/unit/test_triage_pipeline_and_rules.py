@@ -368,3 +368,249 @@ def test_report_loader_accepts_only_the_exact_exposure_value(tmp_path: Path, val
             finding["exposure"] = value
     report_path.write_text(json.dumps(data), encoding="utf-8")
     assert all(f.exposure is None for f in _load_scan_result(report_path).findings)
+
+
+# --- One audit record for scan, triage and analyst overrides -----------------------------------
+class _ScriptedLLM:
+    """Compliant fake LLM that always answers `true_positive` with the given extra fields."""
+
+    model_id = "fake-gpt-4o-mini"
+
+    def __init__(self) -> None:
+        self.prompts: list[str] = []
+
+    async def complete_json(
+        self, system: str, user: str, schema: dict[str, Any], max_tokens: int = 1500
+    ) -> LLMResult:
+        self.prompts.append(user)
+        payload = json.dumps(
+            {
+                "verdict": "true_positive",
+                "confidence": 0.88,
+                "severity_adjustment": "raise",
+                "rationale": "Confirmed via triage pipeline.",
+                "evidence": [{"file": "app/db.py", "lines": "1", "kind": "source"}],
+                "remediation": "Use ast.literal_eval",
+            }
+        )
+        return LLMResult(raw_text=_cite_prompt_file(payload, user), tokens_used=100, cost_usd=0.0)
+
+
+class _StubStore(DecisionStore):
+    """Disabled-store stand-in whose similarity lookup is scripted."""
+
+    def __init__(self, similar: list[str] | None = None, error: Exception | None = None) -> None:
+        super().__init__(Path("unused"), enabled=False)
+        self.queries: list[tuple[str, str | None]] = []
+        self._similar = similar or []
+        self._error = error
+
+    def query_similar(
+        self,
+        summary_text: str,
+        *,
+        repo_id: str,
+        n_results: int = 5,
+        prompt_version: str | None = None,
+    ) -> list[str]:
+        self.queries.append((repo_id, prompt_version))
+        if self._error is not None:
+            raise self._error
+        return list(self._similar)
+
+
+def _triage_whole_report(
+    tmp_path: Path, llm: _ScriptedLLM, store: DecisionStore | None = None
+) -> Any:
+    return run_triage(
+        AegisConfig(),
+        TriageRequest(report_path=_write_initial_report(tmp_path), workspace_root=tmp_path),
+        llm_client=llm,
+        store=store or DecisionStore(tmp_path / ".aegis" / "chroma", enabled=False),
+        audit_log=AuditLog(tmp_path / ".aegis" / "audit"),
+    )
+
+
+def test_triage_writes_remediation_and_severity_adjustment_to_the_audit_log(
+    tmp_path: Path,
+) -> None:
+    _triage_whole_report(tmp_path, _ScriptedLLM())
+
+    records = AuditLog(tmp_path / ".aegis" / "audit").iter_records()
+
+    assert len(records) == 2
+    assert {r["remediation"] for r in records} == {"Use ast.literal_eval"}
+    assert {r["severity_adjustment"] for r in records} == {"raise"}
+
+
+def test_scan_reuses_a_verdict_written_by_triage_with_remediation_and_adjustment(
+    tmp_path: Path,
+) -> None:
+    # `aegis triage` used to write a thinner audit record than `aegis scan`; the next scan then
+    # served the verdict from the cache without its advice and severity adjustment.
+    from aegis.domain.enums import SeverityAdjustment
+
+    _triage_whole_report(tmp_path, _ScriptedLLM())
+
+    rescan = run_scan(
+        AegisConfig(),
+        ScanRequest(targets=["app"], workspace_root=tmp_path),
+        backend=_FakeSemgrep(),
+        llm_client=_ScriptedLLM(),
+        store=DecisionStore(tmp_path / ".aegis" / "chroma", enabled=False),
+        audit_log=AuditLog(tmp_path / ".aegis" / "audit"),
+        scanned_at="2026-11-14T00:00:00Z",
+    )
+
+    assert rescan.run.budget.tokens_used == 0  # both findings came from the cache
+    for finding in rescan.findings:
+        assert finding.triage.remediation == "Use ast.literal_eval"
+        assert finding.triage.severity_adjustment is SeverityAdjustment.RAISE
+
+
+def test_analyst_override_audit_record_is_complete(tmp_path: Path) -> None:
+    report_path = _write_initial_report(tmp_path)
+    target = json.loads(report_path.read_text(encoding="utf-8"))["findings"][0]
+    audit = AuditLog(tmp_path / ".aegis" / "audit")
+
+    run_triage(
+        AegisConfig(),
+        TriageRequest(
+            report_path=report_path,
+            workspace_root=tmp_path,
+            fingerprint=target["fingerprint"],
+            verdict=Verdict.FALSE_POSITIVE,
+            rationale="Verified safe in middleware",
+        ),
+        store=DecisionStore(tmp_path / ".aegis" / "chroma", enabled=False),
+        audit_log=audit,
+    )
+
+    (record,) = audit.iter_records()
+    assert record["event"] == "analyst_override"
+    assert record["model_id"] == "analyst"
+    assert record["verdict"] == "false_positive"
+    assert record["confidence"] == 1.0
+    assert record["rationale"] == "Verified safe in middleware"
+    assert record["severity_adjustment"] == "keep"
+    assert record["prompt_hash"] == "manual"
+    assert record["repo_id"] == target["metadata"]["repo_id"]
+    assert record["file_path"] == target["location"]["file"]
+    assert record["ts"].endswith("Z")
+
+
+def test_triage_prompt_includes_runtime_info_and_similar_decisions(tmp_path: Path) -> None:
+    # `aegis scan` gave the LLM the project runtime and past decisions; `aegis triage` did not.
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\nname = "demo"\nrequires-python = ">=3.10"\n', encoding="utf-8"
+    )
+    store = _StubStore(similar=["[py.sqli] app/db.py -> false_positive: sanitized upstream"])
+    llm = _ScriptedLLM()
+
+    _triage_whole_report(tmp_path, llm, store)
+
+    assert len(llm.prompts) == 2
+    for prompt in llm.prompts:
+        assert "project_runtime: requires-python=>=3.10" in prompt
+        assert "sanitized upstream" in prompt
+    assert {repo_id for repo_id, _ in store.queries} == {
+        json.loads((tmp_path / "report.json").read_text(encoding="utf-8"))["findings"][0][
+            "metadata"
+        ]["repo_id"]
+    }
+
+
+def test_triage_similarity_lookup_failure_warns_once_and_still_triages(tmp_path: Path) -> None:
+    from aegis.domain.errors import EnrichmentError
+
+    store = _StubStore(error=EnrichmentError("ChromaDB kurulu değil"))
+
+    result = _triage_whole_report(tmp_path, _ScriptedLLM(), store)
+
+    assert all(f.triage.status is TriageStatus.TRIAGED for f in result.findings)
+    skipped = [w for w in result.warnings if w.startswith("ChromaDB sorgusu atlandı")]
+    assert skipped == ["ChromaDB sorgusu atlandı: ChromaDB kurulu değil"]
+
+
+def test_triage_without_repo_id_skips_the_repo_scoped_lookup(tmp_path: Path) -> None:
+    # The store refuses an empty `repo_id`; a hand-edited report must not crash `aegis triage`.
+    report_path = _write_initial_report(tmp_path)
+    data = json.loads(report_path.read_text(encoding="utf-8"))
+    for finding in data["findings"]:
+        finding["metadata"]["repo_id"] = ""
+    report_path.write_text(json.dumps(data), encoding="utf-8")
+    store = _StubStore(similar=["must not be used"])
+    llm = _ScriptedLLM()
+
+    result = run_triage(
+        AegisConfig(),
+        TriageRequest(report_path=report_path, workspace_root=tmp_path),
+        llm_client=llm,
+        store=store,
+        audit_log=AuditLog(tmp_path / ".aegis" / "audit"),
+    )
+
+    assert store.queries == []
+    assert all(f.triage.status is TriageStatus.TRIAGED for f in result.findings)
+    assert not any("must not be used" in p for p in llm.prompts)
+
+
+class _MemoryCollection:
+    """In-memory stand-in for the Chroma collection (id -> metadata)."""
+
+    def __init__(self) -> None:
+        self.metadata: dict[str, dict[str, Any]] = {}
+
+    def count(self) -> int:
+        return len(self.metadata)
+
+    def upsert(self, *, ids: list[str], documents: list[str], metadatas: list[Any]) -> None:
+        self.metadata.update(dict(zip(ids, metadatas, strict=True)))
+
+    def get(self, *, ids: list[str], include: list[str] | None = None) -> dict[str, Any]:
+        found = [i for i in ids if i in self.metadata]
+        return {"ids": found, "metadatas": [self.metadata[i] for i in found]}
+
+    def query(self, **kwargs: Any) -> dict[str, Any]:
+        return {"documents": [[]]}
+
+
+def test_a_later_llm_scan_does_not_overwrite_the_analyst_decision_in_the_index(
+    tmp_path: Path,
+) -> None:
+    report_path = _write_initial_report(tmp_path)
+    target = json.loads(report_path.read_text(encoding="utf-8"))["findings"][0]
+    collection = _MemoryCollection()
+    store = DecisionStore(tmp_path / ".aegis" / "chroma", enabled=True)
+    store._collection = collection
+    audit = AuditLog(tmp_path / ".aegis" / "audit")
+    doc_id = f"{target['metadata']['repo_id']}:{target['fingerprint']}"
+
+    run_triage(
+        AegisConfig(),
+        TriageRequest(
+            report_path=report_path,
+            workspace_root=tmp_path,
+            fingerprint=target["fingerprint"],
+            verdict=Verdict.FALSE_POSITIVE,
+            rationale="Verified safe in middleware",
+        ),
+        store=store,
+        audit_log=audit,
+    )
+    assert collection.metadata[doc_id]["model_id"] == "analyst"
+
+    run_scan(  # the LLM triages the same finding and calls `upsert_findings` for it
+        AegisConfig(),
+        ScanRequest(targets=["app"], workspace_root=tmp_path),
+        backend=_FakeSemgrep(),
+        llm_client=_ScriptedLLM(),
+        store=store,
+        audit_log=audit,
+        scanned_at="2026-11-14T00:00:00Z",
+    )
+
+    assert collection.metadata[doc_id]["model_id"] == "analyst"
+    assert collection.metadata[doc_id]["verdict"] == "false_positive"
+    other = {k: v for k, v in collection.metadata.items() if k != doc_id}
+    assert other and all(m["model_id"] == "fake-gpt-4o-mini" for m in other.values())

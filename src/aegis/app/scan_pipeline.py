@@ -3,15 +3,16 @@
 from __future__ import annotations
 
 import asyncio
+import math
 import os
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from aegis import __version__
+from aegis.app.triage_batch import TriageRun, triage_and_record
 from aegis.config import AegisConfig
 from aegis.detection import (
     DetectionBackend,
@@ -28,7 +29,7 @@ from aegis.domain.enums import (
     TriageStatus,
     Verdict,
 )
-from aegis.domain.errors import EnrichmentError, ScannerError
+from aegis.domain.errors import ConfigError, EnrichmentError, ScannerError
 from aegis.domain.models import (
     Evidence,
     Finding,
@@ -37,16 +38,9 @@ from aegis.domain.models import (
     ScanSummary,
     TriageVerdict,
 )
-from aegis.enrich import (
-    BudgetGuard,
-    LLMClient,
-    build_llm_client,
-    extract_context,
-    extract_project_runtime_info,
-    triage_finding,
-    triage_prompt_version,
-)
-from aegis.persistence import AuditLog, AuditRecord, DecisionStore
+from aegis.enrich import BudgetGuard, LLMClient, build_llm_client, triage_prompt_version
+from aegis.persistence import AuditLog, DecisionStore
+from aegis.persistence.audit import DEFAULT_AUDIT_DIR, utc_now_iso
 
 
 @dataclass(frozen=True)
@@ -104,6 +98,34 @@ def _build_summary(findings: list[Finding]) -> ScanSummary:
     return ScanSummary(total=len(findings), by_severity=by_sev, by_verdict=by_verdict)
 
 
+_RULE_FILE_SUFFIXES = frozenset({".yml", ".yaml"})
+
+
+def _has_rule_files(path: Path) -> bool:
+    """Whether `path` is a Semgrep rule file or a directory holding at least one."""
+    if path.is_file():
+        return path.suffix in _RULE_FILE_SUFFIXES
+    return any(p.is_file() and p.suffix in _RULE_FILE_SUFFIXES for p in path.rglob("*"))
+
+
+def _resolve_rules_dir(explicit: Path | None, default: Path) -> Path | None:
+    """Rules directory for the detector; `None` lets the detector pick registry/bundled rules.
+
+    A path the user named with `--rules` must be usable: quietly scanning with other rules (or
+    with none) would report a clean result for a rule set the user never asked for. Only the
+    configured default directory is optional.
+    """
+    if explicit is None:
+        return default if default.exists() else None
+    if not explicit.exists():
+        raise ConfigError(f"`--rules` dizini bulunamadı: {explicit}")
+    if not _has_rule_files(explicit):
+        raise ConfigError(
+            f"`--rules` yolunda Semgrep kural dosyası (*.yml, *.yaml) yok: {explicit}"
+        )
+    return explicit
+
+
 def _root_prefixes(root: Path) -> tuple[str, ...]:
     """`root` as Semgrep may print it (given and resolved form), with a trailing separator."""
     forms = {str(root).rstrip(os.sep), str(root.resolve()).rstrip(os.sep)}
@@ -119,12 +141,31 @@ def _relativize(message: str, prefixes: tuple[str, ...]) -> str:
     return message
 
 
+def _cached_confidence(raw: object) -> float | None:
+    """Confidence of a cached verdict: absent, or a finite number in [0, 1]."""
+    if raw is None:
+        return None
+    if isinstance(raw, bool) or not isinstance(raw, int | float):
+        raise ValueError(f"cached confidence is not a number: {raw!r}")
+    try:
+        value = float(raw)
+    except OverflowError as exc:  # an integer too large for a float
+        raise ValueError("cached confidence is out of range") from exc
+    if not math.isfinite(value) or not 0.0 <= value <= 1.0:
+        raise ValueError(f"cached confidence is not within [0, 1]: {value!r}")
+    return value
+
+
 def _verdict_from_cache(rec: dict[str, Any]) -> TriageVerdict:
-    verdict_str = str(rec["verdict"])
-    conf_val = rec.get("confidence")
+    """Rebuild a cached verdict from an audit record.
+
+    The audit file is plain text a user (or a repository) can edit, so every field is validated;
+    a record that is not a valid verdict raises `ValueError` (callers treat it as a cache miss).
+    """
     adj_raw = rec.get("severity_adjustment")
-    adj = SeverityAdjustment(str(adj_raw)) if adj_raw else None
     raw_ev = rec.get("evidence") or []
+    if not isinstance(raw_ev, list):
+        raise ValueError("cached evidence is not a list")
     evidence = tuple(
         Evidence(
             kind=str(e.get("kind", "match")),
@@ -136,9 +177,9 @@ def _verdict_from_cache(rec: dict[str, Any]) -> TriageVerdict:
     )
     return TriageVerdict(
         status=TriageStatus.TRIAGED,
-        verdict=Verdict(verdict_str),
-        confidence=float(conf_val) if conf_val is not None else None,
-        severity_adjustment=adj,
+        verdict=Verdict(str(rec.get("verdict"))),
+        confidence=_cached_confidence(rec.get("confidence")),
+        severity_adjustment=SeverityAdjustment(str(adj_raw)) if adj_raw else None,
         rationale=str(rec.get("rationale", "")),
         remediation=str(rec.get("remediation", "")),
         evidence=evidence,
@@ -147,102 +188,78 @@ def _verdict_from_cache(rec: dict[str, Any]) -> TriageVerdict:
     )
 
 
-async def _enrich_findings(
-    findings: list[Finding],
-    *,
-    root: Path,
+def _reuse_cached_verdicts(
+    findings: list[Finding], cached_by_fingerprint: dict[str, dict[str, Any]]
+) -> tuple[list[Finding], int]:
+    """Attach reusable audit verdicts; return the findings still to triage and the hit count.
+
+    A record that does not parse into a valid verdict is a cache miss, never a crash: one bad
+    line in `.aegis/audit` must not abort the scan (the finding is simply triaged again).
+    """
+    pending: list[Finding] = []
+    hits = 0
+    for finding in findings:
+        cached = cached_by_fingerprint.get(finding.fingerprint)
+        # Reuse only a verdict made under the same rule exposure (see AuditRecord).
+        if cached is None or cached.get("exposure") != finding.exposure:
+            pending.append(finding)
+            continue
+        try:
+            finding.triage = _verdict_from_cache(cached)
+        except ValueError:
+            pending.append(finding)
+        else:
+            hits += 1
+    return pending, hits
+
+
+def _client_or_mark_unverified(
     config: AegisConfig,
-    client: LLMClient,
-    budget: BudgetGuard,
-    jobs: int,
-    lang: str,
-    store: DecisionStore | None,
-    audit_log: AuditLog,
+    llm_client: LLMClient | None,
+    findings: list[Finding],
     warnings: list[str],
-    on_progress: Callable[[str], None] | None = None,
-) -> None:
-    sem = asyncio.Semaphore(max(1, jobs))
-    runtime_info = extract_project_runtime_info(root)
-    prompt_version = triage_prompt_version(lang)
-    total = len(findings)
-    completed = 0
+) -> LLMClient | None:
+    """The LLM client to use; when none can be built, `findings` become `unverified`."""
+    if llm_client is not None:
+        return llm_client
+    try:
+        return build_llm_client(
+            config.triage.provider,
+            config.triage.model,
+            api_key=config.llm_api_key,
+            base_url=config.llm_base_url,
+            request_delay_sec=config.triage.request_delay_sec,
+        )
+    except EnrichmentError as exc:
+        warnings.append(f"LLM istemcisi başlatılamadı: {exc.message}")
+        for finding in findings:
+            finding.triage = TriageVerdict.unverified(exc.message)
+        return None
 
-    async def _process(finding: Finding) -> None:
-        nonlocal completed
-        async with sem:
-            similar: list[str] = []
-            if store is not None:
-                try:
-                    similar = store.query_similar(
-                        f"{finding.rule_id} {finding.message}",
-                        repo_id=finding.metadata.repo_id,
-                        prompt_version=prompt_version,
-                    )
-                except EnrichmentError as exc:
-                    warn = f"ChromaDB sorgusu atlandı: {exc.message}"
-                    if warn not in warnings:
-                        warnings.append(warn)
 
-            ctx = extract_context(
-                root,
-                finding.location,
-                max_lines=config.triage.max_context_lines,
+def _triage_with_llm(findings: list[Finding], run: TriageRun, *, use_cache: bool) -> None:
+    """Reuse audit-cached verdicts, triage the rest with the LLM, then index every verdict."""
+    on_progress = run.on_progress
+    pending = findings
+    if use_cache:
+        cached_map = run.audit_log.latest_verified_by_fingerprint(
+            model_id=run.client.model_id, prompt_version=run.prompt_version
+        )
+        pending, cache_hits = _reuse_cached_verdicts(findings, cached_map)
+        if cache_hits and on_progress is not None:
+            on_progress(f"Önbellekten {cache_hits} bulgu geri getirildi.")
+
+    if pending:
+        if on_progress is not None:
+            on_progress(
+                f"{len(pending)} bulgu LLM ({run.client.model_id}, jobs={run.jobs}) "
+                "ile triyajlanıyor..."
             )
-            outcome = await triage_finding(
-                finding,
-                ctx,
-                client=client,
-                budget=budget,
-                min_confidence=config.triage.min_confidence,
-                similar_decisions=similar,
-                lang=lang,
-                runtime_info=runtime_info,
-            )
-            finding.triage = outcome.verdict
-            completed += 1
-            if on_progress is not None:
-                on_progress(
-                    f"Triyaj [{completed}/{total}]: "
-                    f"{finding.location.file}:{finding.location.start_line} "
-                    f"-> {finding.triage.status.value}"
-                )
-
-            audit_log.append(
-                AuditRecord(
-                    ts=datetime.now(UTC).isoformat().replace("+00:00", "Z"),
-                    event="triage",
-                    fingerprint=finding.fingerprint,
-                    rule_id=finding.rule_id,
-                    verdict=outcome.verdict.verdict.value if outcome.verdict.verdict else None,
-                    confidence=outcome.verdict.confidence,
-                    model_id=outcome.verdict.model_id,
-                    prompt_hash=outcome.prompt_hash,
-                    tokens=outcome.tokens_used,
-                    cost_usd=outcome.cost_usd,
-                    evidence=[
-                        {"kind": e.kind, "file": e.file, "lines": e.lines}
-                        for e in outcome.verdict.evidence
-                    ],
-                    schema_ok=outcome.schema_ok,
-                    repo_id=finding.metadata.repo_id,
-                    file_path=finding.location.file,
-                    severity=finding.severity.value,
-                    cwe=finding.cwe,
-                    language=finding.language,
-                    semgrep_version=finding.metadata.semgrep_version,
-                    rationale=outcome.verdict.rationale,
-                    severity_adjustment=(
-                        outcome.verdict.severity_adjustment.value
-                        if outcome.verdict.severity_adjustment
-                        else None
-                    ),
-                    remediation=outcome.verdict.remediation,
-                    prompt_version=prompt_version,
-                    exposure=finding.exposure,
-                )
-            )
-
-    await asyncio.gather(*(_process(f) for f in findings))
+        asyncio.run(triage_and_record(pending, run))
+    try:
+        run.store.upsert_findings(findings, prompt_version=run.prompt_version)
+    except EnrichmentError as exc:
+        run.warnings.append(f"ChromaDB yazımı atlandı: {exc.message}")
 
 
 def run_scan(
@@ -258,7 +275,7 @@ def run_scan(
 ) -> ScanResult:
     """Execute the full Aegis scan pipeline."""
     t0 = time.monotonic()
-    started_at = scanned_at or datetime.now(UTC).isoformat().replace("+00:00", "Z")
+    started_at = scanned_at or utc_now_iso()
 
     exclude_tests = (
         request.exclude_tests if request.exclude_tests is not None else config.scan.exclude_tests
@@ -275,16 +292,16 @@ def run_scan(
         baseline=request.baseline,
     )
     warnings = [*config.config_warnings, *resolution.warnings]
+    rules_dir = _resolve_rules_dir(request.rules_dir, resolution.root / config.scan.rules_dir)
 
     semgrep_allow_network = not request.offline and config.security.allow_network
     scanner = backend or SemgrepRunner(allow_network=semgrep_allow_network)
     semgrep_version = scanner.get_version()
     if on_progress is not None:
         on_progress(f"Semgrep ({semgrep_version}) taranıyor: {len(resolution.files)} dosya...")
-    rules_dir = request.rules_dir or (resolution.root / config.scan.rules_dir)
     raw_output = scanner.scan(
         resolution.files,
-        rules_dir=rules_dir if rules_dir.exists() else None,
+        rules_dir=rules_dir,
         timeout_sec=config.scan.semgrep_timeout_sec,
         root=resolution.root,
     )
@@ -346,76 +363,24 @@ def run_scan(
     # before building the client so an info-only scan never needs (or fails on) LLM credentials.
     triageable = [f for f in findings if not f.is_informational()]
     if run_llm and triageable:
-        client = llm_client
-        if client is None:
-            try:
-                client = build_llm_client(
-                    config.triage.provider,
-                    config.triage.model,
-                    api_key=config.llm_api_key,
-                    base_url=config.llm_base_url,
-                    request_delay_sec=config.triage.request_delay_sec,
-                )
-            except EnrichmentError as exc:
-                warnings.append(f"LLM istemcisi başlatılamadı: {exc.message}")
-                for f in triageable:
-                    f.triage = TriageVerdict.unverified(exc.message)
-                client = None
-
+        client = _client_or_mark_unverified(config, llm_client, triageable, warnings)
         if client is not None:
             used_model = client.model_id
-            active_store = store or DecisionStore(
-                Path(config.store.path),
-                enabled=config.store.enabled,
-            )
-            active_audit = audit_log or AuditLog(resolution.root / ".aegis" / "audit")
-
             lang = request.lang or config.triage.lang
-            prompt_version = triage_prompt_version(lang)
-            pending = triageable
-            if not request.no_cache:
-                cached_map = active_audit.latest_verified_by_fingerprint(
-                    model_id=used_model, prompt_version=prompt_version
-                )
-                uncached: list[Finding] = []
-                cache_hits = 0
-                for f in triageable:
-                    cached = cached_map.get(f.fingerprint)
-                    # Reuse only a verdict made under the same rule exposure (see AuditRecord).
-                    if cached is not None and cached.get("exposure") == f.exposure:
-                        f.triage = _verdict_from_cache(cached)
-                        cache_hits += 1
-                    else:
-                        uncached.append(f)
-                pending = uncached
-                if cache_hits and on_progress is not None:
-                    on_progress(f"Önbellekten {cache_hits} bulgu geri getirildi.")
-
-            if pending:
-                jobs = request.jobs if request.jobs is not None else config.triage.jobs
-                if on_progress is not None:
-                    on_progress(
-                        f"{len(pending)} bulgu LLM ({used_model}, jobs={jobs}) ile triyajlanıyor..."
-                    )
-                asyncio.run(
-                    _enrich_findings(
-                        pending,
-                        root=resolution.root,
-                        config=config,
-                        client=client,
-                        budget=budget,
-                        jobs=jobs,
-                        lang=lang,
-                        store=active_store,
-                        audit_log=active_audit,
-                        warnings=warnings,
-                        on_progress=on_progress,
-                    )
-                )
-            try:
-                active_store.upsert_findings(triageable, prompt_version=prompt_version)
-            except EnrichmentError as exc:
-                warnings.append(f"ChromaDB yazımı atlandı: {exc.message}")
+            run = TriageRun(
+                root=resolution.root,
+                config=config,
+                client=client,
+                budget=budget,
+                audit_log=audit_log or AuditLog(resolution.root / DEFAULT_AUDIT_DIR),
+                store=store or DecisionStore(Path(config.store.path), enabled=config.store.enabled),
+                lang=lang,
+                prompt_version=triage_prompt_version(lang),
+                jobs=request.jobs if request.jobs is not None else config.triage.jobs,
+                warnings=warnings,
+                on_progress=on_progress,
+            )
+            _triage_with_llm(triageable, run, use_cache=not request.no_cache)
 
     duration_ms = int((time.monotonic() - t0) * 1000)
     run_meta = RunMetadata(

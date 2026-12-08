@@ -580,3 +580,15 @@ def test_version_is_consistent_across_package_metadata() -> None:
     project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]
     default = ScanResult.__dataclass_fields__["tool_version"].default
     assert project["version"] == __version__ == default
+
+
+def test_cli_scan_with_mistyped_rules_dir_exits_2_and_names_the_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "app.py").write_text("x = 1\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+
+    res = runner.invoke(app, ["scan", "app.py", "--no-llm", "--rules", "./myrules", "--quiet"])
+
+    assert res.exit_code == 2
+    assert "myrules" in res.stderr
