@@ -76,6 +76,15 @@ def test_config_error_for_a_bad_environment_value_does_not_echo_it(
     assert excinfo.value.__cause__ is None or _SECRET not in str(excinfo.value.__cause__)
 
 
+def test_invalid_boolean_environment_value_is_not_echoed(
+    isolated_config_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("AEGIS_ALLOW_NETWORK", _SECRET)
+    with pytest.raises(ConfigError, match="boolean") as excinfo:
+        load_config()
+    assert _SECRET not in excinfo.value.message
+
+
 def test_config_repr_hides_llm_credentials(
     isolated_config_env: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -182,7 +182,7 @@ def _parse_bool_env(value: str) -> bool:
         return True
     if normalized in {"0", "false", "no", "off"}:
         return False
-    raise ConfigError(f"Geçersiz boolean ortam değişkeni değeri: {value!r}")
+    raise ConfigError("Geçersiz boolean ortam değişkeni değeri (true/false, 1/0, yes/no, on/off).")
 
 
 def _is_rejected_key(key: str, allowed_prefix: str, blocked_keys: frozenset[str]) -> bool:
