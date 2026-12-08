@@ -656,8 +656,10 @@ def test_pem_masking_pairs_like_the_lazy_regex() -> None:
     assert "AAA" not in masked
     assert masked.count("[REDACTED:PRIVATE_KEY]") == 2  # nearest END after each BEGIN
     assert masked.endswith("-----END PRIVATE KEY-----\n")  # unpaired END is left as is
+    # A BEGIN with no END is no longer left as is: its body is masked to the end of the text
+    # (tests/security/test_redaction_assignments.py::test_unterminated_pem_block_*).
     unpaired = "-----BEGIN RSA PRIVATE KEY-----\nno end"
-    assert redact(unpaired) == unpaired
+    assert redact(unpaired) == "[REDACTED:PRIVATE_KEY]"
 
 
 def test_url_credentials_still_masked_with_long_scheme_runs() -> None:
