@@ -684,6 +684,7 @@ def test_semgrep_auto_scan_also_runs_bundled_aegis_rules(
     # A repository's own rules directory replaces both (unchanged behaviour).
     own = tmp_path / "rules"
     own.mkdir()
+    (own / "own.yml").write_text("rules: []\n", encoding="utf-8")
     SemgrepRunner(allow_network=True).scan([target], rules_dir=own)
     assert _config_args(calls[-1]) == [str(own)]
 
@@ -751,6 +752,7 @@ def test_semgrep_runs_in_scan_root_with_relative_targets(
     target.write_text("DEBUG = True\n", encoding="utf-8")
     rules = tmp_path / "proj" / "rules"
     rules.mkdir()
+    (rules / "own.yml").write_text("rules: []\n", encoding="utf-8")
 
     SemgrepRunner(allow_network=False).scan([target], rules_dir=rules, root=tmp_path / "proj")
     assert seen[-1]["cwd"] == str(tmp_path / "proj")
@@ -966,3 +968,142 @@ def test_semgrep_runs_single_job_for_deterministic_results(
     args = calls[-1]
     assert args[args.index("--jobs") + 1] == "1"
     assert args.index("--jobs") < args.index("--")  # an option, not a target
+
+
+def _record_semgrep_calls(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+    monkeypatch.setattr("shutil.which", lambda _: "/usr/bin/semgrep")
+    calls: list[list[str]] = []
+
+    def _fake_run(args: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        calls.append(args)
+        return subprocess.CompletedProcess(
+            args, 0, stdout=json.dumps({"results": [], "errors": []}), stderr=""
+        )
+
+    monkeypatch.setattr("subprocess.run", _fake_run)
+    return calls
+
+
+def _scan_target(tmp_path: Path) -> Path:
+    target = tmp_path / "a.py"
+    target.write_text("x = 1\n", encoding="utf-8")
+    return target
+
+
+@pytest.mark.parametrize("files", [[], ["helper.py", "README.md", "config.json"]])
+def test_rules_dir_without_rule_files_keeps_the_default_rules(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, files: list[str]
+) -> None:
+    # An unrelated `rules/` code package in the scanned repository used to replace `auto` and the
+    # bundled rules, so Semgrep exited 7 ("No config given") and the scan aborted.
+    from aegis.detection.semgrep import bundled_rules_dir
+
+    calls = _record_semgrep_calls(monkeypatch)
+    rules = tmp_path / "rules"
+    rules.mkdir()
+    for name in files:
+        (rules / name).write_text("x = 1\n", encoding="utf-8")
+
+    out = SemgrepRunner(allow_network=True).scan(
+        [_scan_target(tmp_path)], rules_dir=rules, root=tmp_path
+    )
+
+    assert _config_args(calls[-1]) == ["auto", str(bundled_rules_dir())]
+    assert len(out["errors"]) == 1
+    warning = out["errors"][0]
+    assert warning["level"] == "warn"
+    assert "'rules'" in warning["message"] and ".yml/.yaml" in warning["message"]
+
+
+@pytest.mark.parametrize("rule_file", ["own.yml", "own.yaml", "python/own.yml"])
+def test_rules_dir_with_rule_files_is_still_used_without_warning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rule_file: str
+) -> None:
+    calls = _record_semgrep_calls(monkeypatch)
+    rules = tmp_path / "rules"
+    (rules / rule_file).parent.mkdir(parents=True)
+    (rules / rule_file).write_text("rules: []\n", encoding="utf-8")
+
+    out = SemgrepRunner(allow_network=True).scan([_scan_target(tmp_path)], rules_dir=rules)
+
+    assert _config_args(calls[-1]) == [str(rules.resolve())]
+    assert out["errors"] == []
+
+
+def test_single_rule_file_is_still_a_valid_rules_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = _record_semgrep_calls(monkeypatch)
+    rule_file = tmp_path / "one.yml"
+    rule_file.write_text("rules: []\n", encoding="utf-8")
+
+    out = SemgrepRunner(allow_network=True).scan([_scan_target(tmp_path)], rules_dir=rule_file)
+
+    assert _config_args(calls[-1]) == [str(rule_file.resolve())]
+    assert out["errors"] == []
+
+
+def test_offline_scan_with_rules_dir_without_rule_files_says_why(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = _record_semgrep_calls(monkeypatch)
+    rules = tmp_path / "rules"
+    rules.mkdir()
+    (rules / "helper.py").write_text("x = 1\n", encoding="utf-8")
+
+    with pytest.raises(ScannerError, match=r"Çevrimdışı.*'rules' içinde .yml/.yaml"):
+        SemgrepRunner(allow_network=False).scan(
+            [_scan_target(tmp_path)], rules_dir=rules, root=tmp_path
+        )
+    assert calls == []
+
+
+def test_has_rule_files_and_bundled_rules_dir_share_one_definition(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from aegis.detection import semgrep as semgrep_module
+
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    (empty / "helper.py").write_text("x = 1\n", encoding="utf-8")
+    nested = tmp_path / "nested"
+    (nested / "deep").mkdir(parents=True)
+    (nested / "deep" / "r.yaml").write_text("rules: []\n", encoding="utf-8")
+
+    assert not semgrep_module.has_rule_files(empty)
+    assert not semgrep_module.has_rule_files(tmp_path / "missing")
+    assert not semgrep_module.has_rule_files(empty / "helper.py")
+    assert semgrep_module.has_rule_files(nested)
+
+    # `bundled_rules_dir` goes through the same check (so `.yaml` counts, a code dir does not).
+    monkeypatch.setattr(semgrep_module, "_PACKAGED_RULES_DIR", empty)
+    monkeypatch.setattr(semgrep_module, "_CHECKOUT_RULES_DIR", nested)
+    assert semgrep_module.bundled_rules_dir() == nested
+    monkeypatch.setattr(semgrep_module, "_CHECKOUT_RULES_DIR", empty)
+    assert semgrep_module.bundled_rules_dir() is None
+
+
+@pytest.mark.parametrize("stdout", ["", "\n", "  \n\n"])
+def test_semgrep_version_with_empty_output_is_a_scanner_error(
+    monkeypatch: pytest.MonkeyPatch, stdout: str
+) -> None:
+    # `"".splitlines()[0]` raised IndexError, which nothing upstream catches.
+    monkeypatch.setattr("shutil.which", lambda _: "/usr/bin/semgrep")
+
+    def _empty(args: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(args, 0, stdout=stdout, stderr="")
+
+    monkeypatch.setattr("subprocess.run", _empty)
+    with pytest.raises(ScannerError, match="boş çıktı"):
+        SemgrepRunner().get_version()
+
+
+@pytest.mark.parametrize("output", [{"results": []}, {"results": [], "errors": None}])
+def test_adapter_warning_creates_the_errors_list_when_semgrep_output_has_none(
+    output: dict[str, Any],
+) -> None:
+    from aegis.detection.semgrep import _add_warnings
+
+    _add_warnings(output, ["note"])
+
+    assert output["errors"] == [{"level": "warn", "message": "note"}]

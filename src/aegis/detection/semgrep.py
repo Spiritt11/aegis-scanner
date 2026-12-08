@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import subprocess
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -20,12 +21,40 @@ _PACKAGED_RULES_DIR = Path(__file__).resolve().parents[1] / "_rules"
 _CHECKOUT_RULES_DIR = Path(__file__).resolve().parents[3] / "rules"
 
 
+_RULE_FILE_GLOBS = ("*.yml", "*.yaml")
+
+
+def _iter_rule_files(directory: Path) -> Iterator[Path]:
+    """Semgrep rule files (`*.yml` / `*.yaml`) anywhere below `directory`."""
+    for pattern in _RULE_FILE_GLOBS:
+        yield from directory.rglob(pattern)
+
+
+def has_rule_files(directory: Path) -> bool:
+    """True when `directory` exists and holds at least one Semgrep rule file."""
+    return directory.is_dir() and next(_iter_rule_files(directory), None) is not None
+
+
 def bundled_rules_dir() -> Path | None:
     """Return the directory holding Aegis's bundled Semgrep rules, if it is installed."""
     for candidate in (_PACKAGED_RULES_DIR, _CHECKOUT_RULES_DIR):
-        if candidate.is_dir() and any(candidate.glob("*.yml")):
+        if has_rule_files(candidate):
             return candidate
     return None
+
+
+def _add_warnings(output: dict[str, Any], messages: list[str]) -> None:
+    """Report adapter notices as `warn`-level entries of Semgrep's own `errors` list.
+
+    `run_scan` already turns those into report warnings; they never abort the scan.
+    """
+    if not messages:
+        return
+    errors = output.get("errors")
+    if not isinstance(errors, list):
+        errors = []
+        output["errors"] = errors
+    errors.extend({"level": "warn", "message": message} for message in messages)
 
 
 _RULE_ID_RE = re.compile(r"""^\s*(?:-\s+)?id:\s*["']?([\w.\-]+)["']?\s*(?:\#.*)?$""", re.MULTILINE)
@@ -33,7 +62,7 @@ _RULE_ID_RE = re.compile(r"""^\s*(?:-\s+)?id:\s*["']?([\w.\-]+)["']?\s*(?:\#.*)?
 
 def _local_rule_ids(config: Path) -> frozenset[str]:
     """Rule ids declared in a local rule file or directory (`id:` keys, no YAML parser needed)."""
-    files = [config] if config.is_file() else sorted(config.rglob("*.y*ml"))
+    files = [config] if config.is_file() else sorted(_iter_rule_files(config))
     ids: set[str] = set()
     for path in files:
         try:
@@ -75,6 +104,25 @@ def _target_arg(path: Path, root: Path | None) -> str:
         return str(path)
 
 
+def _usable_rules_dir(rules_dir: Path | None, root: Path | None) -> tuple[Path | None, str | None]:
+    """Return `rules_dir` when Semgrep can use it as a local config, else None.
+
+    A rule file, or a directory holding rule files, is usable. An existing directory without any
+    (e.g. a code package named `rules/` in the scanned repository) must not replace the default
+    rules: Semgrep would exit 7 ("No config given") and abort the whole scan. In that case a
+    notice says why it was not used.
+    """
+    if rules_dir is None or not rules_dir.exists():
+        return None, None
+    if rules_dir.is_file() or has_rule_files(rules_dir):
+        return rules_dir, None
+    notice = (
+        f"'{_target_arg(rules_dir, root)}' içinde .yml/.yaml kural dosyası yok; "
+        "kural dizini olarak kullanılmadı."
+    )
+    return None, notice
+
+
 class SemgrepRunner:
     """Executes Semgrep as an isolated subprocess without shell expansion."""
 
@@ -113,7 +161,10 @@ class SemgrepRunner:
         if proc.returncode != 0:
             raise ScannerError(f"Semgrep --version hata verdi: {proc.stderr.strip()}")
 
-        self._cached_version = proc.stdout.strip().splitlines()[0].strip()
+        lines = proc.stdout.strip().splitlines()
+        if not lines:
+            raise ScannerError("Semgrep --version boş çıktı verdi.")
+        self._cached_version = lines[0].strip()
         return self._cached_version
 
     def validate_rules(self, rules_dir: Path, *, timeout_sec: int = 30) -> None:
@@ -215,8 +266,9 @@ class SemgrepRunner:
         if not files:
             return {"results": [], "errors": []}
 
+        rules_dir, notice = _usable_rules_dir(rules_dir, root)
         local: list[Path] = []
-        if rules_dir is not None and rules_dir.exists():
+        if rules_dir is not None:
             # Absolute: Semgrep may run in another directory (`root`).
             local = [rules_dir.resolve()]
             configs = [str(local[0])]
@@ -229,11 +281,13 @@ class SemgrepRunner:
             raise ScannerError(
                 "Çevrimdışı modda (`--offline` / `allow_network=false`) yerel `--rules` "
                 "dizini zorunludur; `--config auto` ağ erişimi gerektirir."
+                + (f" {notice}" if notice else "")
             )
 
         output = self._scan_all(files, configs, timeout_sec, root)
         known_ids: frozenset[str] = frozenset().union(*(_local_rule_ids(p) for p in local))
         _strip_rule_id_prefixes(output, known_ids)
+        _add_warnings(output, [notice] if notice else [])
         return output
 
     def _scan_all(
