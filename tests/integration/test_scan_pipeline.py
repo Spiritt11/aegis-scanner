@@ -452,3 +452,85 @@ def test_audit_cache_is_not_reused_when_the_rule_exposure_changes(tmp_path: Path
         **common,
     )
     assert any("Önbellekten" in m for m in progress2)
+
+
+class _RulesRecordingSemgrep(_FakeSemgrep):
+    """Fake backend that remembers whether (and with which rules) it was asked to scan."""
+
+    def __init__(self, payload: dict[str, Any]) -> None:
+        super().__init__(payload)
+        self.scans: list[Path | None] = []
+
+    def scan(
+        self,
+        files: list[Path],
+        *,
+        rules_dir: Path | None = None,
+        timeout_sec: int = 120,
+        root: Path | None = None,
+    ) -> dict[str, Any]:
+        self.scans.append(rules_dir)
+        return super().scan(files, rules_dir=rules_dir, timeout_sec=timeout_sec, root=root)
+
+
+def _no_llm_scan(root: Path, backend: _RulesRecordingSemgrep, rules: Path | None) -> Any:
+    return run_scan(
+        AegisConfig(),
+        ScanRequest(targets=["app"], workspace_root=root, no_llm=True, rules_dir=rules),
+        backend=backend,
+        scanned_at="2026-11-14T00:00:00Z",
+    )
+
+
+def test_explicit_rules_dir_that_does_not_exist_is_a_config_error(tmp_path: Path) -> None:
+    # A mistyped `--rules ./myrules` used to fall through to registry/bundled rules (network on)
+    # or to a misleading "offline needs rules" error, without ever naming the bad path.
+    from aegis.domain.errors import ConfigError
+
+    root = _setup_sample_workspace(tmp_path)
+    backend = _RulesRecordingSemgrep({"results": [], "errors": []})
+    typo = root / "myrules"
+
+    with pytest.raises(ConfigError, match="myrules") as excinfo:
+        _no_llm_scan(root, backend, typo)
+
+    assert excinfo.value.exit_code == 2
+    assert backend.scans == []  # nothing was scanned with other rules
+
+
+def test_explicit_rules_dir_without_rule_files_is_a_config_error(tmp_path: Path) -> None:
+    from aegis.domain.errors import ConfigError
+
+    root = _setup_sample_workspace(tmp_path)
+    empty = root / "emptyrules"
+    empty.mkdir()
+    (empty / "README.md").write_text("not a rule\n", encoding="utf-8")
+    backend = _RulesRecordingSemgrep({"results": [], "errors": []})
+
+    with pytest.raises(ConfigError, match="emptyrules"):
+        _no_llm_scan(root, backend, empty)
+    assert backend.scans == []
+
+
+def test_explicit_rules_dir_with_rule_files_is_passed_to_the_detector(tmp_path: Path) -> None:
+    root = _setup_sample_workspace(tmp_path)
+    rules = root / "myrules" / "nested"
+    rules.mkdir(parents=True)
+    (rules / "r.yaml").write_text("rules: []\n", encoding="utf-8")
+    backend = _RulesRecordingSemgrep({"results": [], "errors": []})
+
+    _no_llm_scan(root, backend, root / "myrules")
+
+    assert backend.scans == [root / "myrules"]
+
+
+def test_default_rules_dir_stays_optional(tmp_path: Path) -> None:
+    # Only a directory the user named explicitly must exist; the configured default is optional.
+    root = _setup_sample_workspace(tmp_path)
+    backend = _RulesRecordingSemgrep({"results": [], "errors": []})
+    _no_llm_scan(root, backend, None)
+    assert backend.scans == [None]
+
+    (root / "rules").mkdir()
+    _no_llm_scan(root, backend, None)
+    assert backend.scans == [None, root / "rules"]

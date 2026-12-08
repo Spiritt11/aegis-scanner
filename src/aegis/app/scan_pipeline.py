@@ -28,7 +28,7 @@ from aegis.domain.enums import (
     TriageStatus,
     Verdict,
 )
-from aegis.domain.errors import EnrichmentError, ScannerError
+from aegis.domain.errors import ConfigError, EnrichmentError, ScannerError
 from aegis.domain.models import (
     Evidence,
     Finding,
@@ -102,6 +102,34 @@ def _build_summary(findings: list[Finding]) -> ScanSummary:
             by_verdict[f.triage.verdict.value] += 1
 
     return ScanSummary(total=len(findings), by_severity=by_sev, by_verdict=by_verdict)
+
+
+_RULE_FILE_SUFFIXES = frozenset({".yml", ".yaml"})
+
+
+def _has_rule_files(path: Path) -> bool:
+    """Whether `path` is a Semgrep rule file or a directory holding at least one."""
+    if path.is_file():
+        return path.suffix in _RULE_FILE_SUFFIXES
+    return any(p.is_file() and p.suffix in _RULE_FILE_SUFFIXES for p in path.rglob("*"))
+
+
+def _resolve_rules_dir(explicit: Path | None, default: Path) -> Path | None:
+    """Rules directory for the detector; `None` lets the detector pick registry/bundled rules.
+
+    A path the user named with `--rules` must be usable: quietly scanning with other rules (or
+    with none) would report a clean result for a rule set the user never asked for. Only the
+    configured default directory is optional.
+    """
+    if explicit is None:
+        return default if default.exists() else None
+    if not explicit.exists():
+        raise ConfigError(f"`--rules` dizini bulunamadı: {explicit}")
+    if not _has_rule_files(explicit):
+        raise ConfigError(
+            f"`--rules` yolunda Semgrep kural dosyası (*.yml, *.yaml) yok: {explicit}"
+        )
+    return explicit
 
 
 def _root_prefixes(root: Path) -> tuple[str, ...]:
@@ -275,16 +303,16 @@ def run_scan(
         baseline=request.baseline,
     )
     warnings = [*config.config_warnings, *resolution.warnings]
+    rules_dir = _resolve_rules_dir(request.rules_dir, resolution.root / config.scan.rules_dir)
 
     semgrep_allow_network = not request.offline and config.security.allow_network
     scanner = backend or SemgrepRunner(allow_network=semgrep_allow_network)
     semgrep_version = scanner.get_version()
     if on_progress is not None:
         on_progress(f"Semgrep ({semgrep_version}) taranıyor: {len(resolution.files)} dosya...")
-    rules_dir = request.rules_dir or (resolution.root / config.scan.rules_dir)
     raw_output = scanner.scan(
         resolution.files,
-        rules_dir=rules_dir if rules_dir.exists() else None,
+        rules_dir=rules_dir,
         timeout_sec=config.scan.semgrep_timeout_sec,
         root=resolution.root,
     )
