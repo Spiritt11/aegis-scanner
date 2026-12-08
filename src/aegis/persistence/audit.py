@@ -76,7 +76,8 @@ class AuditLog:
                     continue
                 try:
                     item = json.loads(line)
-                except json.JSONDecodeError:
+                except (json.JSONDecodeError, RecursionError):
+                    # A corrupt line, or one nested deeper than the parser allows, is skipped.
                     continue
                 if isinstance(item, dict):
                     records.append(item)

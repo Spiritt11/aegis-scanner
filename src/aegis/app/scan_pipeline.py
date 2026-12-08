@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import math
 import os
 import time
 from collections.abc import Callable
@@ -147,12 +148,31 @@ def _relativize(message: str, prefixes: tuple[str, ...]) -> str:
     return message
 
 
+def _cached_confidence(raw: object) -> float | None:
+    """Confidence of a cached verdict: absent, or a finite number in [0, 1]."""
+    if raw is None:
+        return None
+    if isinstance(raw, bool) or not isinstance(raw, int | float):
+        raise ValueError(f"cached confidence is not a number: {raw!r}")
+    try:
+        value = float(raw)
+    except OverflowError as exc:  # an integer too large for a float
+        raise ValueError("cached confidence is out of range") from exc
+    if not math.isfinite(value) or not 0.0 <= value <= 1.0:
+        raise ValueError(f"cached confidence is not within [0, 1]: {value!r}")
+    return value
+
+
 def _verdict_from_cache(rec: dict[str, Any]) -> TriageVerdict:
-    verdict_str = str(rec["verdict"])
-    conf_val = rec.get("confidence")
+    """Rebuild a cached verdict from an audit record.
+
+    The audit file is plain text a user (or a repository) can edit, so every field is validated;
+    a record that is not a valid verdict raises `ValueError` (callers treat it as a cache miss).
+    """
     adj_raw = rec.get("severity_adjustment")
-    adj = SeverityAdjustment(str(adj_raw)) if adj_raw else None
     raw_ev = rec.get("evidence") or []
+    if not isinstance(raw_ev, list):
+        raise ValueError("cached evidence is not a list")
     evidence = tuple(
         Evidence(
             kind=str(e.get("kind", "match")),
@@ -164,15 +184,40 @@ def _verdict_from_cache(rec: dict[str, Any]) -> TriageVerdict:
     )
     return TriageVerdict(
         status=TriageStatus.TRIAGED,
-        verdict=Verdict(verdict_str),
-        confidence=float(conf_val) if conf_val is not None else None,
-        severity_adjustment=adj,
+        verdict=Verdict(str(rec.get("verdict"))),
+        confidence=_cached_confidence(rec.get("confidence")),
+        severity_adjustment=SeverityAdjustment(str(adj_raw)) if adj_raw else None,
         rationale=str(rec.get("rationale", "")),
         remediation=str(rec.get("remediation", "")),
         evidence=evidence,
         model_id=str(rec["model_id"]) if rec.get("model_id") else None,
         schema_ok=True,
     )
+
+
+def _reuse_cached_verdicts(
+    findings: list[Finding], cached_by_fingerprint: dict[str, dict[str, Any]]
+) -> tuple[list[Finding], int]:
+    """Attach reusable audit verdicts; return the findings still to triage and the hit count.
+
+    A record that does not parse into a valid verdict is a cache miss, never a crash: one bad
+    line in `.aegis/audit` must not abort the scan (the finding is simply triaged again).
+    """
+    pending: list[Finding] = []
+    hits = 0
+    for finding in findings:
+        cached = cached_by_fingerprint.get(finding.fingerprint)
+        # Reuse only a verdict made under the same rule exposure (see AuditRecord).
+        if cached is None or cached.get("exposure") != finding.exposure:
+            pending.append(finding)
+            continue
+        try:
+            finding.triage = _verdict_from_cache(cached)
+        except ValueError:
+            pending.append(finding)
+        else:
+            hits += 1
+    return pending, hits
 
 
 async def _enrich_findings(
@@ -405,17 +450,7 @@ def run_scan(
                 cached_map = active_audit.latest_verified_by_fingerprint(
                     model_id=used_model, prompt_version=prompt_version
                 )
-                uncached: list[Finding] = []
-                cache_hits = 0
-                for f in triageable:
-                    cached = cached_map.get(f.fingerprint)
-                    # Reuse only a verdict made under the same rule exposure (see AuditRecord).
-                    if cached is not None and cached.get("exposure") == f.exposure:
-                        f.triage = _verdict_from_cache(cached)
-                        cache_hits += 1
-                    else:
-                        uncached.append(f)
-                pending = uncached
+                pending, cache_hits = _reuse_cached_verdicts(triageable, cached_map)
                 if cache_hits and on_progress is not None:
                     on_progress(f"Önbellekten {cache_hits} bulgu geri getirildi.")
 
