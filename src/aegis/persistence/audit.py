@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -12,6 +13,26 @@ from aegis.domain.models import ANALYST_MODEL_ID
 
 DEFAULT_AUDIT_DIR = Path(".aegis/audit")
 """Audit log directory, relative to the scanned project root."""
+
+
+def recorded_confidence(raw: object) -> float | None:
+    """Confidence read back from an audit record: absent, or a finite number in [0, 1].
+
+    The audit file is plain text a user (or a repository) can edit, so the value is checked before
+    it is used (a verdict cache, the Chroma index). Anything else raises `ValueError`: a string,
+    a bool, NaN/inf, a number outside [0, 1], an integer too large for a float.
+    """
+    if raw is None:
+        return None
+    if isinstance(raw, bool) or not isinstance(raw, int | float):
+        raise ValueError(f"audit confidence is not a number: {raw!r}")
+    try:
+        value = float(raw)
+    except OverflowError as exc:  # an integer too large for a float
+        raise ValueError("audit confidence is out of range") from exc
+    if not math.isfinite(value) or not 0.0 <= value <= 1.0:
+        raise ValueError(f"audit confidence is not within [0, 1]: {value!r}")
+    return value
 
 
 def utc_now_iso() -> str:

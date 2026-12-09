@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import math
 import os
 import time
 from collections.abc import Callable
@@ -41,7 +40,7 @@ from aegis.domain.models import (
 )
 from aegis.enrich import LLMClient, build_llm_client
 from aegis.persistence import AuditLog, DecisionStore
-from aegis.persistence.audit import DEFAULT_AUDIT_DIR, utc_now_iso
+from aegis.persistence.audit import DEFAULT_AUDIT_DIR, recorded_confidence, utc_now_iso
 
 
 @dataclass(frozen=True)
@@ -132,21 +131,6 @@ def _relativize(message: str, prefixes: tuple[str, ...]) -> str:
     return message
 
 
-def _cached_confidence(raw: object) -> float | None:
-    """Confidence of a cached verdict: absent, or a finite number in [0, 1]."""
-    if raw is None:
-        return None
-    if isinstance(raw, bool) or not isinstance(raw, int | float):
-        raise ValueError(f"cached confidence is not a number: {raw!r}")
-    try:
-        value = float(raw)
-    except OverflowError as exc:  # an integer too large for a float
-        raise ValueError("cached confidence is out of range") from exc
-    if not math.isfinite(value) or not 0.0 <= value <= 1.0:
-        raise ValueError(f"cached confidence is not within [0, 1]: {value!r}")
-    return value
-
-
 def _verdict_from_cache(rec: dict[str, Any]) -> TriageVerdict:
     """Rebuild a cached verdict from an audit record.
 
@@ -169,7 +153,7 @@ def _verdict_from_cache(rec: dict[str, Any]) -> TriageVerdict:
     return TriageVerdict(
         status=TriageStatus.TRIAGED,
         verdict=Verdict(str(rec.get("verdict"))),
-        confidence=_cached_confidence(rec.get("confidence")),
+        confidence=recorded_confidence(rec.get("confidence")),
         severity_adjustment=SeverityAdjustment(str(adj_raw)) if adj_raw else None,
         rationale=str(rec.get("rationale", "")),
         remediation=str(rec.get("remediation", "")),

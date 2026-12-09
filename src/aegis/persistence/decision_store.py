@@ -11,7 +11,9 @@ from typing import Any
 from aegis.domain.enums import TriageStatus, Verdict
 from aegis.domain.errors import EnrichmentError
 from aegis.domain.models import ANALYST_MODEL_ID, Finding
+from aegis.persistence.audit import recorded_confidence
 
+_log = logging.getLogger(__name__)
 _COLLECTION_NAME = "findings"
 _SCHEMA_VERSION = "1"
 
@@ -48,14 +50,22 @@ def _audit_index_entries(
 ) -> dict[str, tuple[str, dict[str, Any]]]:
     """Map document id to `(document, metadata)`: the newest indexable audit record per id.
 
-    An analyst record wins over any LLM record for the same id, however old it is.
+    An analyst record wins over any LLM record for the same id, however old it is. The audit
+    file is hand-editable text: a record with an invalid confidence (`"high"`, NaN, a huge
+    integer) is skipped, never allowed to abort the rebuild or reach the index.
     """
     entries: dict[str, tuple[str, dict[str, Any]]] = {}
+    skipped = 0
     for rec in reversed(records):  # newest first
         fp = str(rec.get("fingerprint", ""))
         verdict = rec.get("verdict")
         repo_id = str(rec.get("repo_id", ""))
         if not fp or not verdict:
+            continue
+        try:
+            confidence = recorded_confidence(rec.get("confidence"))
+        except ValueError:
+            skipped += 1
             continue
         document = (
             f"[{rec.get('rule_id', '')}] {rec.get('file_path', '')} "
@@ -68,7 +78,7 @@ def _audit_index_entries(
             "file_path": str(rec.get("file_path", "")),
             "language": str(rec.get("language", "unknown")),
             "verdict": str(verdict),
-            "confidence": float(rec.get("confidence") or 0.0),
+            "confidence": confidence or 0.0,
             "repo_id": repo_id,
             "schema_version": _SCHEMA_VERSION,
             "created_at": str(rec.get("ts", "")),
@@ -80,6 +90,12 @@ def _audit_index_entries(
         existing = entries.get(doc_id)
         if existing is None or _outranks(metadata, existing[1]):
             entries[doc_id] = (document, metadata)
+    if skipped:
+        _log.warning(
+            "%d audit kaydı geçersiz güven değeri nedeniyle indekse alınmadı (audit dosyası "
+            "elle değiştirilmiş olabilir).",
+            skipped,
+        )
     return entries
 
 

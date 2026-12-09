@@ -212,6 +212,47 @@ def test_rebuild_keeps_latest_record_and_skips_incomplete(
     assert fake_col.records["sha256:a"]["metadata"]["verdict"] == "false_positive"
 
 
+@pytest.mark.parametrize(
+    "confidence",
+    ["high", [0.9], {"v": 1}, 10**400, float("nan"), float("inf"), 1.5, -0.1, True],
+    ids=["str", "list", "dict", "huge-int", "nan", "inf", "above-1", "negative", "bool"],
+)
+def test_rebuild_skips_a_record_with_an_invalid_confidence_instead_of_crashing(
+    chromadb_installed: None,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    confidence: object,
+) -> None:
+    # One hand-edited line used to abort `aegis index rebuild` (ValueError / TypeError /
+    # OverflowError) or, for NaN, put NaN into the index metadata.
+    fake_col = _FakeCollection()
+    store = DecisionStore(tmp_path / "chroma", enabled=True)
+    monkeypatch.setattr(store, "_get_collection", lambda: fake_col)
+    records = [
+        {"fingerprint": "sha256:good", "verdict": "true_positive", "confidence": 0.85},
+        {"fingerprint": "sha256:bad", "verdict": "true_positive", "confidence": confidence},
+        {"fingerprint": "sha256:none", "verdict": "false_positive", "confidence": None},
+    ]
+
+    with caplog.at_level("WARNING", logger="aegis.persistence.decision_store"):
+        assert store.rebuild_from_audit(records) == 2
+
+    assert set(fake_col.records) == {"sha256:good", "sha256:none"}
+    assert fake_col.records["sha256:good"]["metadata"]["confidence"] == 0.85
+    assert fake_col.records["sha256:none"]["metadata"]["confidence"] == 0.0
+    assert "1 audit kaydı geçersiz güven değeri" in caplog.text
+
+
+def test_rebuild_with_only_invalid_confidences_keeps_the_existing_index(tmp_path: Path) -> None:
+    store_dir = _store_dir_with_index(tmp_path)
+    store = DecisionStore(store_dir, enabled=True)
+    records = [{"fingerprint": "sha256:a", "verdict": "true_positive", "confidence": "high"}]
+
+    assert store.rebuild_from_audit(records) == 0
+    assert (store_dir / "index.bin").read_bytes() == b"existing index"
+
+
 def test_disabled_store_is_noop(tmp_path: Path) -> None:
     store = DecisionStore(tmp_path / "chroma", enabled=False)
     assert store.upsert_findings([_sample_finding()]) == 0
