@@ -105,7 +105,9 @@ Lint and tests did not catch any of these; each one shipped and was found in ext
     fatal for `triage` / `index`. Test the exit code of every failure path.
 29. **Derived fields follow the final decision:** When a post-parse gate changes a verdict, are the other
     fields from the same reply (severity adjustment, confidence) recomputed from the *final* verdict? An
-    untrusted answer must not move severity (`policy-12`: adjustment only on a final `true_positive`).
+    untrusted answer must not move severity (adjustment only on a final `true_positive`; introduced with
+    `policy-12`, the current tag `_TRIAGE_POLICY_TAG` in `enrich/triage.py` is `policy-13`: bump it whenever a
+    gate changes what a cached verdict is worth, and keep the stale-cache test).
 30. **One redaction chokepoint:** Does every output format pass through a single redaction step
     (`render_report`), covering every free-text field? Per-renderer `redact()` calls forget a format or a
     field (Markdown; `title`, `warnings`). Test each format with each free-text field.
@@ -133,5 +135,11 @@ Lint and tests did not catch any of these; each one shipped and was found in ext
 37. **Tests inherit the hook's environment:** git exports `GIT_DIR` (and more) to hooks, and `GIT_DIR` beats
     `git -C <dir>`. Does a test that runs real git (or code that does) start from a scrubbed `GIT_*` environment
     (`tests/conftest.py` autouse fixture), so it cannot init, commit or tag in the developer's own repository?
+38. **Trusted state must not be addressed, keyed or written by the scanned repo:** Do the audit log/verdict cache and
+    the ChromaDB store live outside the scanned repository (per-user state dir), keyed by something the repo cannot
+    forge (the resolved path, not the git remote in `.git/config`)? Can the repo's `aegis.toml` or `.env` set a path
+    that decides what is read back into the prompt (`store.path` is refused outright, even inside the repo; "inside
+    the root" is no boundary when the root is the attacker's), or where a file is written? Is output written through a
+    fresh random sibling opened with `O_EXCL` and `os.replace`d, never a fixed `.name.tmp` a planted symlink can take?
 
 For each new behavior, write at least one test for the edge case, not only the happy path.
