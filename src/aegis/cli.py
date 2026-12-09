@@ -12,7 +12,7 @@ from rich.console import Console
 from aegis import __version__
 from aegis.app import ScanRequest, TriageRequest, evaluate_fail_on, run_scan, run_triage
 from aegis.config import apply_cli_overrides, load_config
-from aegis.detection import SemgrepRunner
+from aegis.detection import SemgrepRunner, iter_rule_files
 from aegis.domain.enums import FailOnThreshold, ReportFormat, Verdict
 from aegis.domain.errors import AegisError, ConfigError, ScannerError
 from aegis.persistence import AuditLog, DecisionStore
@@ -224,7 +224,7 @@ def rules_list(
     if not rules_dir.exists():
         typer.echo(f"Özel kural dizini yok: {rules_dir}")
         return
-    files = sorted(p for p in rules_dir.rglob("*") if p.suffix in {".yml", ".yaml"})
+    files = sorted(iter_rule_files(rules_dir))
     if not files:
         typer.echo("Özel kural dosyası bulunamadı.")
         return
@@ -244,7 +244,7 @@ def rules_validate(
     if not rules_dir.exists():
         typer.echo(f"Özel kural dizini yok: {rules_dir}", err=True)
         raise typer.Exit(code=2)
-    files = sorted(p for p in rules_dir.rglob("*") if p.suffix in {".yml", ".yaml"})
+    files = sorted(iter_rule_files(rules_dir))
     if not files:
         typer.echo("Doğrulanacak kural dosyası bulunamadı.", err=True)
         raise typer.Exit(code=2)

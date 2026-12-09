@@ -129,6 +129,28 @@ def test_cli_rules_and_audit_prune(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     assert "Silinen audit dosyası: 0" in res_prune.stdout
 
 
+def test_cli_rules_list_and_validate_ignore_a_directory_named_like_a_rule_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # `rglob("*")` plus a suffix check counted the directory `sub.yml` as a rule file, and
+    # `rules validate` crashed reading it. Both commands use the one detection helper now.
+    monkeypatch.chdir(tmp_path)
+    rules_dir = tmp_path / "rules"
+    (rules_dir / "sub.yml").mkdir(parents=True)
+    (rules_dir / "sub.yml" / "inner.yaml").write_text("rules: []\n", encoding="utf-8")
+    (rules_dir / "real.yml").write_text("rules: []\n", encoding="utf-8")
+    (rules_dir / "notes.txt").write_text("not a rule\n", encoding="utf-8")
+
+    res_list = runner.invoke(app, ["rules", "list", "--rules", str(rules_dir)])
+    res_validate = runner.invoke(app, ["rules", "validate", "--rules", str(rules_dir)])
+
+    assert res_list.exit_code == 0
+    listed = res_list.stdout.splitlines()
+    assert sorted(Path(line).name for line in listed) == ["inner.yaml", "real.yml"]
+    assert res_validate.exit_code == 0, res_validate.output
+    assert "2 kural dosyası doğrulandı." in res_validate.stdout
+
+
 def test_cli_scan_writes_output_and_enforces_fail_on(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

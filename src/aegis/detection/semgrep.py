@@ -26,8 +26,8 @@ _CHECKOUT_RULES_DIR = Path(__file__).resolve().parents[3] / "rules"
 _RULE_FILE_SUFFIXES = (".yml", ".yaml")
 
 
-def _iter_rule_files(directory: Path) -> Iterator[Path]:
-    """Semgrep rule files anywhere below `directory`."""
+def iter_rule_files(directory: Path) -> Iterator[Path]:
+    """Semgrep rule files anywhere below `directory` (`aegis rules` uses this too)."""
     for suffix in _RULE_FILE_SUFFIXES:
         for path in directory.rglob(f"*{suffix}"):
             if path.is_file():  # a directory may be named `x.yml`
@@ -38,7 +38,7 @@ def has_rule_files(path: Path) -> bool:
     """True when `path` is a Semgrep rule file, or a directory holding at least one."""
     if path.is_file():
         return path.suffix in _RULE_FILE_SUFFIXES
-    return path.is_dir() and next(_iter_rule_files(path), None) is not None
+    return path.is_dir() and next(iter_rule_files(path), None) is not None
 
 
 def bundled_rules_dir() -> Path | None:
@@ -68,7 +68,7 @@ _RULE_ID_RE = re.compile(r"""^\s*(?:-\s+)?id:\s*["']?([\w.\-]+)["']?\s*(?:\#.*)?
 
 def _local_rule_ids(config: Path) -> frozenset[str]:
     """Rule ids declared in a local rule file or directory (`id:` keys, no YAML parser needed)."""
-    files = [config] if config.is_file() else sorted(_iter_rule_files(config))
+    files = [config] if config.is_file() else sorted(iter_rule_files(config))
     ids: set[str] = set()
     for path in files:
         try:
