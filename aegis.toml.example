@@ -28,7 +28,9 @@ usd = 0.25                    # 0 = SINIRSIZ ("harcama yok" DEĞİL; LLM'siz ça
 tokens = 100000               # 0 = SINIRSIZ
 
 [store]
-path = ".aegis/chroma"
+# Varsayılan (path verilmezse): $XDG_STATE_HOME/aegis/repos/<anahtar>/chroma, yoksa
+# ~/.local/state/aegis/... — yani repo dışında. Audit log / önbellek de aynı durum dizinindedir.
+# path = "/benim/chroma"
 enabled = true
 
 [security]

@@ -621,6 +621,67 @@ def test_version_is_consistent_across_package_metadata() -> None:
     assert project["version"] == __version__ == default
 
 
+def _old_audit_file(directory: Path) -> Path:
+    directory.mkdir(parents=True)
+    old = directory / "2020-01-01.jsonl"
+    old.write_text('{"fingerprint": "sha256:a"}\n', encoding="utf-8")
+    return old
+
+
+def test_cli_audit_prune_defaults_to_the_state_dir_and_leaves_a_repo_dot_aegis_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from aegis.app.state import audit_dir_for
+
+    monkeypatch.chdir(tmp_path)
+    in_state = _old_audit_file(audit_dir_for(tmp_path.resolve()))
+    in_repo = _old_audit_file(tmp_path / ".aegis" / "audit")
+
+    res = runner.invoke(app, ["audit", "prune", "--before", "2026-01-01"])
+
+    assert res.exit_code == 0
+    assert "Silinen audit dosyası: 1" in res.stdout
+    assert not in_state.exists()
+    assert in_repo.exists()  # the repository's own directory is not Aegis's state
+
+
+def test_cli_audit_prune_audit_dir_flag_still_names_the_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from aegis.app.state import audit_dir_for
+
+    monkeypatch.chdir(tmp_path)
+    in_state = _old_audit_file(audit_dir_for(tmp_path.resolve()))
+    explicit = _old_audit_file(tmp_path / "my-audit")
+
+    res = runner.invoke(
+        app, ["audit", "prune", "--before", "2026-01-01", "--audit-dir", "my-audit"]
+    )
+
+    assert res.exit_code == 0
+    assert not explicit.exists()
+    assert in_state.exists()
+
+
+def test_cli_index_rebuild_reads_the_state_dir_audit_log_by_default(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from aegis.app.state import audit_dir_for
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("AEGIS_STORE_PATH", raising=False)
+    planted = tmp_path / ".aegis" / "audit"
+    planted.mkdir(parents=True)
+    record = {"fingerprint": "sha256:a", "verdict": "false_positive", "repo_id": "r1"}
+    (planted / "2026-01-01.jsonl").write_text(json.dumps(record) + "\n", encoding="utf-8")
+
+    res = runner.invoke(app, ["index", "rebuild"])
+
+    # The planted log is not the default input: the (empty) state-dir log is what was looked at.
+    assert res.exit_code == 2
+    assert str(audit_dir_for(tmp_path.resolve())) in res.stderr
+
+
 def test_cli_scan_with_mistyped_rules_dir_exits_2_and_names_the_path(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

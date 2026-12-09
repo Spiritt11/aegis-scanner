@@ -21,8 +21,8 @@
 aegis scan    <path>...   [seçenekler]   # tarama
 aegis triage  [seçenekler]               # yalnızca LLM triyajı (mevcut rapor üzerinde)
 aegis rules   list|validate              # kural envanteri
-aegis index   rebuild|clear|stats        # ChromaDB yönetimi
-aegis audit   prune --before DATE        # audit log temizliği
+aegis index   rebuild|clear|stats        # ChromaDB yönetimi (çalışma dizininin durum dizini)
+aegis audit   prune --before DATE        # audit log temizliği (`--audit-dir DIR`; varsayılan: çalışma dizininin durum dizini)
 aegis config  show|validate              # yapılandırma
 aegis version                            # sürüm + araç sürümleri
 ```
@@ -277,7 +277,7 @@ usd = 0.25                     # 0 = SINIRSIZ ("harcama yok" değil; LLM'siz ça
 tokens = 100000                # 0 = SINIRSIZ
 
 [store]
-path = ".aegis/chroma"
+# path = "/benim/chroma"   # verilmezse: $XDG_STATE_HOME/aegis/repos/<anahtar>/chroma (repo dışında)
 enabled = true
 
 [security]

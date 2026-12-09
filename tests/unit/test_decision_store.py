@@ -81,8 +81,8 @@ def _sample_finding(fp: str = "sha256:1", repo_id: str = "sha256:repoA") -> Find
     )
 
 
-def test_query_requires_repo_id() -> None:
-    store = DecisionStore(enabled=True)
+def test_query_requires_repo_id(tmp_path: Path) -> None:
+    store = DecisionStore(tmp_path / "chroma", enabled=True)
     with pytest.raises(ValueError, match="repo_id"):
         store.query_similar("sqli", repo_id="")
 

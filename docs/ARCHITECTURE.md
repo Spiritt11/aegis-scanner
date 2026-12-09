@@ -114,7 +114,8 @@ src/aegis/
 └── app/
     ├── scan_pipeline.py
     ├── triage_pipeline.py
-    └── triage_batch.py    # scan ve triage'ın ortak adımı: eşzamanlı LLM triyajı + audit kaydı (`build_audit_record`)
+    ├── triage_batch.py    # scan ve triage'ın ortak adımı: eşzamanlı LLM triyajı + audit kaydı (`build_audit_record`)
+    └── state.py           # varsayılan durum konumu (kullanıcı durum dizini, repo başına anahtar): audit + Chroma (D-P6)
 ```
 
 **Neden `app/` ile `domain/` ayrı:** CLI'ı test etmeden pipeline'ı test edebilmek için.
@@ -126,7 +127,8 @@ bayraklarından (`--jobs`, `--budget-*`, `--lang`) gelebilir; hepsi `config.py` 
 modellerinden geçerek `AegisConfig`'te birleşir (`apply_cli_overrides`). `ScanRequest` /
 `TriageRequest` bu değerleri taşımaz; pipeline'lar yalnızca `config.triage.*` ve `config.budget.*`
 okur. Audit kaydı da tek yerde kurulur (`triage_batch.build_audit_record`), böylece `scan`, `triage`
-ve analist override'ı aynı alanları yazar.
+ve analist override'ı aynı alanları yazar. Aynı şekilde audit/Chroma konumu tek yerde (`app/state.py`)
+belirlenir; `persistence/` varsayılan yol taşımaz, çağıran verir.
 
 ---
 

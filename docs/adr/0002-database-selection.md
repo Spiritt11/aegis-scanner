@@ -24,6 +24,9 @@ Bu aynı zamanda Blueprint §12'deki "minimum kurulum" ilkesiyle uyumlu olmalıd
 **İki parçalı depolama:**
 
 1. **ChromaDB** (gömülü, persistent, `.aegis/chroma/`) — *arama indeksi*.
+   > **Güncelleme (2026-12-09, D-P6):** depolama konumu repo içindeki `.aegis/` değil, kullanıcı durum
+   > dizinidir (`$XDG_STATE_HOME/aegis/repos/<anahtar>/{chroma,audit}`); taranan repo güvenilmeyen veridir.
+   > Ayrıntı: `docs/DATABASE.md` §2, `docs/SECURITY.md` §1.7.
    Tek koleksiyon (`findings`), `metadata.repo_id` ile proje izolasyonu.
 2. **Append-only JSONL audit log** (`.aegis/audit/YYYY-MM-DD.jsonl`) — *doğruluk kaynağı*.
 

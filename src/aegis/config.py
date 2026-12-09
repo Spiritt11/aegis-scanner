@@ -94,7 +94,9 @@ class BudgetConfig(_StrictModel):
 
 
 class StoreConfig(_StrictModel):
-    path: str = ".aegis/chroma"
+    # `None` (or empty): the per-user, per-repository default under the state directory
+    # (`aegis.app.state`), never a directory inside the scanned repository.
+    path: str | None = None
     enabled: bool = True
 
 

@@ -11,9 +11,6 @@ from typing import Any
 
 from aegis.domain.models import ANALYST_MODEL_ID
 
-DEFAULT_AUDIT_DIR = Path(".aegis/audit")
-"""Audit log directory, relative to the scanned project root."""
-
 
 def recorded_confidence(raw: object) -> float | None:
     """Confidence read back from an audit record: absent, or a finite number in [0, 1].
@@ -72,9 +69,14 @@ class AuditRecord:
 
 
 class AuditLog:
-    """Append-only JSONL audit log manager under `.aegis/audit/`."""
+    """Append-only JSONL audit log manager for one directory.
 
-    def __init__(self, audit_dir: Path = DEFAULT_AUDIT_DIR) -> None:
+    The directory is always chosen by the caller (`aegis.app.state.audit_dir_for`): the default
+    lives in the per-user state directory, never inside the scanned repository, because the log
+    is also the verdict cache and a repository must not be able to plant it.
+    """
+
+    def __init__(self, audit_dir: Path) -> None:
         self._dir = audit_dir
 
     @property
@@ -125,8 +127,8 @@ class AuditLog:
         - When `prompt_version` is given, records produced under another triage prompt/policy
           (including legacy records without the field) are ignored.
         - Analyst overrides (`model_id == ANALYST_MODEL_ID`) are intentionally excluded from
-          automatic cache reuse so a repository-committed `.aegis/audit` file cannot
-          silently suppress high/critical findings.
+          automatic cache reuse, so a planted audit file (e.g. a directory handed over with
+          `--audit-dir`) cannot silently suppress high/critical findings.
         """
         latest: dict[str, dict[str, Any]] = {}
         for rec in self.iter_records():

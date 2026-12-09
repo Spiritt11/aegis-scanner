@@ -127,6 +127,27 @@ def test_triage_manual_analyst_override(tmp_path: Path) -> None:
     assert len(audit.iter_records()) == 1
 
 
+def test_cli_triage_override_is_recorded_in_the_user_state_dir_not_in_the_repo(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from aegis.app.state import audit_dir_for
+
+    report_path = _write_initial_report(tmp_path)
+    (tmp_path / "aegis.toml").write_text("[store]\nenabled = false\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    fingerprint = json.loads(report_path.read_text(encoding="utf-8"))["findings"][0]["fingerprint"]
+
+    res = runner.invoke(
+        app,
+        ["triage", str(report_path), "--fingerprint", fingerprint, "--verdict", "false_positive"],
+    )
+
+    assert res.exit_code == 0
+    records = AuditLog(audit_dir_for(tmp_path.resolve())).iter_records()
+    assert [r["event"] for r in records] == ["analyst_override"]
+    assert not (tmp_path / ".aegis").exists()
+
+
 def test_triage_llm_on_existing_report(tmp_path: Path) -> None:
     report_path = _write_initial_report(tmp_path)
     audit = AuditLog(tmp_path / ".aegis" / "audit")
