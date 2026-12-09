@@ -267,9 +267,12 @@ def index_stats(
     config_file: Annotated[Path | None, typer.Option("--config")] = None,
 ) -> None:
     """ChromaDB karar indeksi istatistiklerini göster."""
-    cfg = load_config(config_file)
-    stats = DecisionStore(Path(cfg.store.path), enabled=cfg.store.enabled).stats()
-    typer.echo(stats)
+    try:
+        cfg = load_config(config_file)
+        stats = DecisionStore(Path(cfg.store.path), enabled=cfg.store.enabled).stats()
+        typer.echo(stats)
+    except AegisError as exc:
+        _exit_with_error(exc)
 
 
 @index_app.command("clear")
@@ -277,12 +280,15 @@ def index_clear(
     config_file: Annotated[Path | None, typer.Option("--config")] = None,
 ) -> None:
     """ChromaDB karar indeksini temizle (audit log korunur)."""
-    cfg = load_config(config_file)
-    if not cfg.store.enabled:
-        typer.echo("ChromaDB deposu devre dışı (store.enabled=false); hiçbir şey silinmedi.")
-        return
-    DecisionStore(Path(cfg.store.path), enabled=cfg.store.enabled).clear()
-    typer.echo("ChromaDB indeksi temizlendi (audit log korundu).")
+    try:
+        cfg = load_config(config_file)
+        if not cfg.store.enabled:
+            typer.echo("ChromaDB deposu devre dışı (store.enabled=false); hiçbir şey silinmedi.")
+            return
+        DecisionStore(Path(cfg.store.path), enabled=cfg.store.enabled).clear()
+        typer.echo("ChromaDB indeksi temizlendi (audit log korundu).")
+    except AegisError as exc:
+        _exit_with_error(exc)
 
 
 @index_app.command("rebuild")
