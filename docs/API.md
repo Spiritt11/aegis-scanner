@@ -19,7 +19,7 @@
 
 ```text
 aegis scan    <path>...   [seçenekler]   # tarama
-aegis triage  [seçenekler]               # yalnızca LLM triyajı (mevcut rapor üzerinde)
+aegis triage  [seçenekler]               # yalnızca LLM triyajı (mevcut rapor üzerinde; `--output`/rapor yolu `scan --output` ile aynı symlink kuralına tabidir)
 aegis rules   list|validate              # kural envanteri
 aegis index   rebuild|clear|stats        # ChromaDB yönetimi (çalışma dizininin durum dizini)
 aegis audit   prune --before DATE        # audit log temizliği (`--audit-dir DIR`; varsayılan: çalışma dizininin durum dizini)
@@ -32,9 +32,9 @@ aegis version                            # sürüm + araç sürümleri
 | Seçenek | Tip | Varsayılan | Açıklama |
 |---|---|---|---|
 | `<path>...` | yol(lar) | `.` | Taranacak dizin/dosyalar |
-| `--config` | yol | `aegis.toml` | Yapılandırma dosyası |
+| `--config` | yol | `aegis.toml` | Yapılandırma dosyası. Tarama kökünün (çalışma dizininin) **içinde** duran dosya taranan reponundur ve güvenilmez sayılır (aşağıda, §5); kökün dışındaki dosya kullanıcınındır |
 | `--format` | `json`\|`sarif`\|`md` | `md` | Rapor formatı (tekrarlanabilir) |
-| `--output` | yol | stdout / `reports/` | Çıktı hedefi |
+| `--output` | yol | stdout / `reports/` | Çıktı hedefi. Tarama kökünün **içinde** yazılmış bir yol, bir symlink ile kökün dışına çıkıyorsa (`reports -> ~/.ssh`) yazma reddedilir (exit 2, tarama başlamaz); kökün dışındaki açık yol kullanıcının seçimidir ve serbesttir |
 | `--fail-on` | `none`\|`low`\|`medium`\|`high`\|`critical` | `none` | Eşik aşılırsa exit 1 |
 | `--no-llm` | bayrak | kapalı | LLM katmanını tamamen atla |
 | `--offline` | bayrak | kapalı | Tüm ağ çağrılarını kapat (`--no-llm`'i içerir) |
@@ -287,8 +287,8 @@ fail_on_lower_of_high = false  # LLM high/critical düşüremez; bu bayrak ileri
 
 **Şema katıdır:** bilinmeyen alan `ConfigError` üretir (yazım hatası sessizce yok sayılmaz).
 Secret alanı **yoktur**; `api_key` yazılırsa config reddedilir ve env'e yönlendirilir.
-`llm_api_key`, `llm_base_url` ve `config_warnings` yalnızca ortam değişkenlerinden / Aegis'in
-kendisinden gelir; `aegis.toml`'da (herhangi bir tabloda) yazılırsa `ConfigError` (exit 2) verilir.
+`llm_api_key`, `llm_base_url`, `config_warnings` ve `confined_root` yalnızca ortam değişkenlerinden /
+Aegis'in kendisinden gelir; `aegis.toml`'da (herhangi bir tabloda) yazılırsa `ConfigError` (exit 2) verilir.
 Doğrulama hata mesajları reddedilen değeri göstermez (ör. yanlış alana yapıştırılmış bir API
 anahtarı), yalnızca alan yolunu ve nedenini yazar; `AegisConfig` `repr()`'i anahtarı içermez.
 
@@ -297,9 +297,21 @@ Ortam değişkenleri (env, öncelikli):
 `AEGIS_ALLOW_NETWORK`, `AEGIS_STORE_PATH`.
 
 Çalışma dizinindeki `.env` taranan repoya aittir ve güvenilmezdir: yalnızca `AEGIS_*` anahtarları
-yüklenir (`AEGIS_ALLOW_NETWORK`, `AEGIS_LLM_BASE_URL`, `AEGIS_LLM_API_KEY` hariç); `LD_PRELOAD`,
-`HTTPS_PROXY` gibi diğer anahtarlar yoksayılır ve yalnızca adlarıyla uyarı olarak bildirilir.
-Kullanıcıya ait `~/.config/aegis/.env` bu kısıtlamaya tabi değildir.
+yüklenir (`AEGIS_ALLOW_NETWORK`, `AEGIS_LLM_BASE_URL`, `AEGIS_LLM_API_KEY` ve **yol türündeki**
+`AEGIS_STORE_PATH` ile `_PATH`/`_DIR`/`_OUTPUT`/`_FILE` ile biten her `AEGIS_*` anahtarı hariç);
+`LD_PRELOAD`, `HTTPS_PROXY` gibi diğer anahtarlar yoksayılır ve yalnızca adlarıyla uyarı olarak
+bildirilir. Kullanıcıya ait `~/.config/aegis/.env` ve gerçek süreç ortamı bu kısıtlamaya tabi değildir.
+
+**Taranan reponun `aegis.toml` dosyası (D-P6).** Tarama kökünün (çalışma dizininin) içindeki
+yapılandırma dosyası güvenilmeyen veridir: (1) kökün dışındaki bir dosyaya symlink ise reddedilir;
+(2) yol türündeki alanlar (`scan.targets`, `scan.rules_dir`, `report.output`, `store.path`)
+symlink'ler izlendikten sonra da kökün içinde kalmalıdır (`..`, kök dışı mutlak yol veya içerdiği bir
+symlink ile dışarı çıkan değer `ConfigError`, exit 2; hata yalnızca alanı adlandırır, değeri yazmaz).
+Kullanıcının kendi dosyası (kök dışında tutulup `--config` ile verilen, `~/.config/aegis/...`), gerçek
+ortam değişkenleri ve komut satırı seçenekleri bu kısıtlamaya tabi değildir. `store.path` verilmezse
+`$XDG_STATE_HOME/aegis/repos/<anahtar>/chroma` (yoksa `~/.local/state/aegis/...`) kullanılır; audit
+log/önbellek de aynı durum dizinindeki `audit/` altındadır (DATABASE.md §2). Repodaki bir
+`.aegis/audit` hiçbir zaman önbellek olarak okunmaz.
 
 ---
 

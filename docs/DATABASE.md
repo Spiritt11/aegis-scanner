@@ -69,6 +69,7 @@ $XDG_STATE_HOME/aegis/          # yoksa ~/.local/state/aegis/
   başlar: bulgular bir kez yeniden triyajlanır. İsteğe bağlı olarak eski audit dosyalarını yeni
   `audit/` dizinine elle kopyalayabilirsiniz; Aegis bunu kendiliğinden yapmaz, çünkü repodaki bir
   dizinin içeriğine güvenilemez.
+- Repo kökündeki `aegis.toml` yalnızca repo içine işaret eden yollar verebilir (bkz. API.md §5).
 - Planlanan (v0.2, henüz yok) Semgrep çıktı önbelleği `cache/semgrep-<hash>.json` de aynı repo durum dizinine
   girer; repoya yazılmaz.
 

@@ -115,7 +115,8 @@ src/aegis/
     ├── scan_pipeline.py
     ├── triage_pipeline.py
     ├── triage_batch.py    # scan ve triage'ın ortak adımı: eşzamanlı LLM triyajı + audit kaydı (`build_audit_record`)
-    └── state.py           # varsayılan durum konumu (kullanıcı durum dizini, repo başına anahtar): audit + Chroma (D-P6)
+    ├── state.py           # varsayılan durum konumu (kullanıcı durum dizini, repo başına anahtar): audit + Chroma (D-P6)
+    └── report_output.py   # rapor dosyası yazımı: repodaki symlink yazmayı kök dışına yönlendiremez (`ReportTarget`)
 ```
 
 **Neden `app/` ile `domain/` ayrı:** CLI'ı test etmeden pipeline'ı test edebilmek için.
