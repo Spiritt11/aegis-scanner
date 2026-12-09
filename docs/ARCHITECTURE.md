@@ -18,7 +18,7 @@ Bu ilkeler tüm tasarım kararlarının üstündedir; bir öneri bunlardan biriy
 | P1 | **Deterministik çekirdek, olasılıksal kabuk** | Tespit, normalizasyon ve raporlama saf Python'dur ve LLM olmadan tam çalışır. LLM yalnızca zenginleştirme katmanındadır ve devre dışı bırakılabilir. |
 | P2 | **LLM bulgu üretmez** | LLM'e yalnızca önceden üretilmiş bir `Finding` ve sınırlı kod bağlamı verilir; görevi sınıflandırma + gerekçelendirmedir. Yeni bulgu/kural ekleyemez. |
 | P3 | **Taranan kod = güvenilmeyen veri** | Kod hiçbir zaman çalıştırılmaz/import edilmez; LLM bağlamında `untrusted_data` olarak sarmalanır. |
-| P4 | **Kanıtsız iddia yok** | Her LLM kararı kanıt referansı (dosya, satır aralığı, kural kimliği) taşır. Kanıt yoksa `unverified`. |
+| P4 | **Kanıtsız iddia yok** | Her LLM kararı kanıt referansı (dosya, satır aralığı, kural kimliği) taşır. Kod bağlamı hiç yoksa LLM çağrılmaz ve bulgu `unverified` olur; `true_positive` ve (medium/low için) `false_positive` kararları, bağlamda görünen bir satırı gösteren kanıt olmadan `uncertain`'a çevrilir (§6.2). |
 | P5 | **Başarısızlıkta zarif bozulma** | Semgrep/LLM/ChromaDB hataları taramayı çökertmez; ilgili katman devre dışı kalır ve bu raporda görünür. |
 | P6 | **Soyutlama yalnızca sınırda** | Dış araçların (Semgrep, LLM, vektör DB, CrewAI) her biri için tek ince adaptör. İçeride ek soyutlama katmanı yok. |
 
@@ -207,6 +207,21 @@ Bu bulguları yalnızca analist bastırabilir (`aegis triage --fingerprint … -
 false_positive`, `model_id = "analyst"`). Kural `Finding.is_suppressed()` içinde tek yerde
 tanımlıdır; önbellekten gelen eski kararlar da bu kontrolden geçer.
 
+**Kanıt kapıları (kodda uygulanır, yalnızca prompt'ta istenmez; `enrich/triage.py::_apply_gates`):**
+
+- `true_positive` için bağlamda görünen bir saldırgan kaynağı (veya işaretli satırın kendisi zayıflıksa o satır)
+  gösteren kanıt gerekir; yoksa `uncertain` (prompt kural 8).
+- **medium/low `false_positive` için de kanıt gerekir** (D-P5, `policy-13`): bulgunun *kendi dosyasında*,
+  bağlamda görünen bir satırı gösteren en az bir kanıt öğesi (zararsız kılan temizleme/koruma/sabit satırı;
+  prompt kural 12). `true_positive`'in kullandığı dosya+satır doğrulaması aynen kullanılır
+  (`_cites_visible_line`, `_same_file`). Yoksa karar `uncertain` olur, güven `min_confidence` ile sınırlanır
+  ve gerekçeye not eklenir; böylece kanıtsız bir model cümlesi bulguyu `--fail-on` dışına çıkaramaz.
+  high/critical davranışı değişmedi: kanıt olsa da olmasa da `uncertain` (analist notu).
+- **Bağlam boşsa LLM çağrılmaz** (D-P5): dosya yok/okunamıyor/kök dışında ya da bulgunun yakınında satır
+  yoksa `extract_context` `""` döner; `triage_finding` istek, token ve bütçe harcamadan `unverified`
+  (`schema_ok = false`) sonucu verir. Audit kaydı yazılır ama `verdict` boş ve `schema_ok=false` olduğu için
+  önbellek bu kaydı hiçbir zaman doğrulanmış karar olarak sunmaz.
+
 ### 6.3 Şema ihlali davranışı
 LLM çıktısı `enrich/schemas.py` içindeki JSON şemasına uymuyorsa:
 1. Tek sefer yeniden denenir (`temperature=0`, aynı prompt).
@@ -249,6 +264,7 @@ AegisError
 | Semgrep çıktısı bozuk JSON | `ScannerError`, ham çıktının ilk 1KB'sı loglanır |
 | LLM 429/5xx | 2 kez üstel geri çekilme, sonra o bulgu `unverified` |
 | LLM bütçe aşımı | Kalan bulgular `unverified`, rapor üretilir, uyarı yazılır |
+| Bulgunun kaynak bağlamı boş (dosya yok/okunamıyor) | O bulgu için LLM çağrılmaz, `unverified` ("LLM çağrılmadı"); bütçe harcanmaz, önbelleğe doğrulanmış karar yazılmaz |
 | ChromaDB bozuk | Dizin yeniden oluşturma önerisi, tarama devam eder |
 | Tek dosya okunamıyor | Atla, `warnings` listesine ekle, devam et |
 

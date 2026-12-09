@@ -22,6 +22,7 @@ from aegis.enrich import (
     TriageOutcome,
     extract_context,
     extract_project_runtime_info,
+    has_usable_context,
     triage_finding,
     triage_prompt_version,
 )
@@ -122,13 +123,15 @@ async def _triage_one(finding: Finding, run: TriageRun, runtime_info: str) -> Tr
     context = extract_context(
         run.root, finding.location, max_lines=run.config.triage.max_context_lines
     )
+    # No context means no LLM call (`triage_finding` says `unverified`): skip the index query too.
+    similar = _similar_decisions(finding, run) if has_usable_context(context) else []
     outcome = await triage_finding(
         finding,
         context,
         client=run.client,
         budget=run.budget,
         min_confidence=run.config.triage.min_confidence,
-        similar_decisions=_similar_decisions(finding, run),
+        similar_decisions=similar,
         lang=run.config.triage.lang,
         runtime_info=runtime_info,
     )
