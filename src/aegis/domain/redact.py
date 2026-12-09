@@ -96,13 +96,54 @@ _SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
 )
 
 
+# A BEGIN marker with no END after it (a truncated key file, or code that merely mentions the
+# marker: `if b"-----BEGIN RSA PRIVATE KEY-----" in data:`) masks the marker plus the PEM body that
+# directly follows it, and nothing else: the lines after it are code the LLM needs.
+_PEM_HEADER_LINE = re.compile(r"[ \t]*(?:Proc-Type|DEK-Info):[^\n]*")
+_PEM_BODY_LINE = re.compile(r"[ \t]*[A-Za-z0-9+/=]+[ \t\r]*")
+
+
+def _truncated_block_end(text: str, marker_end: int) -> int:
+    """End of the span to mask for a BEGIN marker (ending at `marker_end`) with no END after it.
+
+    The marker, plus the consecutive PEM lines right after its line: optional `Proc-Type:` /
+    `DEK-Info:` headers, one blank line, then base64 body lines. The first line that is none of
+    those ends the span, so ordinary code after a mention of the marker survives. Text after the
+    marker on its own line means code (a string literal), not a key file: only the marker is masked.
+    """
+    newline = text.find("\n", marker_end)
+    pos = len(text) if newline < 0 else newline  # the "\n" that ends the marker's line
+    if text[marker_end:pos].strip():
+        return marker_end
+    end = marker_end
+    stage = 0  # 0 nothing yet, 1 headers, 2 blank line after the headers, 3 body
+    while pos < len(text):
+        newline = text.find("\n", pos + 1)
+        line_end = len(text) if newline < 0 else newline
+        line = text[pos + 1 : line_end]
+        if stage < 2 and _PEM_HEADER_LINE.fullmatch(line):
+            stage = 1
+        elif stage == 1 and not line.strip():
+            stage = 2
+        elif _PEM_BODY_LINE.fullmatch(line):
+            stage = 3
+        else:
+            break
+        if line.strip():
+            end = line_end  # a blank separator is masked only when the body follows it
+        pos = line_end
+    return end
+
+
 def _mask_private_keys(text: str, *, keep_newlines: bool) -> str:
     """Replace each PEM private-key block (a BEGIN and the nearest END after it) in one pass.
 
     Same pairing as a lazy `BEGIN[\\s\\S]*?END` regex applied left to right, but linear: BEGIN and
     END markers are found once and paired with a forward-only pointer. A BEGIN with no END after
-    it (a truncated or malformed key file) is masked to the end of the text: the body is the
-    secret, and leaving it because the footer is missing would leak the key.
+    it (a truncated or malformed key file) masks the marker and the PEM body lines that follow it
+    (`_truncated_block_end`): the body is the secret, and leaving it because the footer is missing
+    would leak the key, while masking to the end of the text would erase code that merely
+    mentions the marker.
     """
     ends = list(_PEM_END.finditer(text))
     out: list[str] = []
@@ -113,7 +154,7 @@ def _mask_private_keys(text: str, *, keep_newlines: bool) -> str:
             continue  # inside a block that was already masked
         while j < len(ends) and ends[j].start() < begin.end():
             j += 1
-        block_end = ends[j].end() if j < len(ends) else len(text)
+        block_end = ends[j].end() if j < len(ends) else _truncated_block_end(text, begin.end())
         block = text[begin.start() : block_end]
         out.append(text[pos : begin.start()])
         out.append(_PEM_REPLACEMENT + ("\n" * block.count("\n") if keep_newlines else ""))

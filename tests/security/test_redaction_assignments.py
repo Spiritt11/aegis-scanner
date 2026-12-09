@@ -7,7 +7,6 @@ can still follow the data flow (LESSONS #28).
 
 from __future__ import annotations
 
-import time
 from collections.abc import Callable
 
 import pytest
@@ -126,13 +125,80 @@ def test_redact_preserving_lines_keeps_newlines_of_a_json_secret() -> None:
 
 
 @pytest.mark.parametrize("mask", _MASKERS, ids=_MASKER_IDS)
-def test_unterminated_pem_block_is_masked_to_the_end(mask: Callable[[str], str]) -> None:
+def test_unterminated_pem_with_a_base64_body_is_masked(mask: Callable[[str], str]) -> None:
+    # A truncated key file: BEGIN and body, no END. The body is the secret.
     text = "a = 1\n-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA\nQUJDREVG\n"
     masked = mask(text)
     assert masked.startswith("a = 1\n[REDACTED:PRIVATE_KEY]")
     assert "MIIEow" not in masked
     assert "QUJDREVG" not in masked
     assert "BEGIN" not in masked
+
+
+@pytest.mark.parametrize("mask", _MASKERS, ids=_MASKER_IDS)
+def test_unterminated_encrypted_pem_masks_headers_and_body_but_not_the_code_after(
+    mask: Callable[[str], str],
+) -> None:
+    text = (
+        "-----BEGIN RSA PRIVATE KEY-----\n"
+        "Proc-Type: 4,ENCRYPTED\n"
+        "DEK-Info: AES-128-CBC,0123456789ABCDEF\n"
+        "\n"
+        "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo=\n"
+        "bGFzdC1saW5l\n"
+        "key = load_key(path)\n"
+    )
+    masked = mask(text)
+    for gone in ("Proc-Type", "DEK-Info", "0123456789ABCDEF", "QUJDREVG", "bGFzdC1saW5l"):
+        assert gone not in masked
+    assert masked.endswith("\nkey = load_key(path)\n")
+
+
+@pytest.mark.parametrize("mask", _MASKERS, ids=_MASKER_IDS)
+def test_a_literal_begin_marker_in_code_does_not_wipe_the_code_after_it(
+    mask: Callable[[str], str],
+) -> None:
+    # The flagged line sits below the mention of the marker: the LLM still has to see it.
+    text = (
+        'if b"-----BEGIN RSA PRIVATE KEY-----" in data:\n'
+        "    key = load(data)\n"
+        "    os.system(request.args['cmd'])\n"
+        "return key\n"
+    )
+    masked = mask(text)
+    assert masked == text.replace("-----BEGIN RSA PRIVATE KEY-----", "[REDACTED:PRIVATE_KEY]")
+    assert masked.count("\n") == text.count("\n")
+
+
+@pytest.mark.parametrize("mask", _MASKERS, ids=_MASKER_IDS)
+def test_a_begin_marker_line_in_a_string_stops_at_the_first_non_body_line(
+    mask: Callable[[str], str],
+) -> None:
+    text = 'PEM_HEAD = """-----BEGIN PRIVATE KEY-----\n"""\nlegacy_pass\nsubprocess.run(cmd)\n'
+    masked = mask(text)
+    assert masked == 'PEM_HEAD = """[REDACTED:PRIVATE_KEY]\n"""\nlegacy_pass\nsubprocess.run(cmd)\n'
+
+
+def test_unterminated_pem_masking_keeps_the_line_count() -> None:
+    text = (
+        "x = 1\n-----BEGIN PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\n\nQUJD\nREVG\n"
+        "-----BEGIN PRIVATE KEY-----\nAAAA\nreturn key\n"
+    )
+    masked = redact_preserving_lines(text)
+    assert masked.count("\n") == text.count("\n")
+    assert "QUJD" not in masked
+    assert "AAAA" not in masked
+    assert masked.endswith("return key\n")
+
+
+def test_unterminated_pem_body_ends_at_the_first_line_that_is_not_base64() -> None:
+    text = "-----BEGIN PRIVATE KEY-----\nQUJD\nnot body at all\nREVG\n"
+    assert redact(text) == "[REDACTED:PRIVATE_KEY]\nnot body at all\nREVG\n"
+
+
+def test_unterminated_pem_blank_line_after_the_body_ends_it() -> None:
+    text = "-----BEGIN PRIVATE KEY-----\nQUJD\n\nREVG\n"
+    assert redact(text) == "[REDACTED:PRIVATE_KEY]\n\nREVG\n"
 
 
 def test_unterminated_pem_block_after_a_complete_one_keeps_text_between() -> None:
@@ -163,27 +229,46 @@ def test_single_line_text_is_masked_the_same_by_both_functions(
 
 
 # --- The new patterns must stay linear on attacker-controlled text (LESSONS code-review #23) ----
-_N = 100_000
+# Each case builds its text for a size `n`; the check compares the time at `n` and at 4n (see the
+# `assert_linear_time` fixture), so a slow interpreter cannot fail it but a quadratic pattern does.
+_SCALING_CASES = [
+    pytest.param(lambda n: "password=" + "a." * n, id="attribute-chain"),
+    pytest.param(lambda n: "password = " + "a(" * n, id="open-calls"),
+    pytest.param(lambda n: "password" + " " * (5 * n) + "x", id="spaces-after-name"),
+    pytest.param(lambda n: '"password"' * n, id="repeated-quoted-name"),
+    pytest.param(lambda n: "token='" * n, id="repeated-token-quote"),
+    pytest.param(lambda n: "password=" * n, id="repeated-assignment"),
+    pytest.param(lambda n: "password_" * n, id="one-long-name"),
+    pytest.param(lambda n: 'token = "' + " " * (5 * n), id="unclosed-quote"),
+    pytest.param(lambda n: "Authorization: Basic " + "A" * (5 * n), id="long-basic-value"),
+    pytest.param(lambda n: "Authorization" + " " * (5 * n), id="spaces-after-authorization"),
+    pytest.param(lambda n: "secret =" + "\n" * (5 * n), id="newlines-after-name"),
+    pytest.param(lambda n: "-----BEGIN PRIVATE KEY-----\n" * (n // 4), id="repeated-pem-begin"),
+    pytest.param(lambda n: "-----BEGIN PRIVATE KEY-----\n" + "\n" * (5 * n), id="blank-lines"),
+    pytest.param(
+        lambda n: (
+            "-----BEGIN RSA PRIVATE KEY-----\n" + ("QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo=\n" * n)
+        ),
+        id="long-truncated-pem-body",
+    ),
+    pytest.param(
+        lambda n: "-----BEGIN RSA PRIVATE KEY-----\n" + "Proc-Type: 4,ENCRYPTED\n" * n,
+        id="long-pem-header-run",
+    ),
+    pytest.param(
+        lambda n: "-----BEGIN PRIVATE KEY-----\nQUJD\nnot body\n" * (n // 4),
+        id="many-short-truncated-keys",
+    ),
+]
 
 
-@pytest.mark.parametrize(
-    "text",
-    [
-        pytest.param("password=" + "a." * _N, id="attribute-chain"),
-        pytest.param("password = " + "a(" * _N, id="open-calls"),
-        pytest.param("password" + " " * (5 * _N) + "x", id="spaces-after-name"),
-        pytest.param('"password"' * _N, id="repeated-quoted-name"),
-        pytest.param("token='" * _N, id="repeated-token-quote"),
-        pytest.param("password=" * _N, id="repeated-assignment"),
-        pytest.param("password_" * _N, id="one-long-name"),
-        pytest.param('token = "' + " " * (5 * _N), id="unclosed-quote"),
-        pytest.param("Authorization: Basic " + "A" * (5 * _N), id="long-basic-value"),
-        pytest.param("Authorization" + " " * (5 * _N), id="spaces-after-authorization"),
-        pytest.param("secret =" + "\n" * (5 * _N), id="newlines-after-name"),
-    ],
-)
-def test_assignment_patterns_are_not_quadratic(text: str) -> None:
-    started = time.perf_counter()
+def _mask_both(text: str) -> None:
     redact(text)
     redact_preserving_lines(text)
-    assert time.perf_counter() - started < 1.5  # about 0.1 s here; quadratic would take minutes
+
+
+@pytest.mark.parametrize("make_text", _SCALING_CASES)
+def test_assignment_patterns_are_not_quadratic(
+    make_text: Callable[[int], str], assert_linear_time: Callable[..., None]
+) -> None:
+    assert_linear_time(make_text, _mask_both, base=8_000)
