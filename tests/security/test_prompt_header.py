@@ -8,7 +8,7 @@ distrust as the code itself.
 from __future__ import annotations
 
 import re
-import time
+from collections.abc import Callable
 
 import pytest
 
@@ -170,17 +170,22 @@ def test_ordinary_file_names_still_match_by_exact_path(cited: str, expected: boo
     assert _same_file(cited, "app/views.py") is expected
 
 
+# Each case builds its text for a size `n`; the check compares the time at `n` and at 4n (see the
+# `assert_linear_time` fixture), so a slow interpreter cannot fail it but a quadratic regex does:
+# the old `<\s*/?\s*untrusted_code\s*>` took ~4 s on `<` plus 40,000 spaces.
 @pytest.mark.parametrize(
-    "text",
+    "make_text",
     [
-        pytest.param("<" + " " * 500_000 + "x", id="spaces-after-lt"),
-        pytest.param("< " * 250_000, id="repeated-lt-space"),
-        pytest.param("</" + " " * 500_000, id="spaces-after-slash"),
-        pytest.param("<untrusted_code" + " " * 500_000, id="spaces-before-gt"),
-        pytest.param("</untrusted_code " * 50_000, id="repeated-unclosed-tag"),
+        pytest.param(lambda n: "<" + " " * (5 * n) + "x", id="spaces-after-lt"),
+        pytest.param(lambda n: "< " * (2 * n), id="repeated-lt-space"),
+        pytest.param(lambda n: "</" + " " * (5 * n), id="spaces-after-slash"),
+        pytest.param(lambda n: "<untrusted_code" + " " * (5 * n), id="spaces-before-gt"),
+        pytest.param(lambda n: "</untrusted_code " * (n // 2), id="repeated-unclosed-tag"),
     ],
 )
-def test_delimiter_neutralizing_is_not_quadratic(text: str) -> None:
-    started = time.perf_counter()
-    build_triage_prompts(_finding(), text)
-    assert time.perf_counter() - started < 3.0  # linear: well under a second
+def test_delimiter_neutralizing_is_not_quadratic(
+    make_text: Callable[[int], str], assert_linear_time: Callable[..., None]
+) -> None:
+    assert_linear_time(
+        make_text, lambda text: build_triage_prompts(_finding(), text), base=2_500, epsilon=0.02
+    )

@@ -2,12 +2,18 @@
 
 from __future__ import annotations
 
+import math
 import os
 import sys
+import time
 import types
+from collections.abc import Callable
 from pathlib import Path
+from typing import TypeVar
 
 import pytest
+
+_T = TypeVar("_T")
 
 
 @pytest.fixture(autouse=True)
@@ -46,3 +52,44 @@ def isolated_config_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path
     for name in [key for key in os.environ if key.startswith("AEGIS_")]:
         monkeypatch.delenv(name)
     return tmp_path
+
+
+def _best_time(run: Callable[[_T], object], data: _T, repeats: int) -> float:
+    best = math.inf
+    for _ in range(repeats):
+        started = time.perf_counter()
+        run(data)
+        best = min(best, time.perf_counter() - started)
+    return best
+
+
+@pytest.fixture
+def assert_linear_time() -> Callable[..., None]:
+    """Return a check that `run` scales linearly with the size of its input.
+
+    Absolute wall-clock limits flake on a slow interpreter (Python 3.11's regex engine is several
+    times slower than 3.15's) and say nothing about complexity. This times `run` on an input of
+    size `base` and on one `factor` times larger (best of `repeats` each; building the input is not
+    timed) and fails when the larger run costs more than `factor ** 1.5` times the smaller one plus
+    `epsilon`: linear work grows by about `factor`, quadratic work by `factor ** 2`, and the limit
+    sits between them (8x for the default factor 4, against 4x and 16x).
+    """
+
+    def check(
+        make_input: Callable[[int], _T],
+        run: Callable[[_T], object],
+        *,
+        base: int,
+        factor: int = 4,
+        epsilon: float = 0.05,
+        repeats: int = 2,
+    ) -> None:
+        small = _best_time(run, make_input(base), repeats)
+        large = _best_time(run, make_input(base * factor), repeats)
+        limit = factor**1.5 * small + epsilon
+        assert large <= limit, (
+            f"not linear: {small:.3f}s at size {base}, {large:.3f}s at size {base * factor} "
+            f"(limit {limit:.3f}s; linear is about {factor}x, quadratic {factor**2}x)"
+        )
+
+    return check
