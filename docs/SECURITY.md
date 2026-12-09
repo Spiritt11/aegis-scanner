@@ -12,6 +12,11 @@
 4. **Severity bütünlüğü:** `high` ve `critical` önem dereceli bulgular LLM tarafından asla düşürülemez
    ve `false_positive` ile bastırılamaz (`uncertain`'a çevrilir); yalnızca analist override'ı bastırabilir.
    Koddaki "bu güvenli / iç araç" türü yorumlar prompt'ta kanıt sayılmaz.
+   medium/low bulgularda LLM `false_positive`'i de `true_positive` gibi kanıt ister: bulgunun kendi dosyasında,
+   bağlamda görünen bir satırı gösteren kanıt yoksa karar `uncertain`'a çevrilir (kod içinde uygulanır, yalnızca
+   prompt'ta istenmez); kanıtsız bir model cümlesi bir bulguyu `--fail-on` dışına çıkaramaz.
+   Kod bağlamı boşsa (dosya yok/okunamıyor/kök dışında) LLM hiç çağrılmaz; bulgu `unverified` olur ve bu sonuç
+   önbellekte doğrulanmış karar olarak kullanılmaz.
 5. **Secret hijyeni:**
    - `aegis.toml` içinde `api_key`, `secret`, `password`, `token` alanları `ConfigError` ile reddedilir.
    - Tüm kod bağlamları ve gerekçeler LLM çağrısı ve audit log öncesinde `redact()` filtresinden geçer. JSON/dict biçimli secret'lar (`{"password": "..."}`, `cfg["token"] = "..."`) ve `Authorization: Basic` maskelenir; yalnızca bir secret'ı *okuyan* kod (`password = request.form["password"]`, `os.environ[...]`, `get_password()`) maskelenmez, çünkü veri akışı triyaj için gereklidir.

@@ -8,6 +8,7 @@ from aegis.enrich.schemas import TriageEvidenceSchema, TriageResponseSchema
 from aegis.enrich.triage import (
     TriageOutcome,
     build_triage_prompts,
+    has_usable_context,
     triage_finding,
     triage_prompt_version,
 )
@@ -23,6 +24,7 @@ __all__ = [
     "build_triage_prompts",
     "extract_context",
     "extract_project_runtime_info",
+    "has_usable_context",
     "redact",
     "triage_finding",
     "triage_prompt_version",

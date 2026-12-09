@@ -129,7 +129,7 @@ ChromaDB bir *arama indeksidir*, doğruluk kaynağı değil. Doğruluk kaynağı
 |---|---|
 | Format | Bir satır = bir JSON nesnesi |
 | Yazma | Yalnızca append (`a` modu), asla güncelleme |
-| Secret | `redact()` sonrası yazılır; ham prompt **yazılmaz**, `prompt_hash` yazılır |
+| Secret | `redact()` sonrası yazılır; ham prompt **yazılmaz**, `prompt_hash` yazılır (kaynak bağlamı boş olduğu için LLM çağrılmayan bulguda prompt hiç kurulmaz: `prompt_hash` `""`, `verdict` boş, `schema_ok=false`) |
 | Saklama | Varsayılan sınırsız; `aegis audit prune --before DATE` ile |
 | Amaç | "Bu karar neden verildi?" sorusunu aylar sonra yanıtlayabilmek |
 | Önbellek | `scan`, bulgu başına **en son** şema-geçerli LLM kaydını yeniden kullanır; yalnızca `true_positive`/`false_positive` ise ve `prompt_version` güncel triage prompt'u/politikası **ve dili** (`tr`/`en`) ile eşleşiyorsa. `prompt_version`, tam render edilmiş prompt'un (system + kullanıcı şablonu + JSON şeması + dil talimatı) ve politika etiketinin hash'idir; herhangi biri değişince eski kararlar otomatik olarak yeniden triyajlanır. ChromaDB kararları da `prompt_version` ile saklanır; "benzer geçmiş kararlar" yalnızca güncel sürümden (ve analist kararlarından) gelir; daha yeni bir `uncertain` eski bir onayı geçersiz kılar. Analist kayıtları hiçbir zaman otomatik yeniden kullanılmaz. Elle düzenlenmiş ya da bozuk bir kayıt (ör. `confidence: "high"` / `NaN`, bilinmeyen `severity_adjustment`, liste olmayan `evidence`) önbellek kaçırması sayılır: bulgu yeniden triyajlanır, tarama çökmez. `scan` ve `triage` aynı alanları yazar (`remediation` ve `severity_adjustment` dahil; tek kurucu `build_audit_record`). |

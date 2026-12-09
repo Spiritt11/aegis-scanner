@@ -133,13 +133,16 @@ Tüm çıktı formatları bu nesneden türetilir. `docs/ARCHITECTURE.md` §5.1 s
 |---|---|---|
 | `triaged` | LLM karar verdi ve şema geçerli | Normal |
 | `skipped` | LLM hiç çalışmadı | `--no-llm`, `--offline`, bütçe öncesi durum |
-| `unverified` | LLM denendi ama doğrulanamadı | Şema ihlali, API hatası, bütçe aşımı |
+| `unverified` | LLM denendi ama doğrulanamadı | Şema ihlali, API hatası, bütçe aşımı; kaynak bağlamı boşsa (dosya yok/okunamıyor) LLM hiç çağrılmaz ve `rationale` "LLM çağrılmadı" der |
 
 `severity` alanı **her zaman Semgrep'in verdiği değerdir**. LLM'in ayarı
 `triage.severity_adjustment` içinde ayrı tutulur ve raporlamada "etkin önem" hesaplanır.
 **LLM asla `high`/`critical` bulguyu düşüremez** (`lower` isteği yok sayılır ve loglanır).
 **LLM `high`/`critical` bulguyu `false_positive` ile bastıramaz**: verdict `uncertain` olur;
 yalnızca analist override'ı (`model_id: "analyst"`) bu bulguları `--fail-on` dışında bırakır.
+**medium/low bulgu için LLM `false_positive`'i de kanıtsız kabul edilmez:** yanıt, bulgunun kendi dosyasında ve
+bağlamda görünen bir satırı gösteren en az bir `evidence` öğesi taşımalıdır (zararsız kılan temizleme/koruma satırı);
+taşımıyorsa verdict `uncertain` olur ve bulgu `--fail-on`'da sayılmaya devam eder (`policy-13`).
 
 `exposure` (isteğe bağlı, eklendi 2026-11-21): kuralın `metadata.aegis_exposure: flagged-line` bildirdiği bulgularda
 `"flagged-line"`, yani işaretli satırın kendisi zayıflıktır (parolaları loglayan iz geri çağrısı, `/tmp` yolu, zayıf

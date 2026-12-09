@@ -731,3 +731,156 @@ def test_scan_budget_comes_from_the_config(tmp_path: Path) -> None:
     )
     assert capped.run.budget.exceeded is True
     assert capped.run.budget.tokens_used <= 300
+
+
+# --- D-P5: no LLM call without context; medium/low false_positive needs evidence ----------------
+_SAMPLE = Path("tests/fixtures/semgrep/sample_findings.json")
+
+
+def _tp_reply(rationale: str = "Fresh triage") -> str:
+    return json.dumps(
+        {
+            "verdict": "true_positive",
+            "confidence": 0.9,
+            "severity_adjustment": "keep",
+            "rationale": rationale,
+            "evidence": [{"file": "app/db.py", "lines": "1", "kind": "source"}],
+        }
+    )
+
+
+def _scan_online(root: Path, llm: _CountingLLM, *, progress: list[str] | None = None) -> Any:
+    return run_scan(
+        AegisConfig(),
+        ScanRequest(targets=["app"], workspace_root=root),
+        backend=_FakeSemgrep(json.loads(_SAMPLE.read_text(encoding="utf-8"))),
+        llm_client=llm,
+        store=DecisionStore(root / ".aegis" / "chroma", enabled=False),
+        audit_log=AuditLog(root / ".aegis" / "audit"),
+        on_progress=progress.append if progress is not None else None,
+    )
+
+
+def test_missing_source_file_is_unverified_without_an_llm_call_and_never_cached(
+    tmp_path: Path,
+) -> None:
+    from aegis.enrich import triage_prompt_version
+
+    root = _setup_sample_workspace(tmp_path)
+    (root / "app" / "db.py").unlink()  # the finding stays in the report, its source is gone
+    audit = AuditLog(root / ".aegis" / "audit")
+
+    llm = _CountingLLM([_tp_reply()])
+    first = _scan_online(root, llm)
+
+    by_file = {f.location.file: f for f in first.findings}
+    db, auth = by_file["app/db.py"], by_file["app/auth.py"]
+    assert db.triage.status is TriageStatus.UNVERIFIED
+    assert db.triage.verdict is None
+    assert "LLM çağrılmadı" in db.triage.rationale
+    assert auth.triage.status is TriageStatus.TRIAGED
+    assert len(llm.prompts) == 1 and "app/auth.py" in llm.prompts[0]  # db.py never asked
+    assert first.run.budget.tokens_used == 250  # one call, nothing spent on the empty context
+
+    record = next(r for r in audit.iter_records() if r["fingerprint"] == db.fingerprint)
+    assert (record["verdict"], record["schema_ok"], record["tokens"]) == (None, False, 0)
+    cache = audit.latest_verified_by_fingerprint(
+        model_id=llm.model_id, prompt_version=triage_prompt_version("en")
+    )
+    assert set(cache) == {auth.fingerprint}  # the unverified record is not a cached verdict
+
+    # The file comes back: the next scan must ask the LLM about it, not serve the empty result.
+    (root / "app" / "db.py").write_text("def q(user_id):\n    pass\n", encoding="utf-8")
+    progress: list[str] = []
+    rerun_llm = _CountingLLM([_tp_reply()])
+    second = _scan_online(root, rerun_llm, progress=progress)
+
+    db_again = next(f for f in second.findings if f.location.file == "app/db.py")
+    assert db_again.fingerprint == db.fingerprint
+    assert db_again.triage.status is TriageStatus.TRIAGED
+    assert len(rerun_llm.prompts) == 1 and "app/db.py" in rerun_llm.prompts[0]
+    assert any("Önbellekten 1 bulgu" in m for m in progress)  # only auth.py came from the cache
+
+
+def test_false_positive_cached_under_policy_12_is_triaged_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # `policy-13` changed the gates (an unproven medium/low false_positive is no longer accepted),
+    # so a verdict the old gates accepted must not come back from the cache.
+    from aegis.enrich import triage as triage_module
+    from aegis.enrich.triage import triage_prompt_version
+    from aegis.persistence import AuditRecord
+
+    root = _setup_sample_workspace(tmp_path)
+    no_llm = run_scan(
+        AegisConfig(),
+        ScanRequest(targets=["app"], workspace_root=root, no_llm=True),
+        backend=_FakeSemgrep(json.loads(_SAMPLE.read_text(encoding="utf-8"))),
+        scanned_at="2026-11-14T00:00:00Z",
+    )
+    medium = next(f for f in no_llm.findings if f.location.file == "app/auth.py")
+    with monkeypatch.context() as patch:
+        patch.setattr(triage_module, "_TRIAGE_POLICY_TAG", "policy-12")
+        triage_prompt_version.cache_clear()
+        old_policy_version = triage_prompt_version("en")
+    triage_prompt_version.cache_clear()
+    assert old_policy_version != triage_prompt_version("en")
+
+    audit = AuditLog(root / ".aegis" / "audit")
+    audit.append(
+        AuditRecord(
+            ts="2026-12-01T00:00:00Z",
+            event="triage",
+            fingerprint=medium.fingerprint,
+            rule_id=medium.rule_id,
+            verdict="false_positive",
+            confidence=0.95,
+            model_id="fake-gpt-4o-mini",
+            prompt_hash="sha256:old",
+            tokens=100,
+            cost_usd=0.0,
+            evidence=[],  # accepted by policy-12 without any evidence
+            schema_ok=True,
+            rationale="Stale unproven false_positive",
+            prompt_version=old_policy_version,
+            exposure=medium.exposure,
+        )
+    )
+
+    llm = _CountingLLM([_tp_reply(), _tp_reply()])
+    progress: list[str] = []
+    res = _scan_online(root, llm, progress=progress)
+
+    assert len(llm.prompts) == 2  # both findings, the medium one included, were triaged again
+    assert not any("Önbellekten" in m for m in progress)
+    assert all(f.triage.rationale.endswith("Fresh triage") for f in res.findings)
+
+
+@pytest.mark.parametrize(
+    ("evidence", "expected"),
+    [
+        ([], Verdict.UNCERTAIN),
+        ([{"file": "app/auth.py", "lines": "1", "kind": "trace"}], Verdict.FALSE_POSITIVE),
+    ],
+    ids=["no-evidence", "cites-a-shown-line"],
+)
+def test_scan_false_positive_on_a_medium_finding_needs_cited_evidence(
+    tmp_path: Path, evidence: list[dict[str, str]], expected: Verdict
+) -> None:
+    root = _setup_sample_workspace(tmp_path)
+    reply = json.dumps(
+        {
+            "verdict": "false_positive",
+            "confidence": 0.95,
+            "severity_adjustment": "keep",
+            "rationale": "Looks harmless.",
+            "evidence": evidence,
+        }
+    )
+
+    res = _scan_online(root, _CountingLLM([reply, reply]))
+
+    by_file = {f.location.file: f for f in res.findings}
+    assert by_file["app/auth.py"].triage.verdict is expected  # medium
+    assert by_file["app/db.py"].triage.verdict is Verdict.UNCERTAIN  # high: never dismissed
+    assert evaluate_fail_on(res, FailOnThreshold.HIGH) == 1

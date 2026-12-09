@@ -63,13 +63,18 @@ _SYSTEM_PROMPT = (
     "list does not allow shell command injection; wildcard CORS with allow_credentials=False "
     "does not expose authenticated data.\n"
     "11. confidence is your certainty in the verdict given ONLY the visible context. Use >= 0.9 "
-    "only when both the source and the sink are visible and the flow between them is clear."
+    "only when both the source and the sink are visible and the flow between them is clear.\n"
+    "12. Use false_positive ONLY with proof from the visible context: cite in evidence (kind "
+    '"trace" or "match", the exact file path shown after `- file:`, line numbers shown in the '
+    "context) the line that makes the finding harmless: the sanitizer, guard, validation, "
+    "constant or safe API call. For a runtime-version warning (rule 5) cite the flagged line. "
+    "If you cannot cite such a line, use uncertain."
 )
 
 # Bump when post-parse enforcement in `triage_finding` changes (code, not prompt text).
 # Prompt text, the user-prompt template, the response schema and the language are covered
 # automatically by `triage_prompt_version`, which hashes a full rendered prompt.
-_TRIAGE_POLICY_TAG = "policy-12"
+_TRIAGE_POLICY_TAG = "policy-13"
 
 # Debug-mode findings, where the flagged line is itself the exposure (no attacker data flow
 # exists), e.g. a Flask/Django app started with debug mode on. Both the CWE and a `debug` token in
@@ -118,6 +123,8 @@ _SEVERE_FP_NOTE = (
 
 
 _BUDGET_EXCEEDED_REASON = "Bütçe sınırı aşıldı."
+_NO_CONTEXT_REASON = "Kaynak kodu bağlamı boş (dosya okunamadı); LLM çağrılmadı."
+_NO_PROMPT_HASH = ""  # no prompt was built, so there is nothing to hash
 _SCHEMA_MISMATCH_REASON = "LLM çıktısı JSON şemasına uymadı."
 _LLM_ATTEMPTS = 2  # one call plus one retry after an unparsable reply
 
@@ -136,6 +143,11 @@ _NO_SETTING_LINE_NOTE = (
 _NO_FLAGGED_LINE_NOTE = (
     "[LLM true_positive önerdi ancak kanıtlarda bulgunun kendi dosyasındaki, bağlamda görünen "
     "işaretli satırı göstermedi; karar uncertain olarak işaretlendi.]"
+)
+_NO_FALSE_POSITIVE_EVIDENCE_NOTE = (
+    "[LLM false_positive önerdi ancak kanıtlarda bulgunun kendi dosyasındaki, bağlamda görünen "
+    "bir satırı (ör. temizleme veya koruma satırı) göstermedi; karar uncertain olarak "
+    "işaretlendi.]"
 )
 _CONTEXT_LINE_RE = re.compile(r"^(\d+): ", re.MULTILINE)
 _LINE_NUMBER_RE = re.compile(r"\d+")
@@ -444,14 +456,18 @@ def _gate_note(
     """Why the model's `verdict` cannot stand as given, or None if it can.
 
     A true_positive needs the rule-8 evidence. A false_positive can never dismiss a high/critical
-    finding (only an analyst can).
+    finding (only an analyst can); a medium/low one needs the same kind of proof, an evidence item
+    citing a line of the finding's file that the context shows (the guard that makes it harmless).
     """
     if verdict is Verdict.TRUE_POSITIVE:
         if _has_required_evidence(evidence, code_context, finding):
             return None
         return _missing_true_positive_note(finding)
-    if verdict is Verdict.FALSE_POSITIVE and _is_severe(finding):
-        return _SEVERE_FP_NOTE
+    if verdict is Verdict.FALSE_POSITIVE:
+        if _is_severe(finding):
+            return _SEVERE_FP_NOTE
+        if not _cites_visible_line(evidence, code_context, finding.location.file):
+            return _NO_FALSE_POSITIVE_EVIDENCE_NOTE
     return None
 
 
@@ -522,6 +538,15 @@ async def _complete_within_reservation(
             await budget.release_reservation(reserved)
 
 
+def has_usable_context(code_context: str) -> bool:
+    """True if there is source text to judge.
+
+    `extract_context` returns "" for a file that is missing, unreadable, outside the scan root or
+    has no line near the finding. The LLM must not be asked to triage code it was not shown.
+    """
+    return bool(code_context.strip())
+
+
 async def triage_finding(
     finding: Finding,
     code_context: str,
@@ -533,7 +558,14 @@ async def triage_finding(
     lang: str = "en",
     runtime_info: str = "",
 ) -> TriageOutcome:
-    """Triage a single `Finding` via `LLMClient` with strict schema & budget enforcement."""
+    """Triage a single `Finding` via `LLMClient` with strict schema & budget enforcement.
+
+    Without usable code context the finding is `unverified` and nothing is spent (no prompt, no
+    budget reservation, no request); the audit record of that outcome has `schema_ok=False`, which
+    the verdict cache never reuses.
+    """
+    if not has_usable_context(code_context):
+        return TriageOutcome.unverified(_NO_CONTEXT_REASON, client.model_id, _NO_PROMPT_HASH)
     system_prompt, user_prompt = build_triage_prompts(
         finding, code_context, similar_decisions, lang=lang, runtime_info=runtime_info
     )
