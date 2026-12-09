@@ -30,6 +30,23 @@ def _scrub_inherited_git_environment(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv(name)
 
 
+@pytest.fixture(autouse=True)
+def isolated_user_home(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> Path:
+    """Point `HOME` and `XDG_STATE_HOME` at an empty directory, so no test touches the real ones.
+
+    Aegis keeps the audit log and the ChromaDB store under `$XDG_STATE_HOME/aegis` (D-P6), and a
+    test that runs a scan, `triage` or an `index` / `audit` command without naming those
+    directories would otherwise write into the developer's own `~/.local/state`. The directory is a
+    sibling of `tmp_path`, never inside a scanned test repository. Returns the fake home.
+    """
+    home = tmp_path_factory.mktemp("home")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("XDG_STATE_HOME", str(home / ".local" / "state"))
+    return home
+
+
 @pytest.fixture
 def chromadb_installed(monkeypatch: pytest.MonkeyPatch) -> None:
     """Stand-in for the optional `store` extra (ChromaDB) being importable.

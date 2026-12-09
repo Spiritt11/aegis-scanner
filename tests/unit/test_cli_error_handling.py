@@ -10,6 +10,7 @@ from typer.testing import CliRunner
 
 from aegis.cli import app
 from aegis.domain.errors import EnrichmentError
+from aegis.persistence import DecisionStore
 
 pytestmark = pytest.mark.unit
 runner = CliRunner()
@@ -72,7 +73,7 @@ def test_cli_index_command_exits_1_when_the_store_raises_a_non_fatal_error_class
     def _fail(self: object) -> None:
         raise EnrichmentError("ChromaDB bozuk")
 
-    monkeypatch.setattr(f"aegis.cli.DecisionStore.{command}", _fail)
+    monkeypatch.setattr(DecisionStore, command, _fail)
 
     res = runner.invoke(app, ["index", command])
 

@@ -25,6 +25,28 @@
    - Semgrep ve git yalnızca `subprocess.run(..., shell=False)` ve argüman listesi ile çalıştırılır.
    - Hedef yollar `workspace_root` dışına çıkamaz (`TargetError`).
    - Ağ erişimi varsayılan olarak kapalıdır (`security.allow_network = false`).
+7. **Taranan repo güvenilmeyen veridir: güvenilir durumu o belirlemez (D-P6):** repodaki hiçbir şey,
+   Aegis'in güvenilir durumu nereden okuyacağına ya da repo dışında nereye yazacağına karar veremez ve
+   Aegis repoya konabilecek durumu güvenilir saymaz.
+   - **Durum repoda değil, kullanıcı durum dizinindedir:** audit log / LLM karar önbelleği ve ChromaDB
+     karar deposu varsayılan olarak `$XDG_STATE_HOME/aegis` (yoksa `~/.local/state/aegis`) altında,
+     tarama kökünün yolundan türeyen repo başına bir alt dizindedir. Anahtar git remote'tan değil
+     yoldan türer (`.git/config` repoya aittir). Repodaki bir `.aegis/audit` — sahte `false_positive`
+     kayıtlarıyla — hiçbir zaman önbellek olarak okunmaz. Eski `<repo>/.aegis/` dizinleri artık
+     kullanılmaz (önbellek bir kez yeniden kurulur).
+   - **Repo yapılandırması yolları dışarı yönlendiremez:** tarama kökündeki `aegis.toml` kök dışındaki
+     bir dosyaya symlink olamaz ve `report.output`, `store.path`, `scan.rules_dir`, `scan.targets`
+     symlink'ler izlendikten sonra da kökün içinde kalmalıdır (aksi halde `ConfigError`, exit 2; hata
+     yalnızca alanı adlandırır). Yerel `.env` yol türündeki `AEGIS_*` değişkenlerini
+     (`AEGIS_STORE_PATH`, `*_PATH`/`*_DIR`/`*_OUTPUT`/`*_FILE`) ayarlayamaz; kullanıcının kendi
+     `~/.config/aegis/.env` dosyası, gerçek ortam değişkenleri ve komut satırı seçenekleri yetkili kalır.
+   - **Rapor yazımı symlink izlemez:** kök içinde yazılmış bir çıktı yolu (`--output`, `report.output`,
+     `aegis triage` çıktısı) bir symlink ile kök dışına çıkıyorsa yazma reddedilir (exit 2); rapor,
+     tahmin edilemeyen adlı, `O_EXCL` ile açılan bir kardeş dosyaya yazılıp yeniden adlandırılır (önceden
+     konmuş `.rapor.json.tmp` symlink'i yazmayı yönlendiremez).
+   - Bilinen sınırlar: repo içindeki `rules/` dizini tespit kuralı olarak kullanılmaya devam eder (tasarım);
+     taranan reponun `aegis.toml` dosyası `store.path`'i repo *içindeki* bir dizine verebilir (karar bunu
+     yasaklamaz), o zaman oradaki ChromaDB repoya konmuş olabilir — varsayılanı (durum dizini) kullanın.
 
 ## 2. Güvenlik Testleri ve Denetim
 

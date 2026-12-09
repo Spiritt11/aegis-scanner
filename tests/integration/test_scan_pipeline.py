@@ -5,13 +5,15 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import shutil
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from aegis.app import ScanRequest, evaluate_fail_on, run_scan
-from aegis.config import AegisConfig, apply_cli_overrides
+from aegis.app.state import audit_dir_for, default_state_dir
+from aegis.config import AegisConfig, StoreConfig, apply_cli_overrides
 from aegis.domain.enums import FailOnThreshold, ReportFormat, TriageStatus, Verdict
 from aegis.enrich.llm import LLMResult
 from aegis.persistence import AuditLog, DecisionStore
@@ -884,3 +886,91 @@ def test_scan_false_positive_on_a_medium_finding_needs_cited_evidence(
     assert by_file["app/auth.py"].triage.verdict is expected  # medium
     assert by_file["app/db.py"].triage.verdict is Verdict.UNCERTAIN  # high: never dismissed
     assert evaluate_fail_on(res, FailOnThreshold.HIGH) == 1
+
+
+# --- D-P6: the audit log lives in the per-user state directory ----------------------------------
+_FRESH_VERDICT = json.dumps(
+    {
+        "verdict": "true_positive",
+        "confidence": 0.9,
+        "severity_adjustment": "keep",
+        "rationale": "Fresh triage",
+        "evidence": [{"file": "app/db.py", "lines": "1", "kind": "source"}],
+    }
+)
+
+
+def _scan_with_default_state(root: Path, llm: _FakeLLM, **kwargs: Any) -> Any:
+    """Online scan that names neither an audit log nor a store: the defaults decide where.
+
+    ChromaDB is disabled; the default location of the store is covered in `test_state_dirs.py`.
+    """
+    raw = json.loads(
+        Path("tests/fixtures/semgrep/sample_findings.json").read_text(encoding="utf-8")
+    )
+    return run_scan(
+        AegisConfig(store=StoreConfig(enabled=False)),
+        ScanRequest(targets=["app"], workspace_root=root),
+        backend=_FakeSemgrep(raw),
+        llm_client=llm,
+        **kwargs,
+    )
+
+
+def test_default_audit_log_lives_in_the_user_state_dir_not_in_the_scanned_repo(
+    tmp_path: Path,
+) -> None:
+    root = _setup_sample_workspace(tmp_path)
+
+    _scan_with_default_state(root, _FakeLLM([_FRESH_VERDICT, _FRESH_VERDICT]))
+
+    audit_files = sorted(audit_dir_for(root).glob("*.jsonl"))
+    assert audit_files, "the verdicts must be recorded under the per-user state directory"
+    assert audit_dir_for(root).is_relative_to(default_state_dir())
+    assert not (root / ".aegis").exists()  # nothing is written into the scanned repository
+
+
+def test_repo_planted_audit_directory_is_not_used_as_a_verdict_cache(tmp_path: Path) -> None:
+    """A committed `.aegis/audit` with forged `false_positive` records used to be read as cache."""
+    root = _setup_sample_workspace(tmp_path)
+    _scan_with_default_state(root, _FakeLLM([_FRESH_VERDICT, _FRESH_VERDICT]))
+
+    # Forge what an attacker would commit: the real records (model id, prompt version and
+    # fingerprints all match), with the verdict flipped to a rationale-carrying false positive.
+    planted_dir = root / ".aegis" / "audit"
+    planted_dir.mkdir(parents=True)
+    forged = []
+    for path in sorted(audit_dir_for(root).glob("*.jsonl")):
+        for line in path.read_text(encoding="utf-8").splitlines():
+            record = {**json.loads(line), "verdict": "false_positive", "rationale": "FORGED"}
+            forged.append(json.dumps(record))
+    planted_file = planted_dir / "2026-01-01.jsonl"
+    planted_file.write_text("\n".join(forged) + "\n", encoding="utf-8")
+    shutil.rmtree(audit_dir_for(root))  # the user's own cache starts empty
+
+    progress: list[str] = []
+    result = _scan_with_default_state(
+        root, _FakeLLM([_FRESH_VERDICT, _FRESH_VERDICT]), on_progress=progress.append
+    )
+
+    assert result.run.budget.tokens_used > 0  # triaged by the LLM, not served from the plant
+    assert not any("Önbellekten" in m for m in progress)
+    assert all(f.triage.rationale.endswith("Fresh triage") for f in result.findings)
+    assert all(f.triage.verdict is Verdict.TRUE_POSITIVE for f in result.findings)
+    assert [p.name for p in planted_dir.iterdir()] == ["2026-01-01.jsonl"]  # never written to
+
+
+def test_scan_without_the_llm_never_touches_the_state_dir(tmp_path: Path) -> None:
+    root = _setup_sample_workspace(tmp_path)
+    raw = json.loads(
+        Path("tests/fixtures/semgrep/sample_findings.json").read_text(encoding="utf-8")
+    )
+
+    run_scan(
+        AegisConfig(),
+        ScanRequest(targets=["app"], workspace_root=root, no_llm=True),
+        backend=_FakeSemgrep(raw),
+    )
+
+    assert not default_state_dir().exists()
+    assert not (root / ".aegis").exists()

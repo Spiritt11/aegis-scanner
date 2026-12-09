@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from aegis import __version__
+from aegis.app.state import audit_dir_for, decision_store_for
 from aegis.app.triage_batch import TriageRun, budget_from_config, triage_and_record
 from aegis.config import AegisConfig
 from aegis.detection import (
@@ -40,7 +41,7 @@ from aegis.domain.models import (
 )
 from aegis.enrich import LLMClient, build_llm_client
 from aegis.persistence import AuditLog, DecisionStore
-from aegis.persistence.audit import DEFAULT_AUDIT_DIR, recorded_confidence, utc_now_iso
+from aegis.persistence.audit import recorded_confidence, utc_now_iso
 
 
 @dataclass(frozen=True)
@@ -169,7 +170,7 @@ def _reuse_cached_verdicts(
     """Attach reusable audit verdicts; return the findings still to triage and the hit count.
 
     A record that does not parse into a valid verdict is a cache miss, never a crash: one bad
-    line in `.aegis/audit` must not abort the scan (the finding is simply triaged again).
+    line in the audit log must not abort the scan (the finding is simply triaged again).
     """
     pending: list[Finding] = []
     hits = 0
@@ -341,8 +342,8 @@ def run_scan(
                 config=config,
                 client=client,
                 budget=budget,
-                audit_log=audit_log or AuditLog(resolution.root / DEFAULT_AUDIT_DIR),
-                store=store or DecisionStore(Path(config.store.path), enabled=config.store.enabled),
+                audit_log=audit_log or AuditLog(audit_dir_for(resolution.root)),
+                store=store or decision_store_for(config, resolution.root),
                 warnings=warnings,
                 on_progress=on_progress,
             )
