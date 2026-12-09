@@ -299,21 +299,29 @@ def resolves_inside(path: Path, root: Path) -> bool:
 
 
 def _repo_path_values(cfg: AegisConfig) -> list[tuple[str, str]]:
-    """`(field, value)` of every path-valued setting; an empty value means "use the default"."""
+    """`(field, value)` of every path the repository may set (inside the root); empty = default."""
     values = [("scan.targets", target) for target in cfg.scan.targets]
     values.append(("scan.rules_dir", cfg.scan.rules_dir))
     values.append(("report.output", cfg.report.output or ""))
-    values.append(("store.path", cfg.store.path or ""))
     return [(field, value) for field, value in values if value]
 
 
 def _require_paths_inside_root(cfg: AegisConfig, root: Path) -> None:
-    """Reject a path setting of the repository's own config that resolves outside `root`.
+    """Reject a path setting of the repository's own config that it may not make.
 
-    The scanned repository is untrusted data (D-P6): its `aegis.toml` must not be able to point
-    the report, the decision store, the rules or the targets anywhere else, neither with `..` or
-    an absolute path nor through a symlink it contains. Only the field is named, never the value.
+    The scanned repository is untrusted data (D-P6). Its `aegis.toml` must not point the report,
+    the rules or the targets anywhere that resolves outside `root`, neither with `..` or an
+    absolute path nor through a symlink it contains. It may not set `store.path` at all, not even
+    to a directory inside the repository: a ChromaDB the repository ships there would be read back
+    as "similar past decisions" in the LLM prompt. Only the field is named, never the value.
     """
+    if cfg.store.path:
+        raise ConfigError(
+            "Taranan reponun aegis.toml dosyasında `store.path` ayarlanamaz (repo içindeki bir "
+            'yol bile olmaz): repoya konmuş bir ChromaDB, LLM istemine "benzer geçmiş kararlar" '
+            "olarak girerdi. Bunu kendi yapılandırma dosyanızda (repo dışında tutup `--config` ile "
+            "verin) ya da gerçek `AEGIS_STORE_PATH` ortam değişkeniyle ayarlayın."
+        )
     for field, value in _repo_path_values(cfg):
         if not resolves_inside(Path(value), root):
             raise ConfigError(

@@ -35,18 +35,19 @@
      kayıtlarıyla — hiçbir zaman önbellek olarak okunmaz. Eski `<repo>/.aegis/` dizinleri artık
      kullanılmaz (önbellek bir kez yeniden kurulur).
    - **Repo yapılandırması yolları dışarı yönlendiremez:** tarama kökündeki `aegis.toml` kök dışındaki
-     bir dosyaya symlink olamaz ve `report.output`, `store.path`, `scan.rules_dir`, `scan.targets`
-     symlink'ler izlendikten sonra da kökün içinde kalmalıdır (aksi halde `ConfigError`, exit 2; hata
-     yalnızca alanı adlandırır). Yerel `.env` yol türündeki `AEGIS_*` değişkenlerini
+     bir dosyaya symlink olamaz; `report.output`, `scan.rules_dir`, `scan.targets` symlink'ler
+     izlendikten sonra da kökün içinde kalmalıdır ve `store.path` **hiç ayarlanamaz** (repo içindeki
+     bir dizin bile olmaz: repoya konmuş bir ChromaDB "benzer geçmiş kararlar" olarak istemi
+     belirlerdi). İhlal `ConfigError` (exit 2); hata yalnızca alanı adlandırır. Store yolunu
+     kullanıcı kendi config dosyasında (repo dışında, `--config`) ya da gerçek `AEGIS_STORE_PATH`
+     ortam değişkeninde verir. Yerel `.env` yol türündeki `AEGIS_*` değişkenlerini
      (`AEGIS_STORE_PATH`, `*_PATH`/`*_DIR`/`*_OUTPUT`/`*_FILE`) ayarlayamaz; kullanıcının kendi
      `~/.config/aegis/.env` dosyası, gerçek ortam değişkenleri ve komut satırı seçenekleri yetkili kalır.
    - **Rapor yazımı symlink izlemez:** kök içinde yazılmış bir çıktı yolu (`--output`, `report.output`,
      `aegis triage` çıktısı) bir symlink ile kök dışına çıkıyorsa yazma reddedilir (exit 2); rapor,
      tahmin edilemeyen adlı, `O_EXCL` ile açılan bir kardeş dosyaya yazılıp yeniden adlandırılır (önceden
      konmuş `.rapor.json.tmp` symlink'i yazmayı yönlendiremez).
-   - Bilinen sınırlar: repo içindeki `rules/` dizini tespit kuralı olarak kullanılmaya devam eder (tasarım);
-     taranan reponun `aegis.toml` dosyası `store.path`'i repo *içindeki* bir dizine verebilir (karar bunu
-     yasaklamaz), o zaman oradaki ChromaDB repoya konmuş olabilir — varsayılanı (durum dizini) kullanın.
+   - Bilinen sınır: repo içindeki `rules/` dizini tespit kuralı olarak kullanılmaya devam eder (tasarım).
 
 ## 2. Güvenlik Testleri ve Denetim
 

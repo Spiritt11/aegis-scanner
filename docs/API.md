@@ -307,9 +307,13 @@ bildirilir. Kullanıcıya ait `~/.config/aegis/.env` ve gerçek süreç ortamı 
 
 **Taranan reponun `aegis.toml` dosyası (D-P6).** Tarama kökünün (çalışma dizininin) içindeki
 yapılandırma dosyası güvenilmeyen veridir: (1) kökün dışındaki bir dosyaya symlink ise reddedilir;
-(2) yol türündeki alanlar (`scan.targets`, `scan.rules_dir`, `report.output`, `store.path`)
+(2) yol türündeki alanlar (`scan.targets`, `scan.rules_dir`, `report.output`)
 symlink'ler izlendikten sonra da kökün içinde kalmalıdır (`..`, kök dışı mutlak yol veya içerdiği bir
-symlink ile dışarı çıkan değer `ConfigError`, exit 2; hata yalnızca alanı adlandırır, değeri yazmaz).
+symlink ile dışarı çıkan değer `ConfigError`, exit 2; hata yalnızca alanı adlandırır, değeri yazmaz);
+(3) `store.path` **hiç ayarlanamaz**, repo içindeki bir dizin bile olmaz (aynı `ConfigError`): repoya
+konmuş bir ChromaDB "benzer geçmiş kararlar" olarak LLM istemine girerdi. `store.path`'i kullanıcının
+kendi dosyası (repo dışında, `--config`), gerçek `AEGIS_STORE_PATH` ortam değişkeni ya da
+`~/.config/aegis/.env` verir.
 Kullanıcının kendi dosyası (kök dışında tutulup `--config` ile verilen, `~/.config/aegis/...`), gerçek
 ortam değişkenleri ve komut satırı seçenekleri bu kısıtlamaya tabi değildir. `store.path` verilmezse
 `$XDG_STATE_HOME/aegis/repos/<anahtar>/chroma` (yoksa `~/.local/state/aegis/...`) kullanılır; audit

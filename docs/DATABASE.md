@@ -66,10 +66,14 @@ $XDG_STATE_HOME/aegis/          # yoksa ~/.local/state/aegis/
   **çalışma dizininin** durum dizinine bakar.
 - **Davranış değişikliği:** eski sürümlerin `<repo>/.aegis/audit` ve `<repo>/.aegis/chroma` dizinleri
   artık okunmaz ve yazılmaz (`.gitignore`'daki `.aegis/` satırı eski dizinler içindir). Önbellek boş
-  başlar: bulgular bir kez yeniden triyajlanır. İsteğe bağlı olarak eski audit dosyalarını yeni
-  `audit/` dizinine elle kopyalayabilirsiniz; Aegis bunu kendiliğinden yapmaz, çünkü repodaki bir
-  dizinin içeriğine güvenilemez.
-- Repo kökündeki `aegis.toml` yalnızca repo içine işaret eden yollar verebilir (bkz. API.md §5).
+  başlar: bulgular bir kez yeniden triyajlanır. Eski audit dosyalarını yeni `audit/` dizinine elle
+  kopyalamak da eski LLM kararlarını geri getirmez, çünkü D-P5 ile triyaj politikası etiketi
+  `policy-13` oldu ve `prompt_version` eşleşmeyen kayıtlar hem önbellekte hem benzerlik sorgusunda
+  yok sayılır (tek seferlik yeniden triyaj; `--no-llm` etkilenmez). Aegis eski dizini kendiliğinden
+  taşımaz, çünkü repodaki bir dizinin içeriğine güvenilemez.
+- Repo kökündeki `aegis.toml` `report.output`, `scan.rules_dir` ve `scan.targets` için yalnızca repo
+  içine işaret eden yollar verebilir ve `store.path`'i **hiç** veremez (repo içindeki bir dizin bile
+  olmaz: repoya konmuş bir ChromaDB "benzer geçmiş kararlar" olarak prompt'a girerdi); bkz. API.md §5.
 - Planlanan (v0.2, henüz yok) Semgrep çıktı önbelleği `cache/semgrep-<hash>.json` de aynı repo durum dizinine
   girer; repoya yazılmaz.
 

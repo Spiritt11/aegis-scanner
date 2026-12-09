@@ -77,13 +77,83 @@ def test_a_repo_config_with_paths_inside_the_repo_is_accepted(repo: Path) -> Non
     _write_toml(
         repo,
         '[scan]\ntargets = ["src"]\nrules_dir = "rules"\n'
-        f'[report]\noutput = "reports/aegis"\n[store]\npath = "{repo / ".aegis" / "chroma"}"\n',
+        '[report]\noutput = "reports/aegis"\n[store]\nenabled = false\n',
     )
 
     cfg = load_config()
 
     assert cfg.confined_root == repo
     assert cfg.report.output == "reports/aegis"
+    assert cfg.store.path is None
+    assert cfg.store.enabled is False  # the store may still be switched off, just not moved
+
+
+@pytest.mark.parametrize(
+    "value",
+    [".aegis/chroma", "./db", "chroma", "@REPO@/.aegis/chroma", "src/../db"],
+    ids=["old-default", "dot-slash", "bare-name", "absolute-inside", "dotdot-back-inside"],
+)
+def test_a_repo_config_may_not_set_store_path_at_all_even_inside_the_repo(
+    repo: Path, value: str
+) -> None:
+    # A ChromaDB the repository ships would be read back as "similar past decisions" in the
+    # prompt, so the repository does not get a say in where the store lives, not even inside it.
+    (repo / "src").mkdir()
+    _write_toml(repo, f'[store]\npath = "{value.replace("@REPO@", str(repo))}"\n')
+
+    with pytest.raises(ConfigError) as excinfo:
+        load_config()
+
+    message = excinfo.value.message
+    assert excinfo.value.exit_code == 2
+    assert "store.path" in message
+    assert "AEGIS_STORE_PATH" in message  # where the user can set it instead
+    assert "--config" in message
+    assert value.replace("@REPO@", str(repo)) not in message  # the value is never echoed
+
+
+def test_an_empty_store_path_in_a_repo_config_means_the_default_and_is_accepted(
+    repo: Path,
+) -> None:
+    _write_toml(repo, '[store]\npath = ""\n')
+
+    assert load_config().store.path in (None, "")
+
+
+def test_the_real_environment_sets_the_store_path_next_to_a_repo_config(
+    repo: Path, outside: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write_toml(repo, '[report]\nformat = "json"\n')
+    monkeypatch.setenv("AEGIS_STORE_PATH", str(outside / "mine"))
+
+    cfg = load_config()
+
+    assert cfg.confined_root == repo  # the repository's own config is still confined
+    assert cfg.store.path == str(outside / "mine")
+
+
+def test_a_repo_config_store_path_does_not_beat_the_real_environment_variable(
+    repo: Path, outside: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # It is rejected outright; it neither wins nor is silently dropped in favour of the variable.
+    _write_toml(repo, '[store]\npath = ".aegis/chroma"\n')
+    monkeypatch.setenv("AEGIS_STORE_PATH", str(outside / "mine"))
+
+    with pytest.raises(ConfigError, match=r"store\.path"):
+        load_config()
+
+
+def test_a_repo_config_with_store_path_stops_the_scan_before_it_runs(
+    repo: Path, scans: list[object]
+) -> None:
+    _write_toml(repo, '[store]\npath = ".aegis/chroma"\n')
+
+    res = runner.invoke(app, ["scan", "src", "--no-llm", "--quiet"])
+
+    assert res.exit_code == 2
+    assert isinstance(res.exception, SystemExit)  # a message, not a traceback
+    assert "store.path" in res.stderr
+    assert scans == []
 
 
 def test_a_repo_config_may_not_set_the_confinement_marker_itself(repo: Path) -> None:
