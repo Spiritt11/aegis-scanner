@@ -338,3 +338,7 @@ def audit_prune(
         raise typer.Exit(code=2) from exc
     removed = AuditLog(audit_dir).prune(cutoff)
     typer.echo(f"Silinen audit dosyası: {removed}")
+
+
+if __name__ == "__main__":
+    app()
