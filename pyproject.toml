@@ -69,6 +69,8 @@ files = ["src/aegis"]
 [tool.pytest.ini_options]
 addopts = "-ra --strict-markers"
 testpaths = ["tests"]
+# Explicit, so pytest-asyncio does not warn and later versions keep the same scope.
+asyncio_default_fixture_loop_scope = "function"
 markers = [
     "unit: Fast unit tests without external dependencies",
     "integration: Pipeline integration tests with mocked external tools",

@@ -41,6 +41,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `aegis rules validate` no longer crashes on a directory named like a rule file (`sub.yml/`), and `aegis rules list` no longer lists it; both use the same rule-file definition as the scan.
 - `aegis index stats` and `aegis index clear` no longer print a traceback for an invalid `aegis.toml`, a missing `--config` file or an invalid `AEGIS_*` value (`AEGIS_ALLOW_NETWORK=maybe`): like every other command that loads the configuration they print `Hata: ...` on stderr and exit 2, and a ChromaDB error exits 1. Every command that loads the configuration is now covered by one parametrized test.
 - `python -m aegis.cli` printed nothing and exited 0 because the module had no `__main__` guard, and `python -m aegis` failed ("cannot be directly executed"); both now start the same CLI as the `aegis` script (new `src/aegis/__main__.py`).
+- The test run no longer prints pytest-asyncio's `asyncio_default_fixture_loop_scope is unset` deprecation warning: the option is set to `function` in `pyproject.toml`.
 
 ### Security
 - The `.env` in the working directory belongs to the scanned repository and is untrusted: it now loads only `AEGIS_*` keys (the three sensitive ones stay blocked). Before, any other key (`LD_PRELOAD`, `HTTPS_PROXY`, `SSL_CERT_FILE`, …) was written into the process environment and reached the git/Semgrep subprocesses and the LLM traffic. Ignored keys are reported by name only. The user's own `~/.config/aegis/.env` is unchanged.
