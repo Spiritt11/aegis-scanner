@@ -2,6 +2,13 @@
 
 > **2026-11-18 (D9): proje devam ediyor, benchmark skoruyla ölçerek.** Oturum başına bir PR.
 
+## Sahibinin kararını bekleyenler (2026-12-09 itibarıyla; ayrıntı DECISIONS.md)
+- **D-P4** — Google faturalandırması açılsın mı / hangi model? (ücretsiz katman günde 500 istek/proje/model)
+- **D-P5** — bağlam boşken LLM çağrısı ve kanıtsız medium/low FP kabulü
+- **D-P6** — `aegis.toml` ve `.aegis/audit` taranan repoya ne kadar güvensin?
+- Bu üçüne sahibi cevap verene kadar dokunma. Yeniden puanlama (2026-11-30 incelemesinin 59/100'ünü B2 düzeltmelerinden
+  sonra yeniden ölçmek) sahibi tarafından **ertelendi**; sahibi isterse yeniden istenir.
+
 ## B0 — Sıradaki (şef önerisi, 2026-11-21; sahibine sorulacak)
 1. ~~`v0.2.0` sürümü~~ — **YAPILDI 2026-11-21**.
 2. ~~vulpy online triage~~ — **YAPILDI 2026-11-21** (FIELD_TESTS.md (8)); bulgusu `aegis_exposure` ile düzeltildi.
@@ -20,18 +27,19 @@
 - `websockets.serve` için `origins=` eksikliği kuralı (saha denemesi 4).
 
 ## B2 — Kod incelemesinden (2026-11-30, 59/100) çıkan, düzeltilmeyen bulgular
-> 9 hata PR #18 ile merge edildi; 2026-12-08'de dört paketle (yerel `fix/b2-bugs`, push/PR bekliyor, HISTORY.md) şunlar
-> düzeltildi ve buradan çıkarıldı: açık hedef / yanlış `--rules` / bilinmeyen dil sessiz boş başarı, `--budget-*` / `--jobs` /
+> 9 hata PR #18 ile merge edildi; dört paketle (B2 turu, **PR #20, 2026-12-09'da `main`'e merge: `b7bf19c`**, HISTORY.md)
+> şunlar düzeltildi ve buradan çıkarıldı: açık hedef / yanlış `--rules` / bilinmeyen dil sessiz boş başarı, `--budget-*` / `--jobs` /
 > `--lang` doğrulaması, `ConfigError`/`repr` API anahtarı, `--changed-only` ASCII olmayan/izlenmeyen dosyalar, prompt
 > başlığı sanitize, redaksiyon (JSON/dict + aşırı maskeleme), analist kararı eziliyor, bozuk audit kaydı, kopya audit
-> kaydı bloğu, `.aegis/audit` sabiti (`DEFAULT_AUDIT_DIR`). **Önce:** `fix/b2-bugs`'u push et + PR aç (sahibinin onayıyla).
-> Kalanlar; "Onay gerekir" yazanlara sahibine sormadan başlama (DECISIONS.md D-P5, D-P6).
+> kaydı bloğu, `.aegis/audit` sabiti (`DEFAULT_AUDIT_DIR`); bağımsız incelemenin bulguları (1 önemli + 4 küçük) da PR #20 içinde
+> kapandı (PEM maskesi, `index rebuild` bozuk `confidence`, `rules list/validate` yineleyicisi, CHANGELOG); tek istisna
+> aşağıdaki tırnaksız-secret ödünleşimi (bilerek açık). Bekleyen dal/PR yok. Kalanlar; "Onay gerekir" yazanlara sahibine sormadan başlama (DECISIONS.md D-P5, D-P6).
 - Bağlam boşken LLM çağrılıyor ve sonuç önbelleğe yazılıyor; medium/low FP kanıtsız kabul (`enrich/triage.py`,
   `app/*_pipeline.py`) — tasarım, **onay gerekir** (D-P5).
 - `aegis.toml` ve `.aegis/audit` yolları taranan repoya güveniyor (symlink, `report.output`, `store.path`;
   `AEGIS_STORE_PATH` yerel `.env`'den hâlâ ayarlanabilir) — güven sınırı kararı, **onay gerekir** (D-P6; aşağıdaki
   "Küçük işler"deki audit notuyla aynı kök).
-- (2026-12-09, bağımsız inceleme bulgusu, **bilerek düzeltilmedi**) `redact()` içindeki tırnaksız `name=value` "kod gibi"
+- (2026-12-09, bağımsız inceleme bulgusu, **bilerek düzeltilmedi**, DECISIONS.md D13) `redact()` içindeki tırnaksız `name=value` "kod gibi"
   istisnası (`_CODE_VALUE`: nokta zinciri / çağrı / anahtar sözcük) bazı gerçek secret'ları maskesiz bırakıyor:
   `PASSWORD=Summer2024(!)`, `password=correct.horse.battery`, `spring.datasource.password=p4ss.w0rd`. Bu, veri akışını
   koruma ile sızıntı arasında bilinçli bir ödünleşim (LESSONS #28); ileride daraltılabilir (ör. `.env`/`.properties`/YAML

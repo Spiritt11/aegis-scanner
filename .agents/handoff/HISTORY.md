@@ -438,3 +438,26 @@ PR #1 (`full-review`) yalnızca Qodo'ya tüm kodu inceletmek için açılıp kap
 - Düzeltilmeyenler NEXT.md B2'de kaldı: D-P5/D-P6 (onay gerekir), maliyet modeli, `index rebuild` disk dolu sınırı, büyük
   refaktör. Yeni not: `index stats` / `index clear` `ConfigError`'ı yakalamıyor (traceback).
 
+### 2026-12-09 — şef + alt ajanlar (orkestra) — PR #20 merge, olay onarımı ve temizlik
+- **PR #20** (`fix/b2-bugs`, 2026-12-08 kaydındaki B2 hata düzeltme turu) `main`'e **merge commit `b7bf19c`**
+  ("Merge pull request #20 from Spiritt11/fix/b2-bugs") ile girdi. Merge öncesi D11 sırası uygulandı: şefin doğrulaması
+  (lint + test + dogfood), bağımsız salt okunur inceleme ajanı ve CI.
+  - İnceleme sonucu: **kritik bulgu yok; 1 önemli + 4 küçük**. Hepsi düzeltme turu 2'de (2026-12-08 kaydının sonunda
+    ayrıntılı: PEM maskesi daraltıldı, `index rebuild` bozuk `confidence`, `rules list/validate` tek kural-dosyası
+    yineleyicisi, CHANGELOG "Changed") kapatıldı; **tek istisna bilerek düzeltilmeyen tırnaksız-secret ödünleşimi**
+    (`redact()` içindeki tırnaksız `name=value` "kod gibi" istisnası) — NEXT.md B2'de, kararı DECISIONS.md D13.
+  - CI: ilk çalıştırma yalnızca **Python 3.11'de** kırıldı (karesel olmayan, doğrusal kodda mutlak süre eşiği aşıldı);
+    testler `assert_linear_time` ölçeklenme denetimine çevrildi. Sonraki çalıştırmada **3.11–3.15 + dogfood yeşil**.
+  - `main`: **721 test, kapsama %95**.
+- **Olay (aynı oturum): `GIT_DIR` sızıntısı yeniden üretilirken gerçek depo bozuldu.** Şef, hook'taki `GIT_DIR`
+  sızıntısını yeniden üretmek için test takımını `GIT_DIR` **gerçek depoyu gösterirken** çalıştırdı; gerçek-git kullanan
+  testler gerçek depoya yazdı: `fix/b2-bugs` üstünde 5 sahte commit, sahte `base` etiketi, paylaşılan yapılandırmada
+  `core.bare=true`. Onarım (şef, sahibinin onayıyla): dal eski ucuna geri alındı, `base` etiketi silindi,
+  `core.bare` tekrar `false` yapıldı — yani 2026-12-08 kaydındaki "`core.bare=true` kaldı" satırı **artık geçerli değil**.
+  Kalıcı düzeltme: `tests/conftest.py` autouse fixture'ı `GIT_*` değişkenlerini siliyor (üretim kodu değişmedi). Ders:
+  LESSONS.md süreç dersi 5 (böyle bir tekrarı atılabilir bir klonda dene).
+- **Temizlik:** tüm ajan worktree'leri, yerel `fix/b2-*` / `worktree-agent-*` dalları silindi; uzak `fix/b2-bugs` silindi.
+  Yalnızca `main` kaldı (açık PR yok); etiketler `v0.1.0`, `v0.2.0`.
+- Bu kayıtla 2026-12-08 kaydındaki "henüz push edilmedi / PR bekliyor" durumu da kapanmış oldu (eski kayıt değiştirilmedi).
+- Bekleyen sahip kararları değişmedi: D-P4, D-P5, D-P6. Yeniden puanlama (2026-11-30 incelemesinin 59/100'ünü B2
+  düzeltmelerinden sonra yeniden ölçmek) sahibi tarafından ertelendi. Bu kayıt ve onunla gelen commit yalnızca handoff'u günceller.

@@ -1,7 +1,7 @@
 # Dersler — harici incelemelerin bulduğu hatalar
 
 Qodo (`qodo-code-review[bot]`) şimdiye kadar **101 bulgu** verdi (PR #1: 28, PR #2: 7, PR #3: 17, PR #5: 5, PR #6: 7 — biri yanlış alarm, PR #7: 0, PR #8: 1, PR #9: 7 — biri push öncesi iç incelemede de bulunmuştu, PR #10: 3, PR #12: 2 — ikisi de redaction (karesel PEM taraması, 40 karakterlik etiket sınırı), PR #13: 15, PR #15: 9). Hiçbirini
-ruff/mypy/testler yakalamadı. Ayrıca 2026-11-30'da push öncesi **iç kod incelemesi** (3 inceleme ajanı) 2 kritik + 7 önemli hata buldu; onlar Qodo sayısına dahil değil, aşağıda `İ1–İ10` olarak. 2026-12-08'deki B2 düzeltme turunun (4 paket + entegrasyon) dersleri "B2 turu" bölümünde. Bu hatalardan çıkan *türler* kontrol listesi olarak
+ruff/mypy/testler yakalamadı. Ayrıca 2026-11-30'da push öncesi **iç kod incelemesi** (3 inceleme ajanı) 2 kritik + 7 önemli hata buldu; onlar Qodo sayısına dahil değil, aşağıda `İ1–İ10` olarak. 2026-12-08'deki B2 düzeltme turunun (4 paket + entegrasyon; PR #20, 2026-12-09'da merge, bağımsız inceleme + 2 düzeltme turu dahil) dersleri "B2 turu" bölümünde. Bu hatalardan çıkan *türler* kontrol listesi olarak
 [`.agents/skills/code-review/SKILL.md`](../skills/code-review/SKILL.md)'de; kod yazmadan ve push'tan
 önce o listeyle diff'i incele.
 
@@ -20,6 +20,13 @@ ruff/mypy/testler yakalamadı. Ayrıca 2026-11-30'da push öncesi **iç kod ince
    (önceden slot ayırma) düzeltildi ve her seferinde Qodo yeni bulgu çıkardı. Eşzamanlı kod
    (kilit, event loop, iptal, sıralama) en çok hata çıkan alan; tasarımı baştan düşün.
 4. **Her yeni seçenek için dokümanları güncelle:** `aegis.toml.example`, `docs/API.md`, `CHANGELOG.md`.
+5. **Bir hatayı yeniden üretirken gerçek deponun kendisine karşı deneme.** 2026-12-09'da şef, hook'taki `GIT_DIR` sızıntısını
+   yeniden üretmek için test takımını `GIT_DIR` gerçek depoyu gösterirken çalıştırdı; gerçek-git testleri gerçek depoya
+   yazdı (5 sahte commit, sahte `base` etiketi, `core.bare=true`). Ortam değişkeni / yapılandırma ile bozulabilecek bir
+   davranışı **atılabilir bir klonda** (`git clone --local` veya `mktemp -d` + `git init`) yeniden üret; deneme sonrası
+   `git status`, `git tag`, `git config core.bare` ve dal uçlarına bak. Paylaşılan yapılandırmayı (`.git/config`) onarmak
+   sahibinin onayını gerektirir (ajan yetkisi yok). Kalıcı düzeltme: `tests/conftest.py` autouse fixture'ı; kontrol listesi
+   `code-review` SKILL.md madde 37.
 
 ## İç kod incelemesi (2026-11-30, `fix/review-findings`) — 59/100; 2 kritik + 7 önemli hata düzeltildi
 
@@ -60,6 +67,7 @@ Hatalar yeni değil (İ-incelemesinden), ama düzeltirken çıkan dersler aşağ
 | Eksik `END`'de BEGIN'den metnin sonuna kadar maskeleme, `if b"-----BEGIN ..." in data:` gibi koddan sonraki her şeyi (işaretli satır dahil) LLM bağlamından sildi | Bir sızıntıyı (gövde okunur kalıyordu) kapatırken en geniş maskeyi seçtim; "sızıntı yok" kontrol edildi, "bağlam duruyor" edilmedi | Maskeyi **yapının kendisine** daralt (işaretçi + hemen ardından gelen base64 gövde/başlık satırları, ilk başka satırda dur); kod gibi görünen çevreyi (aynı satırda işaretçiden sonra metin) korumayı da test et (SKILL 8'in diğer yüzü). Aşırı maskeleme bir gerilemedir |
 | `index rebuild` tek bozuk `confidence` kaydında çöktü (`float("high")`, `float([...])`, `float(10**400)`); NaN indeks metadata'sına girdi | Aynı doğrulama `scan_pipeline`'da yazılmıştı ama başka bir katmanın (persistence) aynı veriyi okuyan koduna taşınmadı | Elle düzenlenebilir dosyadan okunan bir alanı **tek yardımcıyla** doğrula ve onu okuyan her yolda (önbellek, indeks, rapor) kullan; ortak yer alt katmanda (`persistence/audit.py`) olsun ki üst katmanı import etmesin |
 | Entegrasyon: iki paket aynı kavramı ayrı tanımladı (`_has_rule_files` + sabit / `has_rule_files`; `request.jobs` / `config.triage.jobs`) | Paralel paketler birbirini görmeden aynı ihtiyacı çözdü; ayrı ayrı incelenince ikisi de "temiz" | **Paralel paketleri birleştirirken tekrar ara:** aynı sabit/yardımcıyı iki yerde tanımlayan, aynı değeri iki yoldan okuyan yerleri `grep` ile bul ve tek tanıma indir (ayrı commit). Birleşim sonrası **tam** lint + test; metin çakışması yoksa bile anlamsal çakışma olabilir |
+| `rules list` / `rules validate` kendi `rglob`'unu kullandı (`sub.yml/` adlı dizin çöküyordu); `scan.languages=["python","go"]` reddi CHANGELOG'da "Fixed" altındaydı (PR #20 bağımsız incelemesi, küçük bulgular) | Tek bir keşif yineleyicisi (`iter_rule_files`) eklendi ama aynı işi yapan *diğer* çağıranlar (CLI komutları) taşınmadı; eskiden çalışan girdiyi reddeden doğrulama kullanıcıya göre bir davranış değişikliği | Yeni bir ortak yineleyici/yardımcı eklerken **tüm çağıranları `grep` ile bul** (`rglob`, `glob`, `iterdir`) ve hepsini ona taşı; eskiden kabul edilen girdiyi reddeden her doğrulamayı CHANGELOG'da "Changed"e yaz ("Fixed"e değil) |
 
 ## PR #15 (2026-11-21) — tur 1: 2 bulgu, ikisi de düzeltildi
 
