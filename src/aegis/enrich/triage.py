@@ -167,24 +167,35 @@ def _same_file(cited: str, finding_file: str) -> bool:
     return bool(a) and a == b
 
 
-def _has_visible_source_evidence(
+def _visible_lines(code_context: str) -> set[int]:
+    """Line numbers shown in `code_context` (`extract_context` prefixes each line with `N: `)."""
+    return {int(n) for n in _CONTEXT_LINE_RE.findall(code_context)}
+
+
+def _cites_visible_line(
     evidence: list[TriageEvidenceSchema], code_context: str, finding_file: str
 ) -> bool:
-    """True if a `source` evidence item cites the finding's file at a line shown in the context.
+    """True if an evidence item cites the finding's file at a line shown in the context.
 
     The context only ever contains the finding's own file, so a citation of another file (even
     with a matching line number) cannot be verified and does not count.
     """
-    visible = {int(n) for n in _CONTEXT_LINE_RE.findall(code_context)}
-    if not visible:
-        return False
+    visible = _visible_lines(code_context)
     for item in evidence:
-        if item.kind != "source" or not _same_file(item.file, finding_file):
+        if not _same_file(item.file, finding_file):
             continue
         referenced = [int(n) for n in _LINE_NUMBER_RE.findall(item.lines)]
         if any(n in visible for n in referenced):
             return True
     return False
+
+
+def _has_visible_source_evidence(
+    evidence: list[TriageEvidenceSchema], code_context: str, finding_file: str
+) -> bool:
+    """True if a `source` evidence item cites the finding's file at a line shown in the context."""
+    sources = [item for item in evidence if item.kind == "source"]
+    return _cites_visible_line(sources, code_context, finding_file)
 
 
 def _is_debug_mode_finding(finding: Finding) -> bool:
@@ -245,7 +256,7 @@ def _cites_visible_flagged_line(
     evidence: list[TriageEvidenceSchema], code_context: str, finding: Finding
 ) -> bool:
     """True if any evidence item cites (a span covering) a visible flagged line of its file."""
-    visible = {int(n) for n in _CONTEXT_LINE_RE.findall(code_context)}
+    visible = _visible_lines(code_context)
     loc = finding.location
     flagged = [n for n in range(loc.start_line, loc.end_line + 1) if n in visible]
     if not flagged:
@@ -406,6 +417,70 @@ def triage_prompt_version(lang: str = "en") -> str:
     return "sha256:" + hashlib.sha256(material.encode("utf-8")).hexdigest()[:16]
 
 
+def _is_severe(finding: Finding) -> bool:
+    return finding.severity in (Severity.HIGH, Severity.CRITICAL)
+
+
+def _missing_true_positive_note(finding: Finding) -> str:
+    """Why a true_positive was rejected: the most specific reason first; the generic flagged-line
+    note only for rules that declare `aegis_exposure` without matching a more specific class."""
+    if _is_debug_mode_finding(finding):
+        return _NO_FLAGGED_LINE_NOTE
+    if _is_hardcoded_credential_finding(finding):
+        return _NO_CREDENTIAL_LINE_NOTE
+    if _is_insecure_setting_finding(finding):
+        return _NO_SETTING_LINE_NOTE
+    if finding.exposure == EXPOSURE_FLAGGED_LINE:
+        return _NO_FLAGGED_LINE_NOTE
+    return _NO_SOURCE_NOTE
+
+
+def _gate_note(
+    verdict: Verdict,
+    evidence: list[TriageEvidenceSchema],
+    code_context: str,
+    finding: Finding,
+) -> str | None:
+    """Why the model's `verdict` cannot stand as given, or None if it can.
+
+    A true_positive needs the rule-8 evidence. A false_positive can never dismiss a high/critical
+    finding (only an analyst can).
+    """
+    if verdict is Verdict.TRUE_POSITIVE:
+        if _has_required_evidence(evidence, code_context, finding):
+            return None
+        return _missing_true_positive_note(finding)
+    if verdict is Verdict.FALSE_POSITIVE and _is_severe(finding):
+        return _SEVERE_FP_NOTE
+    return None
+
+
+@dataclass(frozen=True)
+class _Judgement:
+    """Verdict, confidence and rationale after Aegis's own gates were applied to a model reply."""
+
+    verdict: Verdict
+    confidence: float
+    rationale: str
+
+
+def _apply_gates(
+    parsed: TriageResponseSchema, finding: Finding, code_context: str, min_confidence: float
+) -> _Judgement:
+    """Enforce in code what the prompt only requests: confidence threshold and evidence gates.
+
+    A gate that overrules the model's verdict also caps its confidence: the model was sure of the
+    claim that was rejected, so that certainty must not ride along on the `uncertain` verdict.
+    """
+    verdict = Verdict.UNCERTAIN if parsed.confidence < min_confidence else parsed.verdict
+    note = _gate_note(verdict, parsed.evidence, code_context, finding)
+    if note is None:
+        return _Judgement(verdict, parsed.confidence, parsed.rationale)
+    return _Judgement(
+        Verdict.UNCERTAIN, min(parsed.confidence, min_confidence), f"{note} {parsed.rationale}"
+    )
+
+
 def _final_severity_adjustment(
     adjustment: SeverityAdjustment, verdict: Verdict, *, is_severe: bool
 ) -> SeverityAdjustment:
@@ -501,50 +576,18 @@ async def triage_finding(
             )
 
     assert parsed is not None
-    verdict = parsed.verdict
-    confidence = parsed.confidence
-    rationale = parsed.rationale
-    if parsed.confidence < min_confidence:
-        verdict = Verdict.UNCERTAIN
-
-    if verdict is Verdict.TRUE_POSITIVE and not _has_required_evidence(
-        parsed.evidence, code_context, finding
-    ):
-        # Rule 8 is enforced here, not only requested in the prompt. The model's confidence was
-        # in its (rejected) true_positive claim, so cap it below the confirmation threshold.
-        verdict = Verdict.UNCERTAIN
-        confidence = min(confidence, min_confidence)
-        # Most specific reason first; the generic flagged-line note only for rules that declare
-        # `aegis_exposure` without matching a more specific class.
-        if _is_debug_mode_finding(finding):
-            note = _NO_FLAGGED_LINE_NOTE
-        elif _is_hardcoded_credential_finding(finding):
-            note = _NO_CREDENTIAL_LINE_NOTE
-        elif _is_insecure_setting_finding(finding):
-            note = _NO_SETTING_LINE_NOTE
-        elif finding.exposure == EXPOSURE_FLAGGED_LINE:
-            note = _NO_FLAGGED_LINE_NOTE
-        else:
-            note = _NO_SOURCE_NOTE
-        rationale = f"{note} {rationale}"
-
-    is_severe = finding.severity in (Severity.HIGH, Severity.CRITICAL)
-    if is_severe and verdict is Verdict.FALSE_POSITIVE:
-        # LLM cannot dismiss high/critical findings; analyst override is required. As with rule 8,
-        # the model's confidence was in the overridden verdict, so it must not ride along.
-        verdict = Verdict.UNCERTAIN
-        confidence = min(confidence, min_confidence)
-        rationale = f"{_SEVERE_FP_NOTE} {rationale}"
-
-    adj = _final_severity_adjustment(parsed.severity_adjustment, verdict, is_severe=is_severe)
+    judgement = _apply_gates(parsed, finding, code_context, min_confidence)
+    adj = _final_severity_adjustment(
+        parsed.severity_adjustment, judgement.verdict, is_severe=_is_severe(finding)
+    )
 
     evidence = tuple(Evidence(kind=e.kind, file=e.file, lines=e.lines) for e in parsed.evidence)
     triage_verdict = TriageVerdict(
         status=TriageStatus.TRIAGED,
-        verdict=verdict,
-        confidence=round(confidence, 4),
+        verdict=judgement.verdict,
+        confidence=round(judgement.confidence, 4),
         severity_adjustment=adj,
-        rationale=redact(rationale),
+        rationale=redact(judgement.rationale),
         remediation=redact(parsed.remediation),
         evidence=evidence,
         model_id=client.model_id,
