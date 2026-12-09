@@ -83,7 +83,9 @@ Lint and tests did not catch any of these; each one shipped and was found in ext
     text (whole files instead of snippets), time it on crafted input. Lazy `[\s\S]*?` with a fixed
     suffix, and unbounded runs that restart at every word boundary, can turn quadratic. So can a fix
     that makes a pattern case/whitespace-tolerant: `<\s*/?\s*tag\s*>` (two adjacent `\s*`) took ~4 s on
-    `<` plus 40,000 spaces; re-measure after every widening.
+    `<` plus 40,000 spaces; re-measure after every widening. Test the *scaling* (time at n and 4n, the
+    `assert_linear_time` fixture), never an absolute wall-clock limit: Python 3.11's regex engine is several
+    times slower than 3.15's, so a fixed limit fails CI on a linear pattern.
 24. **Determinism of external tools:** Does a subprocess (Semgrep, git) produce the same output on identical
     input? Parallelism, timeouts or network-fetched configs can make results flap; run it twice before
     comparing "before vs after". Every user-facing command (e.g. `rules validate --strict`) needs a test.

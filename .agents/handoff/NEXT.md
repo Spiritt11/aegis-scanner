@@ -31,6 +31,12 @@
 - `aegis.toml` ve `.aegis/audit` yolları taranan repoya güveniyor (symlink, `report.output`, `store.path`;
   `AEGIS_STORE_PATH` yerel `.env`'den hâlâ ayarlanabilir) — güven sınırı kararı, **onay gerekir** (D-P6; aşağıdaki
   "Küçük işler"deki audit notuyla aynı kök).
+- (2026-12-09, bağımsız inceleme bulgusu, **bilerek düzeltilmedi**) `redact()` içindeki tırnaksız `name=value` "kod gibi"
+  istisnası (`_CODE_VALUE`: nokta zinciri / çağrı / anahtar sözcük) bazı gerçek secret'ları maskesiz bırakıyor:
+  `PASSWORD=Summer2024(!)`, `password=correct.horse.battery`, `spring.datasource.password=p4ss.w0rd`. Bu, veri akışını
+  koruma ile sızıntı arasında bilinçli bir ödünleşim (LESSONS #28); ileride daraltılabilir (ör. `.env`/`.properties`/YAML
+  bağlamında istisnayı kapatmak). Daraltırken `request.form["password"]` / `get_password()` / `settings.SECRET` gibi okuma
+  biçimleri kalmalı (`tests/security/test_redaction_assignments.py::_MUST_STAY`).
 - Maliyet modeli sağlayıcıyı model adından tahmin ediyor (`enrich/llm.py` ~99).
 - `index rebuild`: `clear()` sonrası yazma da başarısız olursa (disk dolu) eski indeks kaybolur; audit'ten yeniden kurulabilir.
 - (2026-12-08, kapsam dışı bırakıldı) `aegis index stats` ve `aegis index clear` `ConfigError`/`EnrichmentError`'ı

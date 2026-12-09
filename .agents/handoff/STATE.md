@@ -1,6 +1,6 @@
 # Şu anki durum
 
-> Son güncelleme: **2026-12-08** (şef + alt ajanlar + entegrasyon ajanı). Her oturum sonunda baştan güncellenir.
+> Son güncelleme: **2026-12-09** (şef + alt ajanlar + entegrasyon ajanı; PR #20 düzeltme turları). Her oturum sonunda baştan güncellenir.
 
 ## Kapsam kararı (güncel: 2026-11-18, D9)
 **Proje devam ediyor; ölçerek ilerleniyor.** Tespit/rapor iyileştirmeleri benchmark skoruyla (`benchmarks/`,
@@ -36,7 +36,7 @@ Bu düzen `.agents/skills/orkestra/` skill'inde yazılı (şef yalnızca kontrol
 ## Kalite durumu
 - `main` (2026-12-06): 367 test, kapsama %94, CI (3.11–3.15 + dogfood) PR #18'de yeşil.
 - **`fix/b2-bugs` (2026-12-08, yerel, CI'dan geçmedi):** `scripts/lint.sh` (ruff + `mypy --strict` + import-linter 2/2) temiz;
-  `scripts/test.sh`: **696 test, kapsama %95** (`GIT_DIR` ayarlıyken de geçer); dogfood (`aegis scan src --no-llm --fail-on high`) exit 0. Python 3.15.2'de
+  `scripts/test.sh`: **721 test, kapsama %95** (`GIT_DIR` ayarlıyken de geçer); dogfood (`aegis scan src --no-llm --fail-on high`) exit 0. Python 3.15.2'de
   çalıştırıldı; 3.11–3.14 yalnızca CI'da görülecek.
 - **Qodo planı bitti (sahibi, 2026-12-06): şu an Qodo yok** — PR'lara `qodo-code-review[bot]` incelemesi gelmiyor, `/review`
   işe yaramıyor. PR ön kontrolü: bağımsız inceleme alt ajanı (orkestra skill'i "Bağımsız inceleme") + şefin diff okuması +

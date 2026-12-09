@@ -398,7 +398,7 @@ PR #1 (`full-review`) yalnızca Qodo'ya tüm kodu inceletmek için açılıp kap
     analist kararı LLM kararıyla ezilmiyor.
   - **D `fix/b2-redact-prompt`** (`dadd676`, `1b59bfb`) — `redact()`: JSON/dict biçimli secret, `cfg["x"] = "..."`,
     `Authorization: Basic` maskeleniyor; yalnızca secret *okuyan* kod (`password = request.form["password"]`) artık
-    kesilmiyor; BEGIN'i olup END'i olmayan PEM sonuna kadar maskeleniyor. Güvenilir prompt başlığındaki `rule_id` / `cwe` /
+    kesilmiyor; BEGIN'i olup END'i olmayan PEM metnin sonuna kadar maskeleniyordu (2026-12-09'da daraltıldı, aşağıda). Güvenilir prompt başlığındaki `rule_id` / `cwe` /
     dosya yolu temizleniyor (kontrol karakteri, ayraç etiketi, 500 karakter); ayraç eşleşmesi büyük/küçük harf ve iç
     boşluktan bağımsız ve doğrusal zamanlı.
 - **Entegrasyon (`fix/b2-bugs`, henüz push edilmedi, PR bekliyor):** A, B, C, D sırayla `--no-ff` birleştirildi. Tek çakışma:
@@ -422,6 +422,19 @@ PR #1 (`full-review`) yalnızca Qodo'ya tüm kodu inceletmek için açılıp kap
   depoyu gösterirken doğruluyor. Üretim kodu (`detection/runner.py`) değişmedi. Hasar onarımı: dal ucu `3eaed11`'e
   geri alındı (`reset --mixed`), `base` etiketi silindi; **`core.bare=true` paylaşılan `.git/config`'te kaldı** (ajan
   onarım yetkisi yok) — `git config core.bare false` ile düzeltilmeli. 696 test.
+- **Düzeltme turu 2 (2026-12-09; PR #20 push edildikten sonra, bağımsız inceleme + CI Python 3.11):**
+  (1) CI 3.11'de `test_assignment_patterns_are_not_quadratic[repeated-token-quote]` 2,7 sn sürdü (mutlak 1,5 sn sınırı);
+  algoritma doğrusaldı, 3.11'in regex motoru yavaş. Mutlak süre sınırları `tests/conftest.py::assert_linear_time` ile
+  ölçeklenme denetimine çevrildi (n ve 4n'de süre, en iyi 2; 4n süresi 8·t(n)+ε'u aşarsa hata); eski karesel regex ile
+  doğrulandı (3,0 sn → 47,9 sn). (2) İnceleme bulgusu: `_mask_private_keys` END'i olmayan BEGIN'de metnin sonuna kadar
+  maskeliyordu; `if b"-----BEGIN RSA PRIVATE KEY-----" in data:` gibi kodda işaretli satır dahil sonraki her şey LLM
+  bağlamından siliniyordu (main'e göre gerileme). Artık yalnızca işaretçi + hemen ardından gelen PEM gövdesi
+  (`Proc-Type`/`DEK-Info` başlıkları, bir boş satır, base64 satırları) maskeleniyor; ilk başka satırda duruyor
+  (`domain/redact.py::_truncated_block_end`). (3) `index rebuild` tek bozuk `confidence` kaydında çöküyordu: doğrulama
+  `persistence/audit.py::recorded_confidence`'a taşındı (scan önbelleği ile ortak), geçersiz kayıt atlanıp uyarı
+  veriliyor. (4) `rules list/validate` kendi `rglob`'unu kullanıyordu (`sub.yml/` dizini çöküyordu) → `iter_rule_files`.
+  (5) CHANGELOG: `scan.languages` reddi "Changed"e (eskiden çalışan `["python","go"]` artık hata). (6) İnceleme bulgusu
+  (tırnaksız `name=value` istisnası bazı secret'ları maskesiz bırakıyor) bilerek düzeltilmedi, NEXT.md B2. 721 test.
 - Düzeltilmeyenler NEXT.md B2'de kaldı: D-P5/D-P6 (onay gerekir), maliyet modeli, `index rebuild` disk dolu sınırı, büyük
   refaktör. Yeni not: `index stats` / `index clear` `ConfigError`'ı yakalamıyor (traceback).
 
