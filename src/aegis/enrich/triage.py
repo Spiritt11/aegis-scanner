@@ -140,6 +140,17 @@ _NO_FLAGGED_LINE_NOTE = (
 _CONTEXT_LINE_RE = re.compile(r"^(\d+): ", re.MULTILINE)
 _LINE_NUMBER_RE = re.compile(r"\d+")
 
+# Prompt framing. `<untrusted_code>` tags are matched ignoring case and inner whitespace
+# (`</UNTRUSTED_CODE >`): a model reads those as the same tag, so the neutralizer must too.
+_DELIMITER_RE = re.compile(r"<\s*(?:/\s*)?untrusted_code\s*>", re.IGNORECASE)
+# The trusted header lists the rule id, CWE and file of a finding. They come from the scanned repo
+# (a file name may hold newlines and anything else), so each is made one short, inert line first.
+# 500 is the `max_length` of the evidence `file` field, so even a cut path can still be cited.
+_HEADER_FIELD_MAX_CHARS = 500
+_CONTROL_TO_SPACE = {
+    code: " " for code in (*range(0x20), *range(0x7F, 0xA0), 0x2028, 0x2029)
+}  # C0/C1 controls (incl. \n, \r) and the Unicode line/paragraph separators
+
 
 def _normalize_path(path: str) -> str:
     return path.strip().replace("\\", "/").removeprefix("./").lstrip("/")
@@ -151,7 +162,8 @@ def _same_file(cited: str, finding_file: str) -> bool:
     Suffix or basename matches are rejected: `other/app/views.py` or `views.py` could name a
     different file than `app/views.py`. The prompt shows the exact path to cite.
     """
-    a, b = _normalize_path(cited), _normalize_path(finding_file)
+    a = _normalize_path(cited)
+    b = _normalize_path(_header_field(finding_file))  # the path as the prompt showed it
     return bool(a) and a == b
 
 
@@ -302,9 +314,17 @@ def _strip_json_fences(raw: str) -> str:
 
 def _neutralize_delimiters(text: str) -> str:
     """Prevent untrusted code from breaking out of `<untrusted_code>` tags."""
-    return text.replace("<untrusted_code>", "&lt;untrusted_code&gt;").replace(
-        "</untrusted_code>", "&lt;/untrusted_code&gt;"
-    )
+    return _DELIMITER_RE.sub(lambda tag: f"&lt;{tag.group(0)[1:-1]}&gt;", text)
+
+
+def _header_field(value: str) -> str:
+    """Make a repo-supplied value safe for the trusted prompt header, outside `<untrusted_code>`.
+
+    One line (control characters and line breaks become spaces), delimiter tags neutralized,
+    at most `_HEADER_FIELD_MAX_CHARS` characters. Ordinary values come back unchanged.
+    """
+    one_line = value.translate(_CONTROL_TO_SPACE)
+    return _neutralize_delimiters(one_line)[:_HEADER_FIELD_MAX_CHARS]
 
 
 def build_triage_prompts(
@@ -340,10 +360,10 @@ def build_triage_prompts(
     loc = finding.location
     user_prompt = (
         f"Finding:\n"
-        f"- rule_id: {finding.rule_id}\n"
+        f"- rule_id: {_header_field(finding.rule_id)}\n"
         f"- severity: {finding.severity.value}\n"
-        f"- cwe: {finding.cwe or 'unknown'}\n"
-        f"- file: {loc.file}:{loc.start_line}-{loc.end_line}\n"
+        f"- cwe: {_header_field(finding.cwe or 'unknown')}\n"
+        f"- file: {_header_field(loc.file)}:{loc.start_line}-{loc.end_line}\n"
         f"{exposure_line}"
         f"{lang_instruction}\n"
         f"<untrusted_code>\n"

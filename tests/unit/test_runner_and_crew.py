@@ -29,16 +29,19 @@ def _fake_git(
     calls: list[dict[str, Any]] = []
     monkeypatch.setattr("shutil.which", lambda _: "/usr/bin/git")
 
-    def _run(args: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+    def _run(args: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
         calls.append({"args": args, "shell": kwargs.get("shell")})
-        return subprocess.CompletedProcess(args, returncode, stdout=stdout, stderr=stderr)
+        # Real git output is bytes (paths need not be valid UTF-8); `-z` separates names by NUL.
+        return subprocess.CompletedProcess(
+            args, returncode, stdout=stdout.encode(), stderr=stderr.encode()
+        )
 
     monkeypatch.setattr("subprocess.run", _run)
     return calls
 
 
 def test_git_changed_files_against_head(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    calls = _fake_git(monkeypatch, stdout="app/a.py\n\n  app/b.py \n")
+    calls = _fake_git(monkeypatch, stdout="app/a.py\0\0app/b.py\0")
     changed = _git_changed_files(tmp_path, None)
     assert changed == {(tmp_path / "app/a.py").resolve(), (tmp_path / "app/b.py").resolve()}
     assert calls[0]["shell"] is False

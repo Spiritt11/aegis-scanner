@@ -11,11 +11,12 @@ from rich.console import Console
 
 from aegis import __version__
 from aegis.app import ScanRequest, TriageRequest, evaluate_fail_on, run_scan, run_triage
-from aegis.config import load_config
-from aegis.detection import SemgrepRunner
+from aegis.config import apply_cli_overrides, load_config
+from aegis.detection import SemgrepRunner, iter_rule_files
 from aegis.domain.enums import FailOnThreshold, ReportFormat, Verdict
 from aegis.domain.errors import AegisError, ConfigError, ScannerError
 from aegis.persistence import AuditLog, DecisionStore
+from aegis.persistence.audit import DEFAULT_AUDIT_DIR
 from aegis.reporting import render_report
 
 app = typer.Typer(
@@ -32,6 +33,11 @@ app.add_typer(rules_app, name="rules")
 app.add_typer(index_app, name="index")
 app.add_typer(audit_app, name="audit")
 app.add_typer(config_app, name="config")
+
+
+_JOBS_HELP = "LLM eşzamanlılık sınırı (1-32; varsayılan: triage.jobs)."
+_BUDGET_USD_HELP = "USD bütçe sınırı (>= 0; 0 = sınırsız; varsayılan: budget.usd)."
+_BUDGET_TOKENS_HELP = "Token bütçe sınırı (>= 0; 0 = sınırsız; varsayılan: budget.tokens)."
 
 
 def _exit_with_error(exc: AegisError) -> NoReturn:
@@ -66,12 +72,10 @@ def scan(
         bool, typer.Option("--changed-only", help="Yalnızca git diff dosyaları.")
     ] = False,
     rules: Annotated[Path | None, typer.Option("--rules", help="Ek Semgrep kural dizini.")] = None,
-    jobs: Annotated[int | None, typer.Option("--jobs", help="LLM eşzamanlılık sınırı.")] = None,
-    budget_usd: Annotated[
-        float | None, typer.Option("--budget-usd", help="USD bütçe sınırı.")
-    ] = None,
+    jobs: Annotated[int | None, typer.Option("--jobs", help=_JOBS_HELP)] = None,
+    budget_usd: Annotated[float | None, typer.Option("--budget-usd", help=_BUDGET_USD_HELP)] = None,
     budget_tokens: Annotated[
-        int | None, typer.Option("--budget-tokens", help="Token bütçe sınırı.")
+        int | None, typer.Option("--budget-tokens", help=_BUDGET_TOKENS_HELP)
     ] = None,
     no_cache: Annotated[bool, typer.Option("--no-cache", help="Audit önbelleğini atla.")] = False,
     exclude_tests: Annotated[
@@ -88,12 +92,20 @@ def scan(
             help="Vendor, dist/build ve küçültülmüş (*.min.js) dosyaları hariç tut.",
         ),
     ] = False,
-    lang: Annotated[str | None, typer.Option("--lang", help="Triyaj dili (en|tr).")] = None,
+    lang: Annotated[
+        str | None, typer.Option("--lang", help="Triyaj dili (en|tr; varsayılan: triage.lang).")
+    ] = None,
     quiet: Annotated[bool, typer.Option("--quiet", "-q", help="Yalnızca rapor çıktısı.")] = False,
 ) -> None:
     """Verilen hedefleri tara ve rapor üret."""
     try:
-        cfg = load_config(config_file)
+        cfg = apply_cli_overrides(
+            load_config(config_file),
+            jobs=jobs,
+            budget_usd=budget_usd,
+            budget_tokens=budget_tokens,
+            lang=lang,
+        )
         targets = paths or cfg.scan.targets
         req = ScanRequest(
             targets=targets,
@@ -102,13 +114,9 @@ def scan(
             baseline=baseline,
             changed_only=changed_only,
             rules_dir=rules,
-            jobs=jobs,
-            budget_usd=budget_usd,
-            budget_tokens=budget_tokens,
             no_cache=no_cache,
             exclude_tests=exclude_tests,
             exclude_vendor=exclude_vendor,
-            lang=lang,
         )
         err_console = Console(stderr=True)
         progress_cb = None if quiet else (lambda msg: err_console.print(f"[dim]{msg}[/dim]"))
@@ -150,17 +158,16 @@ def triage(
     ] = None,
     rationale: Annotated[str, typer.Option("--rationale", help="Karar gerekçesi.")] = "",
     output: Annotated[Path | None, typer.Option("--output", help="Güncel JSON çıktısı.")] = None,
-    jobs: Annotated[int | None, typer.Option("--jobs", help="LLM eşzamanlılık sınırı.")] = None,
+    jobs: Annotated[int | None, typer.Option("--jobs", help=_JOBS_HELP)] = None,
 ) -> None:
     """Mevcut JSON raporu üzerinde LLM triyajı veya manuel analist kararı uygula."""
     try:
-        cfg = load_config(config_file)
+        cfg = apply_cli_overrides(load_config(config_file), jobs=jobs)
         req = TriageRequest(
             report_path=report,
             fingerprint=fingerprint,
             verdict=verdict,
             rationale=rationale,
-            jobs=jobs,
         )
         updated = run_triage(cfg, req)
         rendered = render_report(updated, ReportFormat.JSON)
@@ -217,7 +224,7 @@ def rules_list(
     if not rules_dir.exists():
         typer.echo(f"Özel kural dizini yok: {rules_dir}")
         return
-    files = sorted(p for p in rules_dir.rglob("*") if p.suffix in {".yml", ".yaml"})
+    files = sorted(iter_rule_files(rules_dir))
     if not files:
         typer.echo("Özel kural dosyası bulunamadı.")
         return
@@ -237,7 +244,7 @@ def rules_validate(
     if not rules_dir.exists():
         typer.echo(f"Özel kural dizini yok: {rules_dir}", err=True)
         raise typer.Exit(code=2)
-    files = sorted(p for p in rules_dir.rglob("*") if p.suffix in {".yml", ".yaml"})
+    files = sorted(iter_rule_files(rules_dir))
     if not files:
         typer.echo("Doğrulanacak kural dosyası bulunamadı.", err=True)
         raise typer.Exit(code=2)
@@ -281,9 +288,9 @@ def index_clear(
 @index_app.command("rebuild")
 def index_rebuild(
     config_file: Annotated[Path | None, typer.Option("--config")] = None,
-    audit_dir: Annotated[Path, typer.Option("--audit-dir", help="Audit log dizini.")] = Path(
-        ".aegis/audit"
-    ),
+    audit_dir: Annotated[
+        Path, typer.Option("--audit-dir", help="Audit log dizini.")
+    ] = DEFAULT_AUDIT_DIR,
 ) -> None:
     """Audit log'dan ChromaDB indeksini yeniden inşa et."""
     try:
@@ -313,9 +320,9 @@ def index_rebuild(
 @audit_app.command("prune")
 def audit_prune(
     before: Annotated[str, typer.Option("--before", help="YYYY-MM-DD öncesi dosyaları sil.")],
-    audit_dir: Annotated[Path, typer.Option("--audit-dir", help="Audit log dizini.")] = Path(
-        ".aegis/audit"
-    ),
+    audit_dir: Annotated[
+        Path, typer.Option("--audit-dir", help="Audit log dizini.")
+    ] = DEFAULT_AUDIT_DIR,
 ) -> None:
     """Belirtilen tarihten eski audit dosyalarını temizle."""
     try:

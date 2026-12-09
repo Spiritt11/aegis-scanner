@@ -10,7 +10,13 @@ import pytest
 
 from aegis.domain.enums import Severity, TriageStatus, Verdict
 from aegis.domain.errors import EnrichmentError
-from aegis.domain.models import Finding, FindingMetadata, Location, TriageVerdict
+from aegis.domain.models import (
+    ANALYST_MODEL_ID,
+    Finding,
+    FindingMetadata,
+    Location,
+    TriageVerdict,
+)
 from aegis.persistence.decision_store import DecisionStore
 
 pytestmark = pytest.mark.unit
@@ -33,6 +39,11 @@ class _FakeCollection:
     ) -> None:
         for idx, fid in enumerate(ids):
             self.records[fid] = {"document": documents[idx], "metadata": metadatas[idx]}
+
+    def get(self, *, ids: list[str], include: list[str] | None = None) -> dict[str, Any]:
+        """Like Chroma: only ids that exist come back."""
+        found = [fid for fid in ids if fid in self.records]
+        return {"ids": found, "metadatas": [self.records[fid]["metadata"] for fid in found]}
 
     def query(
         self,
@@ -201,6 +212,47 @@ def test_rebuild_keeps_latest_record_and_skips_incomplete(
     assert fake_col.records["sha256:a"]["metadata"]["verdict"] == "false_positive"
 
 
+@pytest.mark.parametrize(
+    "confidence",
+    ["high", [0.9], {"v": 1}, 10**400, float("nan"), float("inf"), 1.5, -0.1, True],
+    ids=["str", "list", "dict", "huge-int", "nan", "inf", "above-1", "negative", "bool"],
+)
+def test_rebuild_skips_a_record_with_an_invalid_confidence_instead_of_crashing(
+    chromadb_installed: None,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    confidence: object,
+) -> None:
+    # One hand-edited line used to abort `aegis index rebuild` (ValueError / TypeError /
+    # OverflowError) or, for NaN, put NaN into the index metadata.
+    fake_col = _FakeCollection()
+    store = DecisionStore(tmp_path / "chroma", enabled=True)
+    monkeypatch.setattr(store, "_get_collection", lambda: fake_col)
+    records = [
+        {"fingerprint": "sha256:good", "verdict": "true_positive", "confidence": 0.85},
+        {"fingerprint": "sha256:bad", "verdict": "true_positive", "confidence": confidence},
+        {"fingerprint": "sha256:none", "verdict": "false_positive", "confidence": None},
+    ]
+
+    with caplog.at_level("WARNING", logger="aegis.persistence.decision_store"):
+        assert store.rebuild_from_audit(records) == 2
+
+    assert set(fake_col.records) == {"sha256:good", "sha256:none"}
+    assert fake_col.records["sha256:good"]["metadata"]["confidence"] == 0.85
+    assert fake_col.records["sha256:none"]["metadata"]["confidence"] == 0.0
+    assert "1 audit kaydı geçersiz güven değeri" in caplog.text
+
+
+def test_rebuild_with_only_invalid_confidences_keeps_the_existing_index(tmp_path: Path) -> None:
+    store_dir = _store_dir_with_index(tmp_path)
+    store = DecisionStore(store_dir, enabled=True)
+    records = [{"fingerprint": "sha256:a", "verdict": "true_positive", "confidence": "high"}]
+
+    assert store.rebuild_from_audit(records) == 0
+    assert (store_dir / "index.bin").read_bytes() == b"existing index"
+
+
 def test_disabled_store_is_noop(tmp_path: Path) -> None:
     store = DecisionStore(tmp_path / "chroma", enabled=False)
     assert store.upsert_findings([_sample_finding()]) == 0
@@ -365,3 +417,192 @@ def test_rebuild_from_audit_keeps_prompt_version(
     meta = {k: v["metadata"] for k, v in fake_col.records.items()}
     assert meta["sha256:repoA:sha256:cur"]["prompt_version"] == "sha256:v2"
     assert meta["sha256:repoA:sha256:legacy"]["prompt_version"] == ""
+
+
+# --- An analyst decision is never replaced by an LLM verdict for the same finding --------------
+_DOC_ID = "sha256:repoA:sha256:1"
+
+
+def _decided(
+    verdict: Verdict, model_id: str, *, fp: str = "sha256:1", rationale: str = "why"
+) -> Finding:
+    finding = _sample_finding(fp=fp)
+    finding.triage = TriageVerdict(
+        status=TriageStatus.TRIAGED,
+        verdict=verdict,
+        confidence=1.0 if model_id == ANALYST_MODEL_ID else 0.9,
+        rationale=rationale,
+        model_id=model_id,
+    )
+    return finding
+
+
+def _store_with(collection: _FakeCollection, tmp_path: Path) -> DecisionStore:
+    store = DecisionStore(tmp_path / "chroma", enabled=True)
+    store._collection = collection
+    return store
+
+
+def _stored(collection: _FakeCollection, doc_id: str = _DOC_ID) -> dict[str, Any]:
+    return collection.records[doc_id]["metadata"]
+
+
+def test_llm_verdict_does_not_overwrite_an_existing_analyst_decision(tmp_path: Path) -> None:
+    # `aegis triage --fingerprint X --verdict false_positive` writes `model_id="analyst"`; the next
+    # `aegis scan` triaged the same finding with the LLM and upserted over the same id.
+    col = _FakeCollection()
+    store = _store_with(col, tmp_path)
+    assert store.upsert_findings([_decided(Verdict.FALSE_POSITIVE, ANALYST_MODEL_ID)]) == 1
+
+    written = store.upsert_findings(
+        [
+            _decided(Verdict.TRUE_POSITIVE, "gpt-4o-mini"),  # same id as the analyst decision
+            _decided(Verdict.TRUE_POSITIVE, "gpt-4o-mini", fp="sha256:2"),
+        ],
+        prompt_version="sha256:v2",
+    )
+
+    assert written == 1  # only the finding nobody decided by hand
+    assert _stored(col)["model_id"] == ANALYST_MODEL_ID
+    assert _stored(col)["verdict"] == "false_positive"
+    assert _stored(col, "sha256:repoA:sha256:2")["model_id"] == "gpt-4o-mini"
+
+
+def test_analyst_decision_replaces_llm_and_older_analyst_decisions(tmp_path: Path) -> None:
+    col = _FakeCollection()
+    store = _store_with(col, tmp_path)
+    store.upsert_findings([_decided(Verdict.TRUE_POSITIVE, "gpt-4o-mini")])
+
+    store.upsert_findings([_decided(Verdict.FALSE_POSITIVE, ANALYST_MODEL_ID)])
+    assert (_stored(col)["model_id"], _stored(col)["verdict"]) == (
+        ANALYST_MODEL_ID,
+        "false_positive",
+    )
+
+    store.upsert_findings(
+        [_decided(Verdict.TRUE_POSITIVE, ANALYST_MODEL_ID)]
+    )  # analyst changes mind
+    assert (_stored(col)["model_id"], _stored(col)["verdict"]) == (
+        ANALYST_MODEL_ID,
+        "true_positive",
+    )
+
+
+def test_llm_verdict_replaces_an_older_llm_verdict(tmp_path: Path) -> None:
+    col = _FakeCollection()
+    store = _store_with(col, tmp_path)
+    store.upsert_findings([_decided(Verdict.TRUE_POSITIVE, "gpt-4o-mini")])
+
+    store.upsert_findings([_decided(Verdict.FALSE_POSITIVE, "other-model")])
+
+    assert (_stored(col)["model_id"], _stored(col)["verdict"]) == ("other-model", "false_positive")
+
+
+@pytest.mark.parametrize("analyst_first", [True, False], ids=["analyst-first", "llm-first"])
+def test_analyst_decision_wins_inside_a_single_batch(tmp_path: Path, analyst_first: bool) -> None:
+    col = _FakeCollection()
+    store = _store_with(col, tmp_path)
+    batch = [
+        _decided(Verdict.FALSE_POSITIVE, ANALYST_MODEL_ID),
+        _decided(Verdict.TRUE_POSITIVE, "gpt-4o-mini"),
+    ]
+
+    written = store.upsert_findings(batch if analyst_first else batch[::-1])
+
+    assert written == 1
+    assert (_stored(col)["model_id"], _stored(col)["verdict"]) == (
+        ANALYST_MODEL_ID,
+        "false_positive",
+    )
+
+
+def test_upsert_writes_nothing_when_every_entry_is_an_analyst_decision_it_must_keep(
+    tmp_path: Path,
+) -> None:
+    col = _FakeCollection()
+    store = _store_with(col, tmp_path)
+    store.upsert_findings([_decided(Verdict.FALSE_POSITIVE, ANALYST_MODEL_ID)])
+
+    assert store.upsert_findings([_decided(Verdict.TRUE_POSITIVE, "gpt-4o-mini")]) == 0
+    assert _stored(col)["verdict"] == "false_positive"
+
+
+def test_upsert_does_not_overwrite_when_the_existing_decision_cannot_be_read(
+    tmp_path: Path,
+) -> None:
+    class _UnreadableCollection(_FakeCollection):
+        def get(self, **kwargs: Any) -> dict[str, Any]:
+            raise RuntimeError("corrupt segment")
+
+    col = _UnreadableCollection()
+    store = _store_with(col, tmp_path)
+
+    with pytest.raises(EnrichmentError, match="yazımı başarısız"):
+        store.upsert_findings([_decided(Verdict.TRUE_POSITIVE, "gpt-4o-mini")])
+    assert col.records == {}  # not knowing whether an analyst decided: write nothing
+
+
+def _audit_rec(verdict: str, model_id: str, ts: str, **extra: Any) -> dict[str, Any]:
+    return {
+        "fingerprint": "sha256:1",
+        "repo_id": "sha256:repoA",
+        "rule_id": "py.sqli",
+        "verdict": verdict,
+        "model_id": model_id,
+        "ts": ts,
+        **extra,
+    }
+
+
+@pytest.mark.parametrize(
+    ("records", "expected"),
+    [
+        pytest.param(
+            [
+                _audit_rec("false_positive", ANALYST_MODEL_ID, "t1"),
+                _audit_rec("true_positive", "gpt-4o-mini", "t2"),  # newer LLM verdict
+            ],
+            ("false_positive", ANALYST_MODEL_ID),
+            id="analyst-then-newer-llm",
+        ),
+        pytest.param(
+            [
+                _audit_rec("true_positive", "gpt-4o-mini", "t1"),
+                _audit_rec("false_positive", ANALYST_MODEL_ID, "t2"),
+            ],
+            ("false_positive", ANALYST_MODEL_ID),
+            id="llm-then-newer-analyst",
+        ),
+        pytest.param(
+            [
+                _audit_rec("false_positive", ANALYST_MODEL_ID, "t1"),
+                _audit_rec("true_positive", ANALYST_MODEL_ID, "t2"),
+                _audit_rec("false_positive", "gpt-4o-mini", "t3"),
+            ],
+            ("true_positive", ANALYST_MODEL_ID),
+            id="newest-analyst-wins-among-analysts",
+        ),
+        pytest.param(
+            [
+                _audit_rec("true_positive", "gpt-4o-mini", "t1"),
+                _audit_rec("false_positive", "other-model", "t2"),
+            ],
+            ("false_positive", "other-model"),
+            id="newest-llm-wins-without-analyst",
+        ),
+    ],
+)
+def test_rebuild_prefers_an_analyst_record_over_llm_records(
+    chromadb_installed: None,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    records: list[dict[str, Any]],
+    expected: tuple[str, str],
+) -> None:
+    col = _FakeCollection()
+    store = DecisionStore(tmp_path / "chroma", enabled=True)
+    monkeypatch.setattr(store, "_get_collection", lambda: col)
+
+    assert store.rebuild_from_audit(records) == 1
+
+    assert (_stored(col)["verdict"], _stored(col)["model_id"]) == expected

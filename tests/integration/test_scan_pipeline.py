@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 from pathlib import Path
@@ -10,7 +11,7 @@ from typing import Any
 import pytest
 
 from aegis.app import ScanRequest, evaluate_fail_on, run_scan
-from aegis.config import AegisConfig
+from aegis.config import AegisConfig, apply_cli_overrides
 from aegis.domain.enums import FailOnThreshold, ReportFormat, TriageStatus, Verdict
 from aegis.enrich.llm import LLMResult
 from aegis.persistence import AuditLog, DecisionStore
@@ -147,6 +148,8 @@ def test_audit_cache_reuses_triaged_findings_and_reports_progress(tmp_path: Path
         Path("tests/fixtures/semgrep/sample_findings.json").read_text(encoding="utf-8")
     )
     cfg = AegisConfig()
+    cfg_tr = apply_cli_overrides(cfg, lang="tr")  # what `--lang tr` does
+    cfg_en = apply_cli_overrides(cfg, lang="en")
 
     valid_json = json.dumps(
         {
@@ -164,8 +167,8 @@ def test_audit_cache_reuses_triaged_findings_and_reports_progress(tmp_path: Path
 
     # First run populates audit cache
     run_scan(
-        cfg,
-        ScanRequest(targets=["app"], workspace_root=root, lang="tr"),
+        cfg_tr,
+        ScanRequest(targets=["app"], workspace_root=root),
         backend=_FakeSemgrep(raw),
         llm_client=_FakeLLM([valid_json, valid_json]),
         store=store,
@@ -175,8 +178,8 @@ def test_audit_cache_reuses_triaged_findings_and_reports_progress(tmp_path: Path
     # Second run in the same language with empty LLM responses should hit cache with 0 tokens
     progress_msgs: list[str] = []
     res2 = run_scan(
-        cfg,
-        ScanRequest(targets=["app"], workspace_root=root, lang="tr"),
+        cfg_tr,
+        ScanRequest(targets=["app"], workspace_root=root),
         backend=_FakeSemgrep(raw),
         llm_client=_FakeLLM([]),
         store=store,
@@ -190,8 +193,8 @@ def test_audit_cache_reuses_triaged_findings_and_reports_progress(tmp_path: Path
     # A different language must not reuse Turkish verdicts (rationale would be in Turkish).
     en_progress: list[str] = []
     res3 = run_scan(
-        cfg,
-        ScanRequest(targets=["app"], workspace_root=root, lang="en"),
+        cfg_en,
+        ScanRequest(targets=["app"], workspace_root=root),
         backend=_FakeSemgrep(raw),
         llm_client=_FakeLLM([valid_json, valid_json]),
         store=store,
@@ -452,3 +455,279 @@ def test_audit_cache_is_not_reused_when_the_rule_exposure_changes(tmp_path: Path
         **common,
     )
     assert any("Önbellekten" in m for m in progress2)
+
+
+def test_code_package_named_rules_does_not_abort_the_scan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # `rules/` is the default rules directory, but a scanned repository can hold an unrelated code
+    # package of that name. It used to disable `--config auto`, Semgrep exited 7, scan aborted.
+    import subprocess
+
+    from aegis.detection.semgrep import SemgrepRunner
+
+    root = _setup_sample_workspace(tmp_path)
+    (root / "rules").mkdir()
+    (root / "rules" / "__init__.py").write_text("RULES = []\n", encoding="utf-8")
+    configs: list[str] = []
+
+    def _fake_run(args: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        if "--json" not in args:  # `semgrep --version`, `git remote get-url origin`
+            return subprocess.CompletedProcess(args, 0, stdout="1.60.0\n", stderr="")
+        configs.extend(args[i + 1] for i, a in enumerate(args) if a == "--config")
+        return subprocess.CompletedProcess(args, 0, stdout='{"results": [], "errors": []}')
+
+    monkeypatch.setattr("shutil.which", lambda _: "/usr/bin/semgrep")
+    monkeypatch.setattr("subprocess.run", _fake_run)
+
+    result = run_scan(
+        AegisConfig(),
+        ScanRequest(targets=["app"], workspace_root=root, no_llm=True),
+        backend=SemgrepRunner(allow_network=True),
+        scanned_at="2026-11-14T00:00:00Z",
+    )
+
+    assert configs[0] == "auto"
+    assert any("'rules' içinde .yml/.yaml kural dosyası yok" in w for w in result.warnings)
+
+
+class _RulesRecordingSemgrep(_FakeSemgrep):
+    """Fake backend that remembers whether (and with which rules) it was asked to scan."""
+
+    def __init__(self, payload: dict[str, Any]) -> None:
+        super().__init__(payload)
+        self.scans: list[Path | None] = []
+
+    def scan(
+        self,
+        files: list[Path],
+        *,
+        rules_dir: Path | None = None,
+        timeout_sec: int = 120,
+        root: Path | None = None,
+    ) -> dict[str, Any]:
+        self.scans.append(rules_dir)
+        return super().scan(files, rules_dir=rules_dir, timeout_sec=timeout_sec, root=root)
+
+
+def _no_llm_scan(root: Path, backend: _RulesRecordingSemgrep, rules: Path | None) -> Any:
+    return run_scan(
+        AegisConfig(),
+        ScanRequest(targets=["app"], workspace_root=root, no_llm=True, rules_dir=rules),
+        backend=backend,
+        scanned_at="2026-11-14T00:00:00Z",
+    )
+
+
+def test_explicit_rules_dir_that_does_not_exist_is_a_config_error(tmp_path: Path) -> None:
+    # A mistyped `--rules ./myrules` used to fall through to registry/bundled rules (network on)
+    # or to a misleading "offline needs rules" error, without ever naming the bad path.
+    from aegis.domain.errors import ConfigError
+
+    root = _setup_sample_workspace(tmp_path)
+    backend = _RulesRecordingSemgrep({"results": [], "errors": []})
+    typo = root / "myrules"
+
+    with pytest.raises(ConfigError, match="myrules") as excinfo:
+        _no_llm_scan(root, backend, typo)
+
+    assert excinfo.value.exit_code == 2
+    assert backend.scans == []  # nothing was scanned with other rules
+
+
+def test_explicit_rules_dir_without_rule_files_is_a_config_error(tmp_path: Path) -> None:
+    from aegis.domain.errors import ConfigError
+
+    root = _setup_sample_workspace(tmp_path)
+    empty = root / "emptyrules"
+    empty.mkdir()
+    (empty / "README.md").write_text("not a rule\n", encoding="utf-8")
+    backend = _RulesRecordingSemgrep({"results": [], "errors": []})
+
+    with pytest.raises(ConfigError, match="emptyrules"):
+        _no_llm_scan(root, backend, empty)
+    assert backend.scans == []
+
+
+def test_explicit_rules_dir_with_rule_files_is_passed_to_the_detector(tmp_path: Path) -> None:
+    root = _setup_sample_workspace(tmp_path)
+    rules = root / "myrules" / "nested"
+    rules.mkdir(parents=True)
+    (rules / "r.yaml").write_text("rules: []\n", encoding="utf-8")
+    backend = _RulesRecordingSemgrep({"results": [], "errors": []})
+
+    _no_llm_scan(root, backend, root / "myrules")
+
+    assert backend.scans == [root / "myrules"]
+
+
+def test_explicit_single_rule_file_is_accepted_and_a_non_rule_file_is_not(tmp_path: Path) -> None:
+    from aegis.domain.errors import ConfigError
+
+    root = _setup_sample_workspace(tmp_path)
+    rule_file = root / "one.yml"
+    rule_file.write_text("rules: []\n", encoding="utf-8")
+    notes = root / "notes.txt"
+    notes.write_text("not a rule\n", encoding="utf-8")
+    backend = _RulesRecordingSemgrep({"results": [], "errors": []})
+
+    _no_llm_scan(root, backend, rule_file)
+    assert backend.scans == [rule_file]
+
+    with pytest.raises(ConfigError, match="notes.txt") as excinfo:
+        _no_llm_scan(root, backend, notes)
+    assert excinfo.value.exit_code == 2
+    assert backend.scans == [rule_file]  # the bad path never reached the detector
+
+
+def test_default_rules_dir_stays_optional(tmp_path: Path) -> None:
+    # Only a directory the user named explicitly must exist; the configured default is optional.
+    root = _setup_sample_workspace(tmp_path)
+    backend = _RulesRecordingSemgrep({"results": [], "errors": []})
+    _no_llm_scan(root, backend, None)
+    assert backend.scans == [None]
+
+    (root / "rules").mkdir()
+    _no_llm_scan(root, backend, None)
+    assert backend.scans == [None, root / "rules"]
+
+
+@pytest.mark.parametrize(
+    "corruption",
+    [
+        {"confidence": "high"},
+        {"confidence": float("nan")},
+        {"confidence": float("inf")},
+        {"confidence": 7},
+        {"severity_adjustment": "bogus"},
+        {"evidence": 5},
+    ],
+    ids=["str-confidence", "nan", "inf", "above-1", "bad-adjustment", "bad-evidence"],
+)
+def test_corrupt_audit_record_is_a_cache_miss_not_a_crash(
+    tmp_path: Path, corruption: dict[str, Any]
+) -> None:
+    root = _setup_sample_workspace(tmp_path)
+    raw = json.loads(
+        Path("tests/fixtures/semgrep/sample_findings.json").read_text(encoding="utf-8")
+    )
+    verdict = json.dumps(
+        {
+            "verdict": "true_positive",
+            "confidence": 0.9,
+            "severity_adjustment": "keep",
+            "rationale": "Fresh triage",
+            "evidence": [{"file": "app/db.py", "lines": "1", "kind": "source"}],
+        }
+    )
+    audit = AuditLog(root / ".aegis" / "audit")
+    store = DecisionStore(root / ".aegis" / "chroma", enabled=False)
+    run_scan(
+        AegisConfig(),
+        ScanRequest(targets=["app"], workspace_root=root),
+        backend=_FakeSemgrep(raw),
+        llm_client=_FakeLLM([verdict, verdict]),
+        store=store,
+        audit_log=audit,
+    )
+
+    # Damage every cached record the way a hand edit or a partial write could.
+    audit_file = sorted((root / ".aegis" / "audit").glob("*.jsonl"))[0]
+    damaged = []
+    for line in audit_file.read_text(encoding="utf-8").splitlines():
+        damaged.append(json.dumps({**json.loads(line), **corruption}))
+    audit_file.write_text("\n".join(damaged) + "\n", encoding="utf-8")
+
+    progress: list[str] = []
+    res = run_scan(
+        AegisConfig(),
+        ScanRequest(targets=["app"], workspace_root=root),
+        backend=_FakeSemgrep(raw),
+        llm_client=_FakeLLM([verdict, verdict]),
+        store=store,
+        audit_log=audit,
+        on_progress=progress.append,
+    )
+
+    assert res.run.budget.tokens_used > 0  # triaged again instead of trusting the bad records
+    assert not any("Önbellekten" in m for m in progress)
+    assert all(f.triage.status is TriageStatus.TRIAGED for f in res.findings)
+    assert all(f.triage.rationale.endswith("Fresh triage") for f in res.findings)
+    assert all(f.triage.confidence == 0.9 for f in res.findings)
+
+
+class _ConcurrencyProbeLLM(_FakeLLM):
+    """Fake LLM that records how many calls were in flight at the same time."""
+
+    def __init__(self, response: str) -> None:
+        super().__init__([])
+        self._response = response
+        self.in_flight = 0
+        self.max_in_flight = 0
+
+    async def complete_json(
+        self, system: str, user: str, schema: dict[str, Any], max_tokens: int = 1500
+    ) -> LLMResult:
+        self.in_flight += 1
+        self.max_in_flight = max(self.max_in_flight, self.in_flight)
+        try:
+            await asyncio.sleep(0.02)  # let the other finding's call start meanwhile
+        finally:
+            self.in_flight -= 1
+        return LLMResult(
+            raw_text=_cite_prompt_file(self._response, user), tokens_used=250, cost_usd=0.0001
+        )
+
+
+_TP_VERDICT = json.dumps(
+    {
+        "verdict": "true_positive",
+        "confidence": 0.9,
+        "severity_adjustment": "keep",
+        "rationale": "Reachable",
+        "evidence": [{"file": "app/db.py", "lines": "1", "kind": "source"}],
+    }
+)
+
+
+def _scan_with_probe_llm(root: Path, cfg: AegisConfig) -> tuple[Any, _ConcurrencyProbeLLM]:
+    raw = json.loads(
+        Path("tests/fixtures/semgrep/sample_findings.json").read_text(encoding="utf-8")
+    )
+    llm = _ConcurrencyProbeLLM(_TP_VERDICT)
+    result = run_scan(
+        cfg,
+        ScanRequest(targets=["app"], workspace_root=root, no_cache=True),
+        backend=_FakeSemgrep(raw),
+        llm_client=llm,
+        store=DecisionStore(root / ".aegis" / "chroma", enabled=False),
+        audit_log=AuditLog(root / ".aegis" / "audit"),
+    )
+    return result, llm
+
+
+@pytest.mark.parametrize(("jobs", "expected_max"), [(1, 1), (2, 2)])
+def test_scan_triage_concurrency_comes_from_the_config(
+    tmp_path: Path, jobs: int, expected_max: int
+) -> None:
+    # `--jobs` is merged into the config by the CLI; the pipeline reads `triage.jobs` only.
+    root = _setup_sample_workspace(tmp_path)
+
+    result, llm = _scan_with_probe_llm(root, apply_cli_overrides(AegisConfig(), jobs=jobs))
+
+    assert len(result.findings) == 2
+    assert llm.max_in_flight == expected_max
+
+
+def test_scan_budget_comes_from_the_config(tmp_path: Path) -> None:
+    root = _setup_sample_workspace(tmp_path)
+
+    uncapped, _ = _scan_with_probe_llm(root, AegisConfig())
+    assert uncapped.run.budget.exceeded is False
+
+    # What `--budget-tokens 300` does: the first call (250 tokens) fits, the second cannot.
+    capped, _ = _scan_with_probe_llm(
+        root, apply_cli_overrides(AegisConfig(), jobs=1, budget_tokens=300)
+    )
+    assert capped.run.budget.exceeded is True
+    assert capped.run.budget.tokens_used <= 300

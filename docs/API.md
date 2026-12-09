@@ -39,12 +39,13 @@ aegis version                            # sürüm + araç sürümleri
 | `--no-llm` | bayrak | kapalı | LLM katmanını tamamen atla |
 | `--offline` | bayrak | kapalı | Tüm ağ çağrılarını kapat (`--no-llm`'i içerir) |
 | `--baseline` | git ref | — | Yalnızca bu ref'e göre yeni/değişen bulgular |
-| `--changed-only` | bayrak | kapalı | Yalnızca git'te değişmiş dosyalar |
-| `--rules` | yol | `rules/` | Semgrep kural dizini. Hedefte yoksa (ve ağ açıksa) `--config auto` + Aegis'in kendi kuralları çalışır; çevrimdışı modda zorunludur |
+| `--changed-only` | bayrak | kapalı | Yalnızca `HEAD`'e göre değişmiş dosyalar; izlenmeyen (ve `.gitignore`'da olmayan) yeni dosyalar ile ASCII olmayan adlı dosyalar dahil |
+| `--rules` | yol | `rules/` | Semgrep kural dosyası (`*.yml`/`*.yaml`) ya da kural dosyası içeren dizin. **Açıkça verilen yol yoksa ya da kural dosyası içermiyorsa tarama başlamaz (exit 2).** Verilmezse `scan.rules_dir` (`rules/`) denenir; o dizin hedefte yoksa ya da kural dosyası içermiyorsa (ör. ilgisiz bir kod paketi) kullanılmaz (varsa raporda uyarı olarak yazılır) ve (ağ açıksa) `--config auto` + Aegis'in kendi kuralları çalışır; çevrimdışı modda yerel kural zorunludur |
 | `--exclude-tests` / `--include-tests` | bayrak | `scan.exclude_tests` (`true`) | Dizin taramasında bulunan test dosyalarını hariç tut / dahil et. Açıkça verilen test dosyası/dizini her zaman taranır |
-| `--jobs` | int | `4` | LLM eşzamanlılık üst sınırı |
-| `--budget-usd` | float | `0.25` | LLM maliyet bütçesi |
-| `--budget-tokens` | int | `100000` | LLM token bütçesi |
+| `--jobs` | int (1–32) | `triage.jobs` (`2`) | LLM eşzamanlılık üst sınırı; aralık dışı → exit 2 |
+| `--budget-usd` | float (>= 0) | `budget.usd` (`0.25`) | LLM maliyet bütçesi. **`0` = sınırsız** |
+| `--budget-tokens` | int (>= 0) | `budget.tokens` (`100000`) | LLM token bütçesi. **`0` = sınırsız** |
+| `--lang` | `en`\|`tr` | `triage.lang` (`en`) | Triyaj açıklamalarının dili; başka değer → exit 2 |
 | `--quiet` / `-q` | bayrak | kapalı | Yalnızca rapor, ilerleme yok |
 | `--verbose` / `-v` | bayrak | kapalı | Ayrıntılı log (secret'lar redakte) |
 
@@ -59,6 +60,22 @@ aegis version                            # sürüm + araç sürümleri
 | `130` | Kullanıcı iptali (Ctrl-C) | İptal |
 
 > `0` ile `1` ayrımı CI için kritiktir. `2`/`3` **asla** "temiz" sayılmaz.
+
+**Sayısal seçeneklerin doğrulaması.** `--jobs`, `--budget-usd` ve `--budget-tokens` değerleri
+`aegis.toml` ile **aynı** kurallardan geçer (CLI bayrağı > `aegis.toml` > varsayılan): `--jobs`
+1–32 dışındaysa, bütçe negatif / `NaN` / `inf` ise veya `--lang` `en`/`tr` değilse tarama başlamaz
+ve exit `2` döner.
+
+**Hedef çözümleme.** Adıyla verilen bir dosya bir filtreye takılırsa (desteklenmeyen uzantı,
+`scan.exclude` kalıbı, `--exclude-vendor`, `--changed-only` / `--baseline`; açıkça verilen test
+dosyaları zaten taranır) neden raporda uyarı olarak yazılır; bir dizinin içinde bulunan dosyalar
+gürültü olmasın diye sessizce elenir. Hedeflerden hiç dosya kalmazsa ek olarak "Hiçbir dosya
+taranmadı" uyarısı yazılır (çıkış kodu değişmez). `--baseline` değeri boş olamaz ve `-` ile
+başlayamaz (git seçeneği sayılırdı; exit 2).
+
+**Bütçe `0` = sınırsız.** `--budget-usd 0` / `--budget-tokens 0` (veya `budget.usd = 0` /
+`budget.tokens = 0`) "harcama yok" demek **değildir**: ilgili sınır hiç uygulanmaz (`BudgetGuard`).
+LLM'e hiç harcama yapmamak için `--no-llm` (veya `--offline`) kullanın.
 
 ---
 
@@ -237,7 +254,7 @@ version = 1
 targets = ["src"]
 exclude = ["tests/fixtures", "**/node_modules/**"]
 max_file_size_kb = 512
-languages = ["python", "javascript", "typescript"]
+languages = ["python", "javascript", "typescript"]   # boş olamaz; yalnızca bu üçü, başka değer ConfigError
 rules_dir = "rules"
 exclude_tests = true          # testler varsayılan olarak hariç; açıkça verilen test hedefleri yine taranır
 
@@ -251,13 +268,13 @@ enabled = true
 provider = "openai"            # openai | anthropic | ollama
 model = "gpt-4o-mini"          # raporda kaydedilir
 max_context_lines = 200
-jobs = 4
+jobs = 4                       # 1-32; aralık dışı değer ConfigError
 min_confidence = 0.6           # altında "uncertain"
 request_delay_sec = 0.5        # her LLM HTTP isteği (retry'lar dahil) arası asgari bekleme
 
-[budget]
-usd = 0.25
-tokens = 100000
+[budget]                       # >= 0 ve sonlu olmalı (negatif / NaN / inf -> ConfigError)
+usd = 0.25                     # 0 = SINIRSIZ ("harcama yok" değil; LLM'siz çalışmak için --no-llm)
+tokens = 100000                # 0 = SINIRSIZ
 
 [store]
 path = ".aegis/chroma"
@@ -270,6 +287,10 @@ fail_on_lower_of_high = false  # LLM high/critical düşüremez; bu bayrak ileri
 
 **Şema katıdır:** bilinmeyen alan `ConfigError` üretir (yazım hatası sessizce yok sayılmaz).
 Secret alanı **yoktur**; `api_key` yazılırsa config reddedilir ve env'e yönlendirilir.
+`llm_api_key`, `llm_base_url` ve `config_warnings` yalnızca ortam değişkenlerinden / Aegis'in
+kendisinden gelir; `aegis.toml`'da (herhangi bir tabloda) yazılırsa `ConfigError` (exit 2) verilir.
+Doğrulama hata mesajları reddedilen değeri göstermez (ör. yanlış alana yapıştırılmış bir API
+anahtarı), yalnızca alan yolunu ve nedenini yazar; `AegisConfig` `repr()`'i anahtarı içermez.
 
 Ortam değişkenleri (env, öncelikli):
 `AEGIS_LLM_PROVIDER`, `AEGIS_LLM_MODEL`, `AEGIS_LLM_API_KEY`, `AEGIS_LLM_BASE_URL`,

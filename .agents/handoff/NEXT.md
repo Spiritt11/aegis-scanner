@@ -19,28 +19,33 @@
 - İkinci benchmark: başka bir kasıtlı açıklı Python uygulaması (ör. DVPWA) ile genelleme kontrolü.
 - `websockets.serve` için `origins=` eksikliği kuralı (saha denemesi 4).
 
-## B2 — Kod incelemesinden (2026-11-30, 59/100) çıkan, PR #18'de düzeltilmeyen önemli bulgular
-> 9 hata PR #18 ile düzeltildi ve merge edildi (HISTORY.md). Aşağıdakiler bilerek dışarıda kaldı; her biri tek satır.
-> "Onay gerekir" yazanlara sahibine sormadan başlama (DECISIONS.md D-P5, D-P6).
+## B2 — Kod incelemesinden (2026-11-30, 59/100) çıkan, düzeltilmeyen bulgular
+> 9 hata PR #18 ile merge edildi; 2026-12-08'de dört paketle (yerel `fix/b2-bugs`, push/PR bekliyor, HISTORY.md) şunlar
+> düzeltildi ve buradan çıkarıldı: açık hedef / yanlış `--rules` / bilinmeyen dil sessiz boş başarı, `--budget-*` / `--jobs` /
+> `--lang` doğrulaması, `ConfigError`/`repr` API anahtarı, `--changed-only` ASCII olmayan/izlenmeyen dosyalar, prompt
+> başlığı sanitize, redaksiyon (JSON/dict + aşırı maskeleme), analist kararı eziliyor, bozuk audit kaydı, kopya audit
+> kaydı bloğu, `.aegis/audit` sabiti (`DEFAULT_AUDIT_DIR`). **Önce:** `fix/b2-bugs`'u push et + PR aç (sahibinin onayıyla).
+> Kalanlar; "Onay gerekir" yazanlara sahibine sormadan başlama (DECISIONS.md D-P5, D-P6).
 - Bağlam boşken LLM çağrılıyor ve sonuç önbelleğe yazılıyor; medium/low FP kanıtsız kabul (`enrich/triage.py`,
   `app/*_pipeline.py`) — tasarım, **onay gerekir** (D-P5).
-- Güvenilir prompt başlığında `rule_id` / `cwe` / `file` sanitize edilmiyor (`enrich/triage.py` ~319).
-- Açık hedef / yanlış `--rules` / bilinmeyen dil sessizce boş başarı (`detection/runner.py`, `scan_pipeline.py:284`).
-- `--budget-usd 0` / negatif / NaN sınırsız (`enrich/budget.py`, `cli.py`).
 - `aegis.toml` ve `.aegis/audit` yolları taranan repoya güveniyor (symlink, `report.output`, `store.path`;
   `AEGIS_STORE_PATH` yerel `.env`'den hâlâ ayarlanabilir) — güven sınırı kararı, **onay gerekir** (D-P6; aşağıdaki
   "Küçük işler"deki audit notuyla aynı kök).
-- Scan ve triage pipeline'larındaki kopya audit kaydı bloğu ayrışmış (`remediation` / `severity_adjustment` eksik).
-- `--changed-only` ASCII olmayan ve izlenmeyen dosyaları atlıyor (`detection/runner.py`).
-- `ConfigError` mesajı ve `AegisConfig.__repr__` API anahtarını gösterebiliyor (`config.py`).
-- Redaksiyon: JSON/dict biçimli secret maskelenmiyor; `password = request.form[...]` gibi ifadeler aşırı maskeleniyor
-  (`domain/redact.py`).
-- Analist kararı sonraki scan'de Chroma'da LLM kararıyla eziliyor (`persistence/decision_store.py`).
-- Audit önbelleği bozuk kayıtla çöküyor (`scan_pipeline._verdict_from_cache`).
+- (2026-12-09, bağımsız inceleme bulgusu, **bilerek düzeltilmedi**) `redact()` içindeki tırnaksız `name=value` "kod gibi"
+  istisnası (`_CODE_VALUE`: nokta zinciri / çağrı / anahtar sözcük) bazı gerçek secret'ları maskesiz bırakıyor:
+  `PASSWORD=Summer2024(!)`, `password=correct.horse.battery`, `spring.datasource.password=p4ss.w0rd`. Bu, veri akışını
+  koruma ile sızıntı arasında bilinçli bir ödünleşim (LESSONS #28); ileride daraltılabilir (ör. `.env`/`.properties`/YAML
+  bağlamında istisnayı kapatmak). Daraltırken `request.form["password"]` / `get_password()` / `settings.SECRET` gibi okuma
+  biçimleri kalmalı (`tests/security/test_redaction_assignments.py::_MUST_STAY`).
 - Maliyet modeli sağlayıcıyı model adından tahmin ediyor (`enrich/llm.py` ~99).
 - `index rebuild`: `clear()` sonrası yazma da başarısız olursa (disk dolu) eski indeks kaybolur; audit'ten yeniden kurulabilir.
-- Kod standartları: `run_scan` (189 satır), `run_triage` (165), `triage_finding` (~110) bölünmeli; tekrar eden sabitler
-  (dil-uzantı tablosu ×2, ciddiyet sırası ×2, "severe" demeti ×3, `.aegis/audit` ×5, subprocess kalıbı ×5);
+- (2026-12-08, kapsam dışı bırakıldı) `aegis index stats` ve `aegis index clear` `ConfigError`/`EnrichmentError`'ı
+  yakalamıyor (`load_config` ve `DecisionStore` çağrıları `try` dışında; geçersiz `aegis.toml` / `AEGIS_ALLOW_NETWORK` →
+  traceback). `index rebuild` gibi `except AegisError: _exit_with_error(exc)` ile sarılmalı; test: her iki komut × geçersiz config.
+- Kod standartları: `run_scan` (128 satır; 189'dan indi) hâlâ uzun, `run_triage` (50; 165'ten indi) tamam; `triage_finding` (~110)
+  bölünmeli; tekrar eden sabitler (dil-uzantı tablosu ×2 — `config.SUPPORTED_LANGUAGES` ile `detection.runner`, bir test
+  eşitliği koruyor; ciddiyet sırası ×2, "severe" demeti ×3, subprocess kalıbı ×5, `verdict` sayımı `_build_summary` /
+  `_recompute_verdict_summary`, `build_llm_client(...)` argümanları scan/triage'da ×2, `.aegis/chroma` ×2);
   `DecisionStore` `enabled` dallanması → `NullDecisionStore` çok biçimliliği.
 
 > Öncelik sırasına göre. Bitince buradan çıkar ve HISTORY.md oturum günlüğüne yaz.
