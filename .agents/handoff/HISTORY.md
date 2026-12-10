@@ -566,3 +566,10 @@ PR #1 (`full-review`) yalnızca Qodo'ya tüm kodu inceletmek için açılıp kap
   üretir. Gerçek ortamda (sahibin global `.env`'i yerinde) dogfood exit 0 verdi ve rapor uyarıyı gösteriyor.
 - Doğrulama (son düzenlemeden sonra): `scripts/lint.sh` temiz; `scripts/test.sh` **921 test** geçti (913 -> 921), kapsama **%96**;
   testlerden sonra `~/.local/state/aegis` oluşmadı; dogfood (gerçek ortam) exit 0.
+
+### 2026-12-11 — şef — PR #22 merge + temizlik; sahibinin öncelik sırası (D19)
+- Sahibinin isteğiyle ("merge et ve temizle") PR #22, CI (Python 3.11–3.15 + dogfood) yeşilken `main`'e merge edildi (`42da1aa`).
+  Temizlik: 4 ajan worktree'si, 8 yerel dal, uzak `feat/owner-decisions` silindi; yalnızca `main` kaldı; `core.bare=false`.
+- Sahibi (D19): yeniden puanlama çok zaman alıyor, önce işler bitecek; NEXT.md B-yeni 4–5 "zamanı gelince"; ücretsiz Gemini
+  yetmezse başka API alabilir. Bu oturumda yalnızca handoff güncellendi (STATE, NEXT, DECISIONS D19, bu kayıt); kod değişmedi.
+
