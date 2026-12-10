@@ -4,17 +4,19 @@
 
 ## Sahibinin kararını bekleyenler (2026-12-09 itibarıyla; ayrıntı DECISIONS.md)
 - **Yok.** D-P4, D-P5, D-P6'yı sahibi 2026-12-09'da şefe bıraktı; D14, D15, D16 olarak karara bağlandı ve uygulandı
-  (yerel `feat/owner-decisions` dalı, push/PR bekliyor). GitHub secret-scanning'in 2 uyarısı sahibin kararıyla açık kalır (D17).
+  (PR #22, 2026-12-11'de `main`'e merge: `42da1aa`). GitHub secret-scanning'in 2 uyarısı sahibin kararıyla açık kalır (D17).
 
 ## B-yeni — `feat/owner-decisions` sonrası (2026-12-09)
 0. **Not (engelleyici değil; ajan dokunmadı): `~/.config/aegis/.env` içinde eski `.env.example`'dan kalma
    `AEGIS_STORE_PATH=.aegis/chroma` satırı var.** Göreli `store.path` artık hata değil (D18): yok sayılır, varsayılan durum dizini
    kullanılır ve raporun "Uyarılar" bölümüne tek, sabit bir uyarı eklenir (değer yazılmaz); komutlar ve pre-push dogfood'u exit 0.
    Sahibi uyarıyı susturmak isterse bu satırı silebilir ya da mutlak bir yol yazabilir.
-1. **Push + PR** (`feat/owner-decisions`): önce CI'ın (3.11–3.15 + dogfood) yeşil olması, bağımsız inceleme (D11).
-2. **Yeniden puanlama** (2026-11-30 incelemesinin 59/100'ünü B2 + D14–D16 düzeltmelerinden sonra yeniden ölçmek): sahibi
-   erteledi; **şef bu PR merge edildikten sonra çalıştıracak.**
-3. **`policy-13` altında online triage yeniden ölçümü** (`scripts/triage_eval.py` + PyGoat/DVPWA/vulpy online; ücretsiz katman,
+> **Sıra (D19, sahibi 2026-12-11):** önce işler bitirilir; yeniden puanlama en sona kalır. 4–5 "zamanı gelince".
+1. ~~**Push + PR** (`feat/owner-decisions`)~~ — **YAPILDI 2026-12-11** (PR #22 merge, `42da1aa`; CI yeşil; temizlik yapıldı).
+2. **Yeniden puanlama** (2026-11-30 incelemesinin 59/100'ünü B2 + D14–D16 düzeltmelerinden sonra yeniden ölçmek): **sahibi yeniden
+   erteledi (2026-12-11, D19) — çok zaman alıyor; diğer işler bitince, en son.**
+3. **`policy-13` altında online triage yeniden ölçümü** (sıradaki ana iş). Ücretsiz Gemini kotası yetmezse sahibi başka bir API
+   alabileceğini söyledi (D19): şef kotanın yetmediğini sayıyla gösterip sahibine sorar, kendi başına ücretli hesap açmaz/seçmez. (`scripts/triage_eval.py` + PyGoat/DVPWA/vulpy online; ücretsiz katman,
    günde ~1 ölçüm, `--jobs 1`; D14): FP kanıt kapısı doğru yanlış alarmları da `uncertain` yapabilir (model zararsız kılan satırı
    göstermezse); `uncertain` sayısı ve `good/` vulpy yanlış alarmları önce/sonra kıyaslanmalı. Tek çalıştırma ±2 madde oynar
    (aşağıda "Küçük işler"), en az 3 çalıştırma. Kural 12 gevşetilecekse yalnızca ölçümle.

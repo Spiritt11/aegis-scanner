@@ -1,6 +1,6 @@
 # Şu anki durum
 
-> Son güncelleme: **2026-12-10** (PR #22: bağımsız inceleme düzeltme turu + D18 göreli `store.path` yok sayma; şef + alt ajanlar). Her oturum sonunda baştan güncellenir.
+> Son güncelleme: **2026-12-11** (PR #22 `main`'e merge edildi, temizlik yapıldı; sahibinin yeni öncelik sırası D19). Her oturum sonunda baştan güncellenir.
 
 ## Kapsam kararı (güncel: 2026-11-18, D9)
 **Proje devam ediyor; ölçerek ilerleniyor.** Tespit/rapor iyileştirmeleri benchmark skoruyla (`benchmarks/`,
@@ -13,8 +13,8 @@
 (2026-11-30 kod incelemesinin 2 kritik + 7 önemli hata düzeltmesi, d26e8bf) girdi; değişiklikler CHANGELOG `[Unreleased]`'da
 (henüz sürüm çıkarılmadı). **PR #20 (B2 hata düzeltme turu: dört paket + entegrasyon + 2 düzeltme turu) 2026-12-09'da
 `main`'e merge edildi (`b7bf19c`)**. Aynı gün sahibi D-P4/D-P5/D-P6'yı şefe bıraktı; şef karara bağladı (DECISIONS.md D14–D16) ve
-uygulandı: **`feat/owner-decisions` dalı (PR #22)** üç paketi (`fix/cli-small`, `feat/dp5-triage-gates`,
-`feat/dp6-trust-boundary`) + `store.path` yasağını içeriyor (HISTORY.md 2026-12-09 (2) ve 2026-12-10). **Bekleyen sahip kararı yok.** Sahibin global `.env`'indeki göreli `AEGIS_STORE_PATH` satırı
+uygulandı: **PR #22 (`feat/owner-decisions`) 2026-12-11'de `main`'e merge edildi (`42da1aa`)** (HISTORY.md 2026-12-09 (2),
+2026-12-10, 2026-12-11). **Bekleyen sahip kararı yok.** Sahibin global `.env`'indeki göreli `AEGIS_STORE_PATH` satırı
 artık yalnızca bir uyarı üretir (D18; NEXT.md madde 0, isteğe bağlı silme).
 Sıradaki işler: NEXT.md.
 Oturum adları: **şef** (koordinatör/doğrulayıcı); uygulayıcı gerektiğinde **ajan_1** (ayrı worktree'de alt ajan).
@@ -25,20 +25,18 @@ Bu düzen `.agents/skills/orkestra/` skill'inde yazılı (şef yalnızca kontrol
   `SECURITY.md` PR #17 ile `main`'de. Commit e-postası: GitHub noreply (`git config user.email`); gerçek e-postayı commit'lere
   yazma (eski commit'lerdeki e-posta geçmişte kalır; force-push yapılmadı). PR #16'nın tek commit'i eski e-postayla yazılmıştı;
   sahibi commit'e dokunulmamasını istedi, `main` ile çakışma noreply bir merge commit'iyle çözüldü.
-- **Dal durumu (2026-12-10):** `origin/main` = `2e28eb8` (PR #21 handoff merge'ü; kod `b7bf19c` = PR #20). **Açık PR: #22**
-  (`feat/owner-decisions`: `origin/main`'den; `fix/cli-small`, `feat/dp5-triage-gates`, `feat/dp6-trust-boundary` `--no-ff`
-  birleştirildi + `store.path` yasağı + tutarlılık + handoff + bağımsız inceleme düzeltme turu 2026-12-10; o turun commit'leri
-  yerelde, push'u şef yapar). Üç paket dalı ve ajan worktree'leri yerelde duruyor; merge sonrası temizlenir. `.claude/worktrees/` `.gitignore`'da. Etiketler: `v0.1.0`, `v0.2.0`.
+- **Dal durumu (2026-12-11):** `origin/main` = `42da1aa` (PR #22 merge'ü). Açık kod PR'ı yok. Merge sonrası temizlik yapıldı:
+  ajan worktree'leri, yerel paket dalları ve uzak `feat/owner-decisions` silindi; yerelde ve uzakta yalnızca `main`.
+  `.claude/worktrees/` `.gitignore`'da. Etiketler: `v0.1.0`, `v0.2.0` (PR #15–#22 CHANGELOG `[Unreleased]`'da).
 - Yerel `.git/config`'te `core.bare` `false` olmalı (2026-12-09'daki olayda `true` olmuştu, onarıldı; HISTORY.md). Şüphede:
   `git config core.bare`.
 - **Güncel durum için her zaman kontrol et:** `git fetch && git log --oneline -5 origin/main`,
   `gh pr list --state all --limit 5`, `git tag`. Bu dosyadaki bilgi yazıldığı anın görüntüsüdür.
 
 ## Kalite durumu
-- **`feat/owner-decisions` (2026-12-10, PR #22, bağımsız inceleme düzeltmeleri + D18 dahil): 921 test, kapsama %96** (`domain/*` %100, `app/*` %90–100);
-  `scripts/lint.sh` (ruff + `mypy --strict` + import-linter 2/2) temiz, dogfood (`aegis scan src --no-llm --fail-on high`) exit 0,
-  testlerden sonra `~/.local/state/aegis` oluşmuyor. **`main` (`b7bf19c` kodu): 721 test, kapsama %95**; PR #20'de CI
-  (Python 3.11–3.15 + dogfood) yeşildi, testler `GIT_DIR` ayarlıyken de geçer. (Eski ölçüm, 2026-12-06: 367 test, kapsama %94.)
+- **`main` (`42da1aa`, PR #22 dahil): 921 test, kapsama %96** (`domain/*` %100, `app/*` %90–100); `scripts/lint.sh`
+  (ruff + `mypy --strict` + import-linter 2/2) temiz, dogfood (`aegis scan src --no-llm --fail-on high`) exit 0, testlerden sonra
+  `~/.local/state/aegis` oluşmuyor; PR #22'de CI (Python 3.11–3.15 + dogfood) yeşildi, testler `GIT_DIR` ayarlıyken de geçer. (Eski ölçüm, 2026-12-06: 367 test, kapsama %94.)
 - PR #20'nin ilk CI çalıştırması yalnızca Python 3.11'de kırılmıştı (doğrusal kodda mutlak süre eşiği); süre testleri artık
   ölçeklenme denetimi (`tests/conftest.py::assert_linear_time`).
 - **Qodo planı bitti (sahibi, 2026-12-06): şu an Qodo yok** — PR'lara `qodo-code-review[bot]` incelemesi gelmiyor, `/review`
@@ -77,8 +75,10 @@ Bu düzen `.agents/skills/orkestra/` skill'inde yazılı (şef yalnızca kontrol
 ## Açık / yarım işler
 - Düzeltilmeyen kod incelemesi bulguları: NEXT.md **B2** (düzeltilebilir olanlar PR #20 ile `main`'de; onay gerektirenler D-P5/D-P6
   `feat/owner-decisions` içinde kapandı; kalanlar: maliyet modeli, disk-dolu sınırı, büyük refaktör, tırnaksız secret
-  redaksiyonu ödünleşimi). Yeniden puanlama sahibi tarafından ertelendi (şef bu PR'dan sonra çalıştıracak).
+  redaksiyonu ödünleşimi). **Yeniden puanlama sahibi tarafından yeniden ertelendi (2026-12-11, D19): önce işler bitecek.**
 - Bilinen yeni sınırlar (NEXT.md): okunamayan bağlamlı bulgu çoksa toplu uyarı yok; `SIGKILL` sonrası `.<rapor>.<hex>.tmp` artığı kalabilir.
+- **Öncelik (D19, 2026-12-11):** önce kalan işler (online ölçüm vb.), yeniden puanlama en sonda; küçük iyileştirmeler
+  (NEXT.md B-yeni 4–5) "zamanı gelince". Ücretsiz Gemini yetmezse sahibi başka bir API alabilir (sahibine sorulur).
 - Sahibi yeni özellik istemiyor (okul projesi). Yalnızca sahibi isterse hata düzeltme/doküman.
 - Bilinen sınırlamalar: ücretsiz Gemini katmanında 429 → bazı bulgular "Doğrulanamadı" olabilir
   (`triage.jobs=1`, `triage.request_delay_sec` artırılarak azaltılır); Semgrep'in kuralı olmayan mantık
