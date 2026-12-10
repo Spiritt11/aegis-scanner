@@ -38,7 +38,8 @@ AUDIT_EVENT_ANALYST_OVERRIDE = "analyst_override"
 # report.json` from another directory) would otherwise only show up as one `unverified` per
 # finding. Fixed text plus a count: no path and no code ever goes into it.
 _UNREADABLE_SOURCE_WARNING_TEXT = (
-    "bulgunun kaynak kodu okunamadı; bu bulgular doğrulanamadı. Komutu tarama kökünden çalıştırın."
+    "bulgunun kaynak kodu okunamadı; bu bulgular doğrulanamadı (dosya taşınmış/silinmiş olabilir "
+    "ya da komut tarama kökünden çalıştırılmamış)."
 )
 _UNREADABLE_SOURCE_WARNING = re.compile(rf"[0-9]+ {re.escape(_UNREADABLE_SOURCE_WARNING_TEXT)}")
 
@@ -137,6 +138,9 @@ async def _triage_one(
         run.root, finding.location, max_lines=run.config.triage.max_context_lines
     )
     # No context means no LLM call (`triage_finding` says `unverified`): skip the index query too.
+    # `triage_finding` asks `has_usable_context` the same question about this very `context`, so
+    # "no context" here is exactly its `unverified` outcome without a request; the unreadable-source
+    # count cannot drift from the verdicts (`TriageOutcome` carries no flag for it to read instead).
     has_context = has_usable_context(context)
     similar = _similar_decisions(finding, run) if has_context else []
     outcome = await triage_finding(
@@ -158,11 +162,12 @@ def unreadable_source_warning(warnings: list[str]) -> str | None:
     return next((w for w in warnings if _UNREADABLE_SOURCE_WARNING.fullmatch(w)), None)
 
 
-def _note_unreadable_sources(warnings: list[str], count: int) -> None:
+def note_unreadable_sources(warnings: list[str], count: int) -> None:
     """Keep exactly one warning about findings whose source could not be read (none for 0).
 
     A report triaged again (`aegis triage` on a scan report) still carries the warning of the
-    earlier run; its count is stale once these findings were retried, so it is replaced.
+    earlier run; its count is stale once these findings were retried, so it is replaced. A run
+    that finds nothing left to triage calls this with 0 to drop the stale warning.
     """
     warnings[:] = [w for w in warnings if not _UNREADABLE_SOURCE_WARNING.fullmatch(w)]
     if count:
@@ -226,4 +231,4 @@ async def triage_and_record(findings: list[Finding], run: TriageRun) -> None:
             _record_verdict(finding, outcome, run)
 
     await asyncio.gather(*(_one(f) for f in findings))
-    _note_unreadable_sources(run.warnings, unreadable)
+    note_unreadable_sources(run.warnings, unreadable)

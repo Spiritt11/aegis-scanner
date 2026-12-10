@@ -805,8 +805,8 @@ def test_missing_source_file_is_unverified_without_an_llm_call_and_never_cached(
 
 
 _UNREADABLE_WARNING = (
-    "{count} bulgunun kaynak kodu okunamadı; bu bulgular doğrulanamadı. "
-    "Komutu tarama kökünden çalıştırın."
+    "{count} bulgunun kaynak kodu okunamadı; bu bulgular doğrulanamadı "
+    "(dosya taşınmış/silinmiş olabilir ya da komut tarama kökünden çalıştırılmamış)."
 )
 
 
