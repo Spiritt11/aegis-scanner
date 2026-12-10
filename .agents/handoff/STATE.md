@@ -16,8 +16,8 @@
 uygulandı: **PR #22 (`feat/owner-decisions`) 2026-12-11'de `main`'e merge edildi (`42da1aa`)** (HISTORY.md 2026-12-09 (2),
 2026-12-10, 2026-12-11). **Bekleyen sahip kararı yok.** Sahibin global `.env`'indeki göreli `AEGIS_STORE_PATH` satırı
 artık yalnızca bir uyarı üretir (D18; NEXT.md madde 0, isteğe bağlı silme). **2026-12-11 (2): küçük işler üç paketle yapıldı ve
-`fix/small-tasks-v030` dalında birleştirildi (okunamayan bağlam uyarısı + stderr, eski `.tmp` temizliği, sağlayıcıya göre maliyet tahmini,
-dizin takaslı `index rebuild`, ciddiyet sabitleri); PR açılacak, merge sonrası v0.3.0 sürümü (sahibi onayladı; NEXT.md 1a).**
+`fix/small-tasks-v030` dalında birleştirildi (okunamayan bağlam uyarısı + stderr, eski `.tmp` temizliği, model adına göre maliyet tahmini (yalnızca `ollama` bedava),
+dizin takaslı `index rebuild`, ciddiyet sabitleri; bağımsız inceleme turu 3 de işlendi); PR açılacak, merge sonrası v0.3.0 sürümü (sahibi onayladı; NEXT.md 1a).**
 Sıradaki işler: NEXT.md.
 Oturum adları: **şef** (koordinatör/doğrulayıcı); uygulayıcı gerektiğinde **ajan_1** (ayrı worktree'de alt ajan).
 Bu düzen `.agents/skills/orkestra/` skill'inde yazılı (şef yalnızca kontrol eder; ajanlar Sonnet 5.5 xhigh).
@@ -28,7 +28,7 @@ Bu düzen `.agents/skills/orkestra/` skill'inde yazılı (şef yalnızca kontrol
   yazma (eski commit'lerdeki e-posta geçmişte kalır; force-push yapılmadı). PR #16'nın tek commit'i eski e-postayla yazılmıştı;
   sahibi commit'e dokunulmamasını istedi, `main` ile çakışma noreply bir merge commit'iyle çözüldü.
 - **Dal durumu (2026-12-11):** `origin/main` = `dc455c9` (PR #23, handoff; kod PR #22 `42da1aa`). **Açık PR bilgisi: `fix/small-tasks-v030`
-  (üç paketin `--no-ff` birleşimi + CHANGELOG/handoff commit'i), PR açılacak, henüz push edilmedi.** PR #22 sonrası temizlik yapıldı:
+  (üç paketin ve inceleme turu 3'ün `--no-ff` birleşimi + CHANGELOG/handoff commit'leri), PR açılacak, henüz push edilmedi.** PR #22 sonrası temizlik yapıldı:
   ajan worktree'leri, yerel paket dalları ve uzak `feat/owner-decisions` silindi; yerelde ve uzakta yalnızca `main` (2026-12-11 (2)'de
   yeni paket dalları ve ajan worktree'leri açıldı, PR merge edilince temizlenecek).
   `.claude/worktrees/` `.gitignore`'da. Etiketler: `v0.1.0`, `v0.2.0` (PR #15–#22 CHANGELOG `[Unreleased]`'da).
@@ -38,7 +38,7 @@ Bu düzen `.agents/skills/orkestra/` skill'inde yazılı (şef yalnızca kontrol
   `gh pr list --state all --limit 5`, `git tag`. Bu dosyadaki bilgi yazıldığı anın görüntüsüdür.
 
 ## Kalite durumu
-- **`fix/small-tasks-v030` (2026-12-11, yerel ölçüm): 1010 test, kapsama %96** (`domain/*` %100, `app/*` %90–100); `scripts/lint.sh`
+- **`fix/small-tasks-v030` (2026-12-11, yerel ölçüm): 1046 test, kapsama %96** (`domain/*` %100, `app/*` %90–100); `scripts/lint.sh`
   (ruff + `mypy --strict` + import-linter 2/2) temiz, dogfood (`python -m aegis scan src --no-llm --fail-on high`) exit 0, testlerden sonra
   `~/.local/state/aegis` oluşmadı. **Bu dal için CI henüz çalışmadı** (push/PR yok). `main` (`42da1aa`, PR #22): 921 test, kapsama %96, CI
   (Python 3.11–3.15 + dogfood) yeşildi, testler `GIT_DIR` ayarlıyken de geçer. (Eski ölçüm, 2026-12-06: 367 test, kapsama %94.)

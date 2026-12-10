@@ -18,7 +18,8 @@
    `src/aegis/__init__.py::__version__` + rapor varsayılanında 0.3.0 (sürüm tutarlılığı testi var), `CHANGELOG.md` `[Unreleased]` →
    `[0.3.0] - <tarih>` ve üstte boş `[Unreleased]`, `docs/API.md` örneği, handoff; PR → CI → merge → `git tag -a v0.3.0` + push + GitHub
    release. `[Unreleased]`'da PR #15–#22 ve bu dalın değişiklikleri birikti; bu sürümde **durum dizini taşıması ve tek seferlik yeniden
-   triyaj** (D-P5/D-P6) kullanıcıya görünen büyük değişiklik, sürüm notunda öne çıksın.
+   triyaj** (D-P5/D-P6) kullanıcıya görünen büyük değişiklik, sürüm notunda öne çıksın; **maliyet tahmini değişikliği** de (yerel vLLM/LM Studio
+   için `provider = "ollama"` gerekir; yerel görünen ad artık bedava sayılmıyor).
 2. **Yeniden puanlama** (2026-11-30 incelemesinin 59/100'ünü B2 + D14–D16 düzeltmelerinden sonra yeniden ölçmek): **sahibi yeniden
    erteledi (2026-12-11, D19) — çok zaman alıyor; diğer işler bitince, en son.**
 3. **`policy-13` altında online triage yeniden ölçümü** (sıradaki ana iş). Ücretsiz Gemini kotası yetmezse sahibi başka bir API
@@ -31,10 +32,14 @@
 5. ~~**`SIGKILL` sonrası artık dosya**~~ — **YAPILDI 2026-12-11** (aynı dal): bir sonraki başarılı rapor yazımı, aynı dizindeki 1 saatten eski
    `.<ad>.<hex>.tmp` artıklarını siliyor (`app/report_output.py`).
 
-### Bilinen küçük sınırlar (2026-12-11, `fix/small-tasks-v030`; engelleyici değil, ajan bilerek bırakmadı)
+### Bilinen küçük sınırlar (2026-12-11, `fix/small-tasks-v030`; engelleyici değil, bilerek bırakıldı)
 - `<store>` bir symlink ise `index rebuild` symlink'i gerçek bir dizinle değiştirir; eski symlink'in hedefi yetim kalır (silinmez).
 - `aegis index clear` çöküşten kalan `<store>.rebuild` / `<store>.previous` dizinlerini silmez; bir sonraki `index rebuild` siler.
 - Windows'ta açık bir sqlite dosyasıyla dizin taşıma (`os.replace`) denenmedi; testler yalnızca Linux'ta çalıştırıldı.
+- `index rebuild` için kilit dosyası yok: aynı store üzerinde eşzamanlı iki `rebuild` ya da bir `rebuild` ile bir `scan`/`triage` yazımı birbirini
+  bozabilir (docs/DATABASE.md §3.1); en kötü durumda indeks eksik kalır, `aegis index rebuild` audit'ten yeniden kurar.
+- `index rebuild`, store dizininin **üst dizininde yazma izni** ister (`<store>.rebuild` / `<store>.previous` kardeş dizinleri orada yaratılıp
+  yeniden adlandırılır); docs/DATABASE.md §3.1'de "Gereksinim" olarak yazılı.
 
 ## B0 — Sıradaki (şef önerisi, 2026-11-21; sahibine sorulacak)
 1. ~~`v0.2.0` sürümü~~ — **YAPILDI 2026-11-21**.
@@ -68,8 +73,9 @@
   koruma ile sızıntı arasında bilinçli bir ödünleşim (LESSONS #28); ileride daraltılabilir (ör. `.env`/`.properties`/YAML
   bağlamında istisnayı kapatmak). Daraltırken `request.form["password"]` / `get_password()` / `settings.SECRET` gibi okuma
   biçimleri kalmalı (`tests/security/test_redaction_assignments.py::_MUST_STAY`).
-- ~~Maliyet modeli sağlayıcıyı model adından tahmin ediyor (`enrich/llm.py` ~99).~~ — **YAPILDI 2026-12-11** (istemcinin gerçek sağlayıcısına
-  göre: Ollama 0, Anthropic istemcisi yalnızca Anthropic tablosu, OpenAI-uyumlu istemci OpenAI + Gemini + Anthropic).
+- ~~Maliyet modeli sağlayıcıyı model adından tahmin ediyor (`enrich/llm.py` ~99).~~ — **YAPILDI 2026-12-11** (fiyat model adından, her ücretli
+  istemcide aynı tablo: bir `base_url` vekili her sağlayıcının modelini sunabilir; yalnızca `provider = "ollama"` 0; yerel görünen adlar artık
+  bedava değil, tabloda yoksa varsayılan oran).
 - ~~`index rebuild`: `clear()` sonrası yazma da başarısız olursa (disk dolu) eski indeks kaybolur.~~ — **YAPILDI 2026-12-11** (yeni indeks kardeş
   dizinde kurulup yalnızca başarıda takas ediliyor; bozuk indeks de onarılıyor; disk büyümüyor). Küçük sınırlar: "Bilinen küçük sınırlar" altında.
 - Kod standartları: `run_scan` (128 satır; 189'dan indi) hâlâ uzun, `run_triage` (50; 165'ten indi) tamam; `triage_finding` (~110)
