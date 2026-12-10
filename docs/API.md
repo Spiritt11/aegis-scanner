@@ -147,7 +147,9 @@ yapıldığı dizinden başka bir yerde çalıştırmak) için `scan` ve `triage
 **tek** bir sabit uyarı ekler: `N bulgunun kaynak kodu okunamadı; bu bulgular doğrulanamadı. Komutu tarama
 kökünden çalıştırın.` (`N` yalnızca sayıdır; dosya yolu ya da kod içermez; `N = 0` ise uyarı yoktur,
 `--no-llm`/`--offline` çıktısı değişmez). Rapor tekrar triyajlanırsa önceki çalıştırmanın bu uyarısı yeni
-sayıyla değiştirilir. `aegis triage` bu uyarıyı yalnızca yazdığı JSON raporunda gösterir.
+sayıyla değiştirilir. Bu uyarı raporda durur ve ayrıca (başka hiçbir uyarı değil) stderr'e `Uyarı: ...`
+olarak **bir kez** yazılır: `--quiet` ile de, stdout'a hiç dokunmadan (`aegis scan --format json` çıktısı
+bozulmaz; `aegis triage --fingerprint` analist kararı bu satırı yazmaz).
 
 `severity` alanı **her zaman Semgrep'in verdiği değerdir**. LLM'in ayarı
 `triage.severity_adjustment` içinde ayrı tutulur ve raporlamada "etkin önem" hesaplanır.

@@ -609,6 +609,73 @@ def test_cli_scan_uses_configured_report_output_when_flag_omitted(
     assert '"rule_id": "py.sqli"' in expected.read_text(encoding="utf-8")
 
 
+_UNREADABLE_WARNING = (
+    "3 bulgunun kaynak kodu okunamadı; bu bulgular doğrulanamadı. "
+    "Komutu tarama kökünden çalıştırın."
+)
+
+
+def _scan_result_with_warnings(warnings: list[str]) -> ScanResult:
+    result = _sample_result()
+    result.warnings = warnings
+    return result
+
+
+@pytest.mark.parametrize("quiet", [False, True], ids=["default", "quiet"])
+def test_cli_scan_json_on_stdout_stays_pure_and_the_unreadable_warning_goes_to_stderr(
+    isolated_config_env: Path, monkeypatch: pytest.MonkeyPatch, quiet: bool
+) -> None:
+    result = _scan_result_with_warnings(["other warning", _UNREADABLE_WARNING])
+    monkeypatch.setattr("aegis.cli.run_scan", lambda cfg, req, **kwargs: result)
+    quiet_flag = ["--quiet"] if quiet else []
+
+    res = runner.invoke(app, ["scan", "src", "--format", "json", *quiet_flag])
+
+    assert res.exit_code == 0
+    assert json.loads(res.stdout)["warnings"] == ["other warning", _UNREADABLE_WARNING]
+    assert res.stderr.count(_UNREADABLE_WARNING) == 1
+    assert res.stderr.strip() == f"Uyarı: {_UNREADABLE_WARNING}"  # the other warning is not echoed
+
+
+def test_cli_scan_stdout_is_exactly_the_rendered_report_whatever_goes_to_stderr(
+    isolated_config_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from aegis.domain.enums import ReportFormat
+    from aegis.reporting import render_report
+
+    result = _scan_result_with_warnings([_UNREADABLE_WARNING])
+    monkeypatch.setattr("aegis.cli.run_scan", lambda cfg, req, **kwargs: result)
+
+    res = runner.invoke(app, ["scan", "src", "--format", "json"])
+
+    assert res.stdout == render_report(result, ReportFormat.JSON) + "\n"
+    assert res.stderr == f"Uyarı: {_UNREADABLE_WARNING}\n"
+
+
+def test_cli_scan_without_the_unreadable_warning_prints_nothing_on_stderr(
+    isolated_config_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = _scan_result_with_warnings(["Semgrep uyarısı: something else"])
+    monkeypatch.setattr("aegis.cli.run_scan", lambda cfg, req, **kwargs: result)
+
+    res = runner.invoke(app, ["scan", "src", "--no-llm", "--format", "json"])
+
+    assert res.exit_code == 0
+    assert res.stderr == ""
+
+
+def test_cli_scan_warns_about_unreadable_sources_even_when_fail_on_fails_the_run(
+    isolated_config_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = _scan_result_with_warnings([_UNREADABLE_WARNING])
+    monkeypatch.setattr("aegis.cli.run_scan", lambda cfg, req, **kwargs: result)
+
+    res = runner.invoke(app, ["scan", "src", "--format", "json", "--fail-on", "high"])
+
+    assert res.exit_code == 1
+    assert res.stderr.count(_UNREADABLE_WARNING) == 1
+
+
 def test_version_is_consistent_across_package_metadata() -> None:
     # Release check: pyproject, `aegis.__version__` and the report default must agree.
     import tomllib

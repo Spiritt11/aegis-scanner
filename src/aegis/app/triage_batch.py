@@ -153,6 +153,11 @@ async def _triage_one(
     return outcome, has_context
 
 
+def unreadable_source_warning(warnings: list[str]) -> str | None:
+    """The run's "source could not be read" warning (fixed text plus a count), if there is one."""
+    return next((w for w in warnings if _UNREADABLE_SOURCE_WARNING.fullmatch(w)), None)
+
+
 def _note_unreadable_sources(warnings: list[str], count: int) -> None:
     """Keep exactly one warning about findings whose source could not be read (none for 0).
 

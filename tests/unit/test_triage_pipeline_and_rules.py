@@ -701,26 +701,95 @@ def test_triaging_a_report_again_replaces_the_earlier_unreadable_warning(tmp_pat
     assert third_pass.warnings == []
 
 
-def test_cli_triage_from_the_wrong_directory_writes_the_warning_to_the_report(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def _invoke_cli_triage(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    cwd: Path,
+    args: list[str],
+    report_warnings: list[str] | None = None,
+) -> tuple[Any, _FakeLLM]:
+    """Run `aegis triage <report built in tmp_path>` from `cwd` with a fake LLM and network on."""
     report_path = _write_initial_report(tmp_path)
-    elsewhere = tmp_path / "elsewhere"
-    elsewhere.mkdir()
-    (elsewhere / "aegis.toml").write_text("[store]\nenabled = false\n", encoding="utf-8")
-    monkeypatch.chdir(elsewhere)
+    if report_warnings:
+        data = json.loads(report_path.read_text(encoding="utf-8"))
+        data["warnings"] = report_warnings
+        report_path.write_text(json.dumps(data), encoding="utf-8")
+    cwd.mkdir(exist_ok=True)
+    (cwd / "aegis.toml").write_text("[store]\nenabled = false\n", encoding="utf-8")
+    monkeypatch.chdir(cwd)
     monkeypatch.setattr("aegis.config._global_dotenv_path", lambda: tmp_path / "no-global.env")
     monkeypatch.setenv("AEGIS_ALLOW_NETWORK", "true")
     llm = _FakeLLM()
     monkeypatch.setattr("aegis.app.triage_pipeline.build_llm_client", lambda *a, **k: llm)
+    return runner.invoke(app, ["triage", str(report_path), *args]), llm
 
-    res = runner.invoke(app, ["triage", str(report_path), "--output", "updated.json"])
+
+def test_cli_triage_from_the_wrong_directory_explains_it_on_stderr_and_in_the_report(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    elsewhere = tmp_path / "elsewhere"
+
+    res, llm = _invoke_cli_triage(
+        tmp_path, monkeypatch, cwd=elsewhere, args=["--output", "updated.json"]
+    )
 
     assert res.exit_code == 0
     assert llm.prompts == []
+    warning = _UNREADABLE_WARNING.format(count=2)
     written = json.loads((elsewhere / "updated.json").read_text(encoding="utf-8"))
-    assert written["warnings"] == [_UNREADABLE_WARNING.format(count=2)]
+    assert written["warnings"] == [warning]
     assert written["summary"]["by_verdict"]["unverified"] == 2
+    assert res.stderr.count(warning) == 1
+    assert res.stderr.strip() == f"Uyarı: {warning}"  # nothing else is repeated
+    assert "kaynak kodu okunamadı" not in res.stdout
+    assert "Triyaj güncellendi: updated.json" in res.stdout
+
+
+def test_cli_triage_with_readable_sources_prints_no_warning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    res, llm = _invoke_cli_triage(tmp_path, monkeypatch, cwd=tmp_path, args=[])
+
+    assert res.exit_code == 0
+    assert len(llm.prompts) == 2
+    assert res.stderr == ""
+    assert "kaynak kodu okunamadı" not in res.stdout
+
+
+def test_cli_triage_does_not_repeat_other_report_warnings_on_stderr(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    res, _ = _invoke_cli_triage(
+        tmp_path,
+        monkeypatch,
+        cwd=tmp_path,
+        args=[],
+        report_warnings=["app/legacy.py: dosya 2 MB sınırını aştı, atlandı"],
+    )
+
+    assert res.exit_code == 0
+    assert res.stderr == ""  # a warning of the report that this run did not produce stays silent
+
+
+def test_cli_analyst_override_does_not_repeat_the_reports_old_unreadable_warning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    report_path = _write_initial_report(tmp_path)
+    data = json.loads(report_path.read_text(encoding="utf-8"))
+    data["warnings"] = [_UNREADABLE_WARNING.format(count=2)]
+    report_path.write_text(json.dumps(data), encoding="utf-8")
+    (tmp_path / "aegis.toml").write_text("[store]\nenabled = false\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+
+    res = runner.invoke(
+        app,
+        ["triage", str(report_path), "--fingerprint", data["findings"][0]["fingerprint"]]
+        + ["--verdict", "false_positive"],
+    )
+
+    assert res.exit_code == 0
+    assert res.stderr == ""
 
 
 class _MemoryCollection:
