@@ -1,6 +1,6 @@
 # Şu anki durum
 
-> Son güncelleme: **2026-12-10** (PR #22 bağımsız inceleme düzeltme turu; şef + alt ajanlar). Her oturum sonunda baştan güncellenir.
+> Son güncelleme: **2026-12-10** (PR #22: bağımsız inceleme düzeltme turu + D18 göreli `store.path` yok sayma; şef + alt ajanlar). Her oturum sonunda baştan güncellenir.
 
 ## Kapsam kararı (güncel: 2026-11-18, D9)
 **Proje devam ediyor; ölçerek ilerleniyor.** Tespit/rapor iyileştirmeleri benchmark skoruyla (`benchmarks/`,
@@ -14,7 +14,8 @@
 (henüz sürüm çıkarılmadı). **PR #20 (B2 hata düzeltme turu: dört paket + entegrasyon + 2 düzeltme turu) 2026-12-09'da
 `main`'e merge edildi (`b7bf19c`)**. Aynı gün sahibi D-P4/D-P5/D-P6'yı şefe bıraktı; şef karara bağladı (DECISIONS.md D14–D16) ve
 uygulandı: **`feat/owner-decisions` dalı (PR #22)** üç paketi (`fix/cli-small`, `feat/dp5-triage-gates`,
-`feat/dp6-trust-boundary`) + `store.path` yasağını içeriyor (HISTORY.md 2026-12-09 (2) ve 2026-12-10). **Bekleyen sahip kararı yok.**
+`feat/dp6-trust-boundary`) + `store.path` yasağını içeriyor (HISTORY.md 2026-12-09 (2) ve 2026-12-10). **Bekleyen sahip kararı yok.** Sahibin global `.env`'indeki göreli `AEGIS_STORE_PATH` satırı
+artık yalnızca bir uyarı üretir (D18; NEXT.md madde 0, isteğe bağlı silme).
 Sıradaki işler: NEXT.md.
 Oturum adları: **şef** (koordinatör/doğrulayıcı); uygulayıcı gerektiğinde **ajan_1** (ayrı worktree'de alt ajan).
 Bu düzen `.agents/skills/orkestra/` skill'inde yazılı (şef yalnızca kontrol eder; ajanlar Sonnet 5.5 xhigh).
@@ -34,7 +35,7 @@ Bu düzen `.agents/skills/orkestra/` skill'inde yazılı (şef yalnızca kontrol
   `gh pr list --state all --limit 5`, `git tag`. Bu dosyadaki bilgi yazıldığı anın görüntüsüdür.
 
 ## Kalite durumu
-- **`feat/owner-decisions` (2026-12-10, PR #22, bağımsız inceleme düzeltmeleri dahil): 913 test, kapsama %96** (`domain/*` %100, `app/*` %90–100);
+- **`feat/owner-decisions` (2026-12-10, PR #22, bağımsız inceleme düzeltmeleri + D18 dahil): 921 test, kapsama %96** (`domain/*` %100, `app/*` %90–100);
   `scripts/lint.sh` (ruff + `mypy --strict` + import-linter 2/2) temiz, dogfood (`aegis scan src --no-llm --fail-on high`) exit 0,
   testlerden sonra `~/.local/state/aegis` oluşmuyor. **`main` (`b7bf19c` kodu): 721 test, kapsama %95**; PR #20'de CI
   (Python 3.11–3.15 + dogfood) yeşildi, testler `GIT_DIR` ayarlıyken de geçer. (Eski ölçüm, 2026-12-06: 367 test, kapsama %94.)

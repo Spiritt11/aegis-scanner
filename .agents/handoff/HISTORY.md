@@ -533,7 +533,7 @@ PR #1 (`full-review`) yalnızca Qodo'ya tüm kodu inceletmek için açılıp kap
   4. **Küçük — göreli `store.path`** (`config.py::_require_absolute_store_path`): güvenilir kaynaktan (repo dışı config, `AEGIS_STORE_PATH`,
      `~/.config/aegis/.env`) gelen göreli değer çalışma dizinine, yani taranan repoya çözülürdü; `ConfigError` exit 2 ("mutlak yol
      olmalı"). `~` genişletilmiyor (zaten desteklenmiyordu), mesaj bunu söylüyor. Repo `aegis.toml`'unun `store.path`'i hiç ayarlayamaması
-     değişmedi (öncelikli, ayrı mesaj).
+     değişmedi (öncelikli, ayrı mesaj). **Sonradan değişti (D18, bu günün sonraki kaydı): `ConfigError` yerine yok say + uyarı.**
   5. **Küçük — `Path.home()` `RuntimeError`** (`config.py::_global_dotenv_path` artık `Path | None`): ev dizini belirlenemezse global `.env`
      atlanır.
   6. **Küçük — durum dizini 0o700** (`app/state.py::_create_dirs`): Aegis'in yarattığı `aegis/`, `repos/`, anahtar dizini, `audit/` 0o700;
@@ -543,7 +543,26 @@ PR #1 (`full-review`) yalnızca Qodo'ya tüm kodu inceletmek için açılıp kap
 - **Sahibin makinesinde bulgu (ajan dokunmadı):** `~/.config/aegis/.env` içinde eski `.env.example`'dan kalma
   `AEGIS_STORE_PATH=.aegis/chroma` var; göreli `store.path` reddi (madde 4) nedeniyle her komut ve pre-push dogfood'u exit 2 verir
   (`AEGIS_STORE_PATH=<mutlak yol>` gerçek ortamda verilince dogfood 0). Satırın silinmesi sahibe bırakıldı (NEXT.md madde 0); hata
-  mesajı artık `~/.config/aegis/.env`'i de adlandırıyor; CHANGELOG'da uyarı var.
+  mesajı artık `~/.config/aegis/.env`'i de adlandırıyor; CHANGELOG'da uyarı var. **(Sonradan D18 ile geçersiz: artık hata yok, bkz. sonraki kayıt.)**
 - Bilerek düzeltilmeyen: `SIGKILL` sonrası kalan `.<ad>.<hex>.tmp` rapor dosyası (NEXT.md'ye bir satır).
 - Doğrulama (son düzenlemeden sonra): `scripts/lint.sh` temiz (ruff format/check, `mypy --strict`, import-linter 2/2); `scripts/test.sh`
   **913 test** geçti (863 → 913), kapsama **%96**; testlerden sonra `~/.local/state/aegis` oluşmadı; dogfood exit 0.
+
+### 2026-12-10 — şef kararı D18 + alt ajan — göreli `store.path` artık hata değil (`feat/owner-decisions`, PR #22; push edilmedi)
+- **Karar (D18):** mevcut kurulumlar kırılmasın. Güvenilir kaynaktan (gerçek ortam `AEGIS_STORE_PATH`, `~/.config/aegis/.env`, repo dışı
+  `--config`) gelen **göreli ya da `~` ile başlayan** `store.path` `ConfigError` vermez: yok sayılır, varsayılan kullanıcı durum
+  dizini kullanılır ve `config_warnings`'e **tek**, sabit metinli bir uyarı eklenir: "AEGIS_STORE_PATH / store.path göreli; yok
+  sayıldı, varsayılan durum dizini kullanılıyor (mutlak yol verin)." (ayarı adlandırır, değeri yazmaz; `scan` raporunun "Uyarılar"
+  bölümünde görünür). Repo `aegis.toml`'unun `store.path`'i hiç ayarlayamaması **değişmedi** (`ConfigError`, exit 2).
+- Kod: `config.py::_require_absolute_store_path` (ad artık yalan olurdu) yerine `_ignore_relative_store_path(cfg) -> AegisConfig`
+  (`store.path`'i `None` yapar, uyarıyı `config_warnings`'e ekler); `load_config` yerel `.env` "yoksayılan anahtar" uyarısını artık
+  üzerine yazmaz, ikisi birlikte döner. Testler (`tests/security/test_repo_trust_boundary.py`): 4 eski "ConfigError bekler" testi
+  yeniden yazıldı (5 göreli değer x ortam, kullanıcı config'i, global `.env`; uyarı tek, değer yazılmıyor, sabit metin; mutlak yol
+  uyarısız korunur; iki uyarı birlikte; CLI `index stats` exit 0 ve varsayılan store yolu); repo config'inin `store.path` yasağı testleri
+  aynen kaldı.
+- Metinler: CHANGELOG, `docs/API.md` §5, `docs/SECURITY.md`, `aegis.toml.example`, `.env.example`, SKILL.md madde 38, LESSONS.md, NEXT.md
+  madde 0 (engelleyici olmaktan çıkıp nota döndü).
+- **Sahibin makinesi:** `~/.config/aegis/.env` dosyasına dokunulmadı; eski `AEGIS_STORE_PATH=.aegis/chroma` satırı artık yalnızca uyarı
+  üretir. Gerçek ortamda (sahibin global `.env`'i yerinde) dogfood exit 0 verdi ve rapor uyarıyı gösteriyor.
+- Doğrulama (son düzenlemeden sonra): `scripts/lint.sh` temiz; `scripts/test.sh` **921 test** geçti (913 -> 921), kapsama **%96**;
+  testlerden sonra `~/.local/state/aegis` oluşmadı; dogfood (gerçek ortam) exit 0.
