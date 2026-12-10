@@ -9,6 +9,7 @@ import pytest
 from typer.testing import CliRunner
 
 from aegis.app.report_output import ReportTarget
+from aegis.app.state import repo_state_dir
 from aegis.cli import app
 from aegis.config import load_config, written_inside
 from aegis.domain.enums import ScanMode
@@ -577,56 +578,120 @@ def test_a_path_whose_parent_cannot_be_resolved_counts_as_inside_the_root(
         ReportTarget(unresolvable / "x.md", repo)
 
 
-# --- a relative store path from a trusted source would resolve into the scanned repository -------
+# --- a relative store path from a trusted source is ignored with one warning, never fatal ---------
+# A relative path would resolve against the working directory, i.e. into the scanned repository.
+# Existing setups (a global `.env` copied from an old example) must keep working, so the value is
+# dropped, the per-user default store is used, and one fixed warning names the setting.
+
+_RELATIVE_VALUES = ["chroma", "./chroma", "../chroma", "~/chroma", ".aegis/chroma"]
 
 
-@pytest.mark.parametrize("value", ["chroma", "./chroma", "../chroma", "~/chroma", ".aegis/chroma"])
-def test_a_relative_store_path_in_the_real_environment_is_rejected(
+def _store_path_warnings(config_warnings: tuple[str, ...]) -> list[str]:
+    return [warning for warning in config_warnings if "store.path" in warning]
+
+
+@pytest.mark.parametrize("value", _RELATIVE_VALUES)
+def test_a_relative_store_path_in_the_real_environment_is_ignored_with_one_warning(
     repo: Path, monkeypatch: pytest.MonkeyPatch, value: str
 ) -> None:
     monkeypatch.setenv("AEGIS_STORE_PATH", value)
 
-    with pytest.raises(ConfigError) as excinfo:
-        load_config()
+    cfg = load_config()
 
-    assert excinfo.value.exit_code == 2
-    assert "mutlak" in excinfo.value.message  # "must be an absolute path"
-    assert "AEGIS_STORE_PATH" in excinfo.value.message
+    assert cfg.store.path is None  # the default per-user store is used
+    warnings = _store_path_warnings(cfg.config_warnings)
+    assert len(warnings) == 1
+    assert "AEGIS_STORE_PATH" in warnings[0]
+    assert "göreli" in warnings[0]  # "relative"
+    assert value not in warnings[0]  # the value is never echoed
 
 
-def test_a_relative_store_path_in_the_users_own_config_is_rejected(
-    repo: Path, outside: Path
+@pytest.mark.parametrize("value", _RELATIVE_VALUES)
+def test_a_relative_store_path_in_the_users_own_config_is_ignored_with_one_warning(
+    repo: Path, outside: Path, value: str
 ) -> None:
     mine = outside / "mine.toml"
-    mine.write_text('[store]\npath = "chroma"\n', encoding="utf-8")
+    mine.write_text(f'[store]\npath = "{value}"\nenabled = true\n', encoding="utf-8")
 
-    with pytest.raises(ConfigError, match=r"store\.path.*mutlak"):
-        load_config(mine)
+    cfg = load_config(mine)
+
+    assert cfg.store.path is None
+    assert cfg.store.enabled is True  # only the path is dropped, not the rest of the section
+    warnings = _store_path_warnings(cfg.config_warnings)
+    assert len(warnings) == 1
+    assert value not in warnings[0]
 
 
-def test_a_relative_store_path_in_the_global_dotenv_is_rejected(
+def test_a_relative_store_path_in_the_global_dotenv_is_ignored_with_one_warning(
     repo: Path, outside: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     global_env = outside / "global.env"
-    global_env.write_text("AEGIS_STORE_PATH=chroma\n", encoding="utf-8")
+    global_env.write_text("AEGIS_STORE_PATH=.aegis/chroma\n", encoding="utf-8")
     monkeypatch.setattr("aegis.config._global_dotenv_path", lambda: global_env)
     monkeypatch.setenv("AEGIS_STORE_PATH", "placeholder")  # so the undo removes what is loaded
     monkeypatch.delenv("AEGIS_STORE_PATH")
 
-    with pytest.raises(ConfigError, match="mutlak"):
-        load_config()
+    cfg = load_config()
+
+    assert cfg.store.path is None
+    warnings = _store_path_warnings(cfg.config_warnings)
+    assert len(warnings) == 1
+    assert ".aegis/chroma" not in warnings[0]
 
 
-def test_a_relative_store_path_ends_every_command_with_exit_2(
+def test_the_relative_store_path_warning_is_deterministic(
     repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("AEGIS_STORE_PATH", "one")
+    first = load_config().config_warnings
+    monkeypatch.setenv("AEGIS_STORE_PATH", "another/relative")
+
+    assert load_config().config_warnings == first  # the text does not depend on the value
+
+
+def test_an_absolute_store_path_from_a_trusted_source_is_kept_without_a_warning(
+    repo: Path, outside: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("AEGIS_STORE_PATH", str(outside / "db"))
+
+    cfg = load_config()
+
+    assert cfg.store.path == str(outside / "db")
+    assert _store_path_warnings(cfg.config_warnings) == []
+
+
+def test_a_relative_store_path_and_ignored_local_dotenv_keys_give_both_warnings(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (repo / ".env").write_text("AEGIS_LLM_API_KEY=sk-not-loaded\n", encoding="utf-8")
+    monkeypatch.setenv("AEGIS_STORE_PATH", "chroma")
+
+    cfg = load_config()
+
+    assert len(cfg.config_warnings) == 2
+    assert len(_store_path_warnings(cfg.config_warnings)) == 1
+    assert any("AEGIS_LLM_API_KEY" in warning for warning in cfg.config_warnings)
+
+
+def test_the_repo_configs_store_path_stays_a_hard_error_even_when_it_is_relative(
+    repo: Path,
+) -> None:
+    _write_toml(repo, '[store]\npath = "chroma"\n')
+
+    with pytest.raises(ConfigError, match=r"store\.path"):
+        load_config()  # the repository's own file is untrusted: ignoring would hide the attempt
+
+
+def test_a_relative_store_path_uses_the_default_store_and_does_not_end_the_command(
+    repo: Path, isolated_user_home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("AEGIS_STORE_PATH", "chroma")
 
     res = runner.invoke(app, ["index", "stats"])
 
-    assert res.exit_code == 2
-    assert isinstance(res.exception, SystemExit)
-    assert "mutlak" in res.stderr
+    assert res.exit_code == 0
+    assert str(repo_state_dir(repo) / "chroma") in res.stdout  # the default, not ./chroma
+    assert not (repo / "chroma").exists()
 
 
 def test_a_missing_home_directory_only_means_there_is_no_global_dotenv(

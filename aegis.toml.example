@@ -34,7 +34,8 @@ tokens = 100000               # 0 = SINIRSIZ
 # dizin bile ConfigError verir (repoya konmuş bir ChromaDB "benzer geçmiş kararlar" olurdu).
 # Yolu kendi yapılandırma dosyanızda (repo dışında tutup `--config` ile verin) ya da gerçek
 # ortamda AEGIS_STORE_PATH ile verin (repo .env'i bu değişkeni ayarlayamaz).
-# Yol MUTLAK olmalıdır (göreli yol taranan repoya çözülürdü: ConfigError; `~` genişletilmez).
+# Yol MUTLAK olmalıdır: göreli (ya da `~` ile başlayan) değer taranan repoya çözüleceği için
+# yok sayılır (varsayılan durum dizini kullanılır, tek bir uyarı yazılır; `~` genişletilmez).
 # path = "/benim/chroma"
 enabled = true
 

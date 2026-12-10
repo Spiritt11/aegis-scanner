@@ -143,8 +143,9 @@ Lint and tests did not catch any of these; each one shipped and was found in ext
     fresh random sibling opened with `O_EXCL` and `os.replace`d, never a fixed `.name.tmp` a planted symlink can take?
     Is "does this path belong to the repo?" decided on *identity*, not spelling (a path written through the logical
     `$PWD`, a symlink to the root or a renamed mount is still the root: compare resolved parents, fail closed when
-    they cannot be resolved)? Does a path from a trusted source (`AEGIS_STORE_PATH`, the user's config) have to be
-    absolute, since a relative one resolves into the scanned working directory?
+    they cannot be resolved)? Is a relative path from a trusted source (`AEGIS_STORE_PATH`, the user's config) kept out of
+    the scanned working directory without breaking an existing setup (ignored with one fixed warning that names the
+    setting, never the value; only the repo's own file is a hard `ConfigError`)?
 39. **Prove the sink before the spend:** Does a run that pays (LLM tokens, minutes) and then writes its results (audit
     log, cache, report) first create the destination and test a real write (`ensure_state_dir`), failing with a
     configuration error before the first request? Does a *late* write failure (disk full) keep the results, warn once

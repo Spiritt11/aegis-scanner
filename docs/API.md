@@ -322,8 +322,11 @@ symlink ile dışarı çıkan değer `ConfigError`, exit 2; hata yalnızca alan�
 (3) `store.path` **hiç ayarlanamaz**, repo içindeki bir dizin bile olmaz (aynı `ConfigError`): repoya
 konmuş bir ChromaDB "benzer geçmiş kararlar" olarak LLM istemine girerdi. `store.path`'i kullanıcının
 kendi dosyası (repo dışında, `--config`), gerçek `AEGIS_STORE_PATH` ortam değişkeni ya da
-`~/.config/aegis/.env` verir; bu güvenilir kaynaklardan gelen `store.path` da **mutlak** olmalıdır (göreli bir
-yol çalışma dizinine, yani taranan repoya çözülürdü; `~` genişletilmez; aksi halde `ConfigError`, exit 2).
+`~/.config/aegis/.env` verir; bu güvenilir kaynaklardan gelen `store.path` **mutlak** olmalıdır: göreli (ya da `~`
+ile başlayan; `~` genişletilmez) bir değer çalışma dizinine, yani taranan repoya çözülürdü, bu yüzden **hata değil, yok
+sayılır**: varsayılan durum dizini kullanılır ve çalıştırmanın uyarılarına tek, sabit bir uyarı eklenir
+(`AEGIS_STORE_PATH / store.path göreli; yok sayıldı, varsayılan durum dizini kullanılıyor (mutlak yol verin)`; değeri
+yazmaz). Böylece eski `.env.example`'dan kalan `AEGIS_STORE_PATH=.aegis/chroma` satırı komutları kırmaz.
 Kullanıcının kendi dosyası (kök dışında tutulup `--config` ile verilen, `~/.config/aegis/...`), gerçek
 ortam değişkenleri ve komut satırı seçenekleri bu kısıtlamaya tabi değildir. `store.path` verilmezse
 `$XDG_STATE_HOME/aegis/repos/<anahtar>/chroma` (yoksa `~/.local/state/aegis/...`) kullanılır; audit

@@ -41,8 +41,9 @@
      bir dizin bile olmaz: repoya konmuş bir ChromaDB "benzer geçmiş kararlar" olarak istemi
      belirlerdi). İhlal `ConfigError` (exit 2); hata yalnızca alanı adlandırır. Store yolunu
      kullanıcı kendi config dosyasında (repo dışında, `--config`) ya da gerçek `AEGIS_STORE_PATH`
-     ortam değişkeninde verir; bu güvenilir kaynaklardan gelen `store.path` mutlak olmalıdır (göreli yol taranan repoya
-     çözülürdü, `ConfigError`). "Kökün içinde" kararı, yolun yazıldığı biçime göre ve kökün takma adlarını (mantıksal
+     ortam değişkeninde verir; bu güvenilir kaynaklardan gelen `store.path` mutlak olmalıdır: göreli (ya da `~` ile
+     başlayan) değer taranan repoya çözülürdü, bu yüzden hata vermeden yok sayılır (varsayılan durum dizini + tek sabit
+     uyarı, değer yazılmaz). "Kökün içinde" kararı, yolun yazıldığı biçime göre ve kökün takma adlarını (mantıksal
      `$PWD`, köke symlink, yeniden adlandırılmış bağlama noktası) kök sayarak verilir: köke bir takma adla
      yazılan `--config` / `--output` repo kurallarından kaçamaz. Çözülemeyen yol kapalı tarafa düşer. Yerel `.env`
      yol türündeki `AEGIS_*` değişkenlerini
