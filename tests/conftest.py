@@ -51,8 +51,9 @@ def isolated_user_home(
 def chromadb_installed(monkeypatch: pytest.MonkeyPatch) -> None:
     """Stand-in for the optional `store` extra (ChromaDB) being importable.
 
-    `DecisionStore.rebuild_from_audit` checks that ChromaDB can be imported before it deletes the
-    old index; tests that inject a fake collection need that check to pass without the extra.
+    `DecisionStore.rebuild_from_audit` checks that ChromaDB can be imported before it touches
+    the disk; tests that replace the ChromaDB client with a fake need that check to pass without
+    the extra.
     """
     monkeypatch.setitem(sys.modules, "chromadb", types.ModuleType("chromadb"))
 
