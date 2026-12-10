@@ -127,6 +127,27 @@ def test_triage_manual_analyst_override(tmp_path: Path) -> None:
     assert len(audit.iter_records()) == 1
 
 
+def test_cli_triage_override_is_recorded_in_the_user_state_dir_not_in_the_repo(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from aegis.app.state import audit_dir_for
+
+    report_path = _write_initial_report(tmp_path)
+    (tmp_path / "aegis.toml").write_text("[store]\nenabled = false\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    fingerprint = json.loads(report_path.read_text(encoding="utf-8"))["findings"][0]["fingerprint"]
+
+    res = runner.invoke(
+        app,
+        ["triage", str(report_path), "--fingerprint", fingerprint, "--verdict", "false_positive"],
+    )
+
+    assert res.exit_code == 0
+    records = AuditLog(audit_dir_for(tmp_path.resolve())).iter_records()
+    assert [r["event"] for r in records] == ["analyst_override"]
+    assert not (tmp_path / ".aegis").exists()
+
+
 def test_triage_llm_on_existing_report(tmp_path: Path) -> None:
     report_path = _write_initial_report(tmp_path)
     audit = AuditLog(tmp_path / ".aegis" / "audit")
@@ -553,6 +574,36 @@ def test_triage_without_repo_id_skips_the_repo_scoped_lookup(tmp_path: Path) -> 
     assert store.queries == []
     assert all(f.triage.status is TriageStatus.TRIAGED for f in result.findings)
     assert not any("must not be used" in p for p in llm.prompts)
+
+
+def test_triage_without_the_source_files_makes_no_llm_call(tmp_path: Path) -> None:
+    # D-P5: `aegis triage` from a directory that does not hold the scanned files (or a report
+    # whose files were deleted) used to send an empty context to the LLM and cache the answer.
+    report_path = _write_initial_report(tmp_path)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    audit = AuditLog(elsewhere / ".aegis" / "audit")
+    store = _StubStore(similar=["must not be queried"])
+    llm = _ScriptedLLM()
+
+    result = run_triage(
+        AegisConfig(),
+        TriageRequest(report_path=report_path, workspace_root=elsewhere),
+        llm_client=llm,
+        store=store,
+        audit_log=audit,
+    )
+
+    assert llm.prompts == []
+    assert store.queries == []  # no similarity lookup for a finding that is not sent anywhere
+    assert [f.triage.status for f in result.findings] == [TriageStatus.UNVERIFIED] * 2
+    assert all("LLM çağrılmadı" in f.triage.rationale for f in result.findings)
+    assert result.summary.by_verdict["unverified"] == 2
+    records = audit.iter_records()
+    assert len(records) == 2
+    assert all(r["verdict"] is None and r["schema_ok"] is False for r in records)
+    assert all(r["tokens"] == 0 and r["cost_usd"] == 0.0 for r in records)
+    assert audit.latest_verified_by_fingerprint() == {}
 
 
 class _MemoryCollection:

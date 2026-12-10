@@ -5,13 +5,15 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import shutil
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from aegis.app import ScanRequest, evaluate_fail_on, run_scan
-from aegis.config import AegisConfig, apply_cli_overrides
+from aegis.app.state import audit_dir_for, default_state_dir
+from aegis.config import AegisConfig, StoreConfig, apply_cli_overrides
 from aegis.domain.enums import FailOnThreshold, ReportFormat, TriageStatus, Verdict
 from aegis.enrich.llm import LLMResult
 from aegis.persistence import AuditLog, DecisionStore
@@ -731,3 +733,244 @@ def test_scan_budget_comes_from_the_config(tmp_path: Path) -> None:
     )
     assert capped.run.budget.exceeded is True
     assert capped.run.budget.tokens_used <= 300
+
+
+# --- D-P5: no LLM call without context; medium/low false_positive needs evidence ----------------
+_SAMPLE = Path("tests/fixtures/semgrep/sample_findings.json")
+
+
+def _tp_reply(rationale: str = "Fresh triage") -> str:
+    return json.dumps(
+        {
+            "verdict": "true_positive",
+            "confidence": 0.9,
+            "severity_adjustment": "keep",
+            "rationale": rationale,
+            "evidence": [{"file": "app/db.py", "lines": "1", "kind": "source"}],
+        }
+    )
+
+
+def _scan_online(root: Path, llm: _CountingLLM, *, progress: list[str] | None = None) -> Any:
+    return run_scan(
+        AegisConfig(),
+        ScanRequest(targets=["app"], workspace_root=root),
+        backend=_FakeSemgrep(json.loads(_SAMPLE.read_text(encoding="utf-8"))),
+        llm_client=llm,
+        store=DecisionStore(root / ".aegis" / "chroma", enabled=False),
+        audit_log=AuditLog(root / ".aegis" / "audit"),
+        on_progress=progress.append if progress is not None else None,
+    )
+
+
+def test_missing_source_file_is_unverified_without_an_llm_call_and_never_cached(
+    tmp_path: Path,
+) -> None:
+    from aegis.enrich import triage_prompt_version
+
+    root = _setup_sample_workspace(tmp_path)
+    (root / "app" / "db.py").unlink()  # the finding stays in the report, its source is gone
+    audit = AuditLog(root / ".aegis" / "audit")
+
+    llm = _CountingLLM([_tp_reply()])
+    first = _scan_online(root, llm)
+
+    by_file = {f.location.file: f for f in first.findings}
+    db, auth = by_file["app/db.py"], by_file["app/auth.py"]
+    assert db.triage.status is TriageStatus.UNVERIFIED
+    assert db.triage.verdict is None
+    assert "LLM çağrılmadı" in db.triage.rationale
+    assert auth.triage.status is TriageStatus.TRIAGED
+    assert len(llm.prompts) == 1 and "app/auth.py" in llm.prompts[0]  # db.py never asked
+    assert first.run.budget.tokens_used == 250  # one call, nothing spent on the empty context
+
+    record = next(r for r in audit.iter_records() if r["fingerprint"] == db.fingerprint)
+    assert (record["verdict"], record["schema_ok"], record["tokens"]) == (None, False, 0)
+    cache = audit.latest_verified_by_fingerprint(
+        model_id=llm.model_id, prompt_version=triage_prompt_version("en")
+    )
+    assert set(cache) == {auth.fingerprint}  # the unverified record is not a cached verdict
+
+    # The file comes back: the next scan must ask the LLM about it, not serve the empty result.
+    (root / "app" / "db.py").write_text("def q(user_id):\n    pass\n", encoding="utf-8")
+    progress: list[str] = []
+    rerun_llm = _CountingLLM([_tp_reply()])
+    second = _scan_online(root, rerun_llm, progress=progress)
+
+    db_again = next(f for f in second.findings if f.location.file == "app/db.py")
+    assert db_again.fingerprint == db.fingerprint
+    assert db_again.triage.status is TriageStatus.TRIAGED
+    assert len(rerun_llm.prompts) == 1 and "app/db.py" in rerun_llm.prompts[0]
+    assert any("Önbellekten 1 bulgu" in m for m in progress)  # only auth.py came from the cache
+
+
+def test_false_positive_cached_under_policy_12_is_triaged_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # `policy-13` changed the gates (an unproven medium/low false_positive is no longer accepted),
+    # so a verdict the old gates accepted must not come back from the cache.
+    from aegis.enrich import triage as triage_module
+    from aegis.enrich.triage import triage_prompt_version
+    from aegis.persistence import AuditRecord
+
+    root = _setup_sample_workspace(tmp_path)
+    no_llm = run_scan(
+        AegisConfig(),
+        ScanRequest(targets=["app"], workspace_root=root, no_llm=True),
+        backend=_FakeSemgrep(json.loads(_SAMPLE.read_text(encoding="utf-8"))),
+        scanned_at="2026-11-14T00:00:00Z",
+    )
+    medium = next(f for f in no_llm.findings if f.location.file == "app/auth.py")
+    with monkeypatch.context() as patch:
+        patch.setattr(triage_module, "_TRIAGE_POLICY_TAG", "policy-12")
+        triage_prompt_version.cache_clear()
+        old_policy_version = triage_prompt_version("en")
+    triage_prompt_version.cache_clear()
+    assert old_policy_version != triage_prompt_version("en")
+
+    audit = AuditLog(root / ".aegis" / "audit")
+    audit.append(
+        AuditRecord(
+            ts="2026-12-01T00:00:00Z",
+            event="triage",
+            fingerprint=medium.fingerprint,
+            rule_id=medium.rule_id,
+            verdict="false_positive",
+            confidence=0.95,
+            model_id="fake-gpt-4o-mini",
+            prompt_hash="sha256:old",
+            tokens=100,
+            cost_usd=0.0,
+            evidence=[],  # accepted by policy-12 without any evidence
+            schema_ok=True,
+            rationale="Stale unproven false_positive",
+            prompt_version=old_policy_version,
+            exposure=medium.exposure,
+        )
+    )
+
+    llm = _CountingLLM([_tp_reply(), _tp_reply()])
+    progress: list[str] = []
+    res = _scan_online(root, llm, progress=progress)
+
+    assert len(llm.prompts) == 2  # both findings, the medium one included, were triaged again
+    assert not any("Önbellekten" in m for m in progress)
+    assert all(f.triage.rationale.endswith("Fresh triage") for f in res.findings)
+
+
+@pytest.mark.parametrize(
+    ("evidence", "expected"),
+    [
+        ([], Verdict.UNCERTAIN),
+        ([{"file": "app/auth.py", "lines": "1", "kind": "trace"}], Verdict.FALSE_POSITIVE),
+    ],
+    ids=["no-evidence", "cites-a-shown-line"],
+)
+def test_scan_false_positive_on_a_medium_finding_needs_cited_evidence(
+    tmp_path: Path, evidence: list[dict[str, str]], expected: Verdict
+) -> None:
+    root = _setup_sample_workspace(tmp_path)
+    reply = json.dumps(
+        {
+            "verdict": "false_positive",
+            "confidence": 0.95,
+            "severity_adjustment": "keep",
+            "rationale": "Looks harmless.",
+            "evidence": evidence,
+        }
+    )
+
+    res = _scan_online(root, _CountingLLM([reply, reply]))
+
+    by_file = {f.location.file: f for f in res.findings}
+    assert by_file["app/auth.py"].triage.verdict is expected  # medium
+    assert by_file["app/db.py"].triage.verdict is Verdict.UNCERTAIN  # high: never dismissed
+    assert evaluate_fail_on(res, FailOnThreshold.HIGH) == 1
+
+
+# --- D-P6: the audit log lives in the per-user state directory ----------------------------------
+_FRESH_VERDICT = json.dumps(
+    {
+        "verdict": "true_positive",
+        "confidence": 0.9,
+        "severity_adjustment": "keep",
+        "rationale": "Fresh triage",
+        "evidence": [{"file": "app/db.py", "lines": "1", "kind": "source"}],
+    }
+)
+
+
+def _scan_with_default_state(root: Path, llm: _FakeLLM, **kwargs: Any) -> Any:
+    """Online scan that names neither an audit log nor a store: the defaults decide where.
+
+    ChromaDB is disabled; the default location of the store is covered in `test_state_dirs.py`.
+    """
+    raw = json.loads(
+        Path("tests/fixtures/semgrep/sample_findings.json").read_text(encoding="utf-8")
+    )
+    return run_scan(
+        AegisConfig(store=StoreConfig(enabled=False)),
+        ScanRequest(targets=["app"], workspace_root=root),
+        backend=_FakeSemgrep(raw),
+        llm_client=llm,
+        **kwargs,
+    )
+
+
+def test_default_audit_log_lives_in_the_user_state_dir_not_in_the_scanned_repo(
+    tmp_path: Path,
+) -> None:
+    root = _setup_sample_workspace(tmp_path)
+
+    _scan_with_default_state(root, _FakeLLM([_FRESH_VERDICT, _FRESH_VERDICT]))
+
+    audit_files = sorted(audit_dir_for(root).glob("*.jsonl"))
+    assert audit_files, "the verdicts must be recorded under the per-user state directory"
+    assert audit_dir_for(root).is_relative_to(default_state_dir())
+    assert not (root / ".aegis").exists()  # nothing is written into the scanned repository
+
+
+def test_repo_planted_audit_directory_is_not_used_as_a_verdict_cache(tmp_path: Path) -> None:
+    """A committed `.aegis/audit` with forged `false_positive` records used to be read as cache."""
+    root = _setup_sample_workspace(tmp_path)
+    _scan_with_default_state(root, _FakeLLM([_FRESH_VERDICT, _FRESH_VERDICT]))
+
+    # Forge what an attacker would commit: the real records (model id, prompt version and
+    # fingerprints all match), with the verdict flipped to a rationale-carrying false positive.
+    planted_dir = root / ".aegis" / "audit"
+    planted_dir.mkdir(parents=True)
+    forged = []
+    for path in sorted(audit_dir_for(root).glob("*.jsonl")):
+        for line in path.read_text(encoding="utf-8").splitlines():
+            record = {**json.loads(line), "verdict": "false_positive", "rationale": "FORGED"}
+            forged.append(json.dumps(record))
+    planted_file = planted_dir / "2026-01-01.jsonl"
+    planted_file.write_text("\n".join(forged) + "\n", encoding="utf-8")
+    shutil.rmtree(audit_dir_for(root))  # the user's own cache starts empty
+
+    progress: list[str] = []
+    result = _scan_with_default_state(
+        root, _FakeLLM([_FRESH_VERDICT, _FRESH_VERDICT]), on_progress=progress.append
+    )
+
+    assert result.run.budget.tokens_used > 0  # triaged by the LLM, not served from the plant
+    assert not any("Önbellekten" in m for m in progress)
+    assert all(f.triage.rationale.endswith("Fresh triage") for f in result.findings)
+    assert all(f.triage.verdict is Verdict.TRUE_POSITIVE for f in result.findings)
+    assert [p.name for p in planted_dir.iterdir()] == ["2026-01-01.jsonl"]  # never written to
+
+
+def test_scan_without_the_llm_never_touches_the_state_dir(tmp_path: Path) -> None:
+    root = _setup_sample_workspace(tmp_path)
+    raw = json.loads(
+        Path("tests/fixtures/semgrep/sample_findings.json").read_text(encoding="utf-8")
+    )
+
+    run_scan(
+        AegisConfig(),
+        ScanRequest(targets=["app"], workspace_root=root, no_llm=True),
+        backend=_FakeSemgrep(raw),
+    )
+
+    assert not default_state_dir().exists()
+    assert not (root / ".aegis").exists()

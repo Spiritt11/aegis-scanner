@@ -3,11 +3,27 @@
 > **2026-11-18 (D9): proje devam ediyor, benchmark skoruyla ölçerek.** Oturum başına bir PR.
 
 ## Sahibinin kararını bekleyenler (2026-12-09 itibarıyla; ayrıntı DECISIONS.md)
-- **D-P4** — Google faturalandırması açılsın mı / hangi model? (ücretsiz katman günde 500 istek/proje/model)
-- **D-P5** — bağlam boşken LLM çağrısı ve kanıtsız medium/low FP kabulü
-- **D-P6** — `aegis.toml` ve `.aegis/audit` taranan repoya ne kadar güvensin?
-- Bu üçüne sahibi cevap verene kadar dokunma. Yeniden puanlama (2026-11-30 incelemesinin 59/100'ünü B2 düzeltmelerinden
-  sonra yeniden ölçmek) sahibi tarafından **ertelendi**; sahibi isterse yeniden istenir.
+- **Yok.** D-P4, D-P5, D-P6'yı sahibi 2026-12-09'da şefe bıraktı; D14, D15, D16 olarak karara bağlandı ve uygulandı
+  (yerel `feat/owner-decisions` dalı, push/PR bekliyor). GitHub secret-scanning'in 2 uyarısı sahibin kararıyla açık kalır (D17).
+
+## B-yeni — `feat/owner-decisions` sonrası (2026-12-09)
+0. **Not (engelleyici değil; ajan dokunmadı): `~/.config/aegis/.env` içinde eski `.env.example`'dan kalma
+   `AEGIS_STORE_PATH=.aegis/chroma` satırı var.** Göreli `store.path` artık hata değil (D18): yok sayılır, varsayılan durum dizini
+   kullanılır ve raporun "Uyarılar" bölümüne tek, sabit bir uyarı eklenir (değer yazılmaz); komutlar ve pre-push dogfood'u exit 0.
+   Sahibi uyarıyı susturmak isterse bu satırı silebilir ya da mutlak bir yol yazabilir.
+1. **Push + PR** (`feat/owner-decisions`): önce CI'ın (3.11–3.15 + dogfood) yeşil olması, bağımsız inceleme (D11).
+2. **Yeniden puanlama** (2026-11-30 incelemesinin 59/100'ünü B2 + D14–D16 düzeltmelerinden sonra yeniden ölçmek): sahibi
+   erteledi; **şef bu PR merge edildikten sonra çalıştıracak.**
+3. **`policy-13` altında online triage yeniden ölçümü** (`scripts/triage_eval.py` + PyGoat/DVPWA/vulpy online; ücretsiz katman,
+   günde ~1 ölçüm, `--jobs 1`; D14): FP kanıt kapısı doğru yanlış alarmları da `uncertain` yapabilir (model zararsız kılan satırı
+   göstermezse); `uncertain` sayısı ve `good/` vulpy yanlış alarmları önce/sonra kıyaslanmalı. Tek çalıştırma ±2 madde oynar
+   (aşağıda "Küçük işler"), en az 3 çalıştırma. Kural 12 gevşetilecekse yalnızca ölçümle.
+4. **Okunamayan bağlam uyarısı:** çok sayıda bulgunun kaynak bağlamı boşsa (ör. `aegis triage report.json` başka dizinden) her biri
+   tek tek `unverified` oluyor; toplu bir uyarı ("N bulgunun kaynağı okunamadı; raporu tarama kökünden çalıştırın") kullanıcıya
+   daha açık olur. Küçük iş.
+5. **`SIGKILL` sonrası artık dosya:** rapor yazımı `.<ad>.<hex>.tmp` rastgele adlı kardeş dosyaya yazıp `os.replace` ediyor
+   (`app/report_output.py`); işlem `SIGKILL` ile ölürse bu geçici dosya kalır (normal hata yollarında siliniyor). Küçük; istenirse
+   `aegis` bir sonraki yazımda aynı dizindeki eski `.<ad>.*.tmp` artıklarını silebilir.
 
 ## B0 — Sıradaki (şef önerisi, 2026-11-21; sahibine sorulacak)
 1. ~~`v0.2.0` sürümü~~ — **YAPILDI 2026-11-21**.
@@ -33,12 +49,8 @@
 > başlığı sanitize, redaksiyon (JSON/dict + aşırı maskeleme), analist kararı eziliyor, bozuk audit kaydı, kopya audit
 > kaydı bloğu, `.aegis/audit` sabiti (`DEFAULT_AUDIT_DIR`); bağımsız incelemenin bulguları (1 önemli + 4 küçük) da PR #20 içinde
 > kapandı (PEM maskesi, `index rebuild` bozuk `confidence`, `rules list/validate` yineleyicisi, CHANGELOG); tek istisna
-> aşağıdaki tırnaksız-secret ödünleşimi (bilerek açık). Bekleyen dal/PR yok. Kalanlar; "Onay gerekir" yazanlara sahibine sormadan başlama (DECISIONS.md D-P5, D-P6).
-- Bağlam boşken LLM çağrılıyor ve sonuç önbelleğe yazılıyor; medium/low FP kanıtsız kabul (`enrich/triage.py`,
-  `app/*_pipeline.py`) — tasarım, **onay gerekir** (D-P5).
-- `aegis.toml` ve `.aegis/audit` yolları taranan repoya güveniyor (symlink, `report.output`, `store.path`;
-  `AEGIS_STORE_PATH` yerel `.env`'den hâlâ ayarlanabilir) — güven sınırı kararı, **onay gerekir** (D-P6; aşağıdaki
-  "Küçük işler"deki audit notuyla aynı kök).
+> aşağıdaki tırnaksız-secret ödünleşimi (bilerek açık). **Onay gerektiren iki madde (D-P5, D-P6) 2026-12-09'da karara bağlandı
+> ve `feat/owner-decisions` içinde uygulandı (DECISIONS.md D15, D16; HISTORY.md 2026-12-09 (2)); buradan çıkarıldı.** Kalanlar:
 - (2026-12-09, bağımsız inceleme bulgusu, **bilerek düzeltilmedi**, DECISIONS.md D13) `redact()` içindeki tırnaksız `name=value` "kod gibi"
   istisnası (`_CODE_VALUE`: nokta zinciri / çağrı / anahtar sözcük) bazı gerçek secret'ları maskesiz bırakıyor:
   `PASSWORD=Summer2024(!)`, `password=correct.horse.battery`, `spring.datasource.password=p4ss.w0rd`. Bu, veri akışını
@@ -47,13 +59,10 @@
   biçimleri kalmalı (`tests/security/test_redaction_assignments.py::_MUST_STAY`).
 - Maliyet modeli sağlayıcıyı model adından tahmin ediyor (`enrich/llm.py` ~99).
 - `index rebuild`: `clear()` sonrası yazma da başarısız olursa (disk dolu) eski indeks kaybolur; audit'ten yeniden kurulabilir.
-- (2026-12-08, kapsam dışı bırakıldı) `aegis index stats` ve `aegis index clear` `ConfigError`/`EnrichmentError`'ı
-  yakalamıyor (`load_config` ve `DecisionStore` çağrıları `try` dışında; geçersiz `aegis.toml` / `AEGIS_ALLOW_NETWORK` →
-  traceback). `index rebuild` gibi `except AegisError: _exit_with_error(exc)` ile sarılmalı; test: her iki komut × geçersiz config.
 - Kod standartları: `run_scan` (128 satır; 189'dan indi) hâlâ uzun, `run_triage` (50; 165'ten indi) tamam; `triage_finding` (~110)
   bölünmeli; tekrar eden sabitler (dil-uzantı tablosu ×2 — `config.SUPPORTED_LANGUAGES` ile `detection.runner`, bir test
   eşitliği koruyor; ciddiyet sırası ×2, "severe" demeti ×3, subprocess kalıbı ×5, `verdict` sayımı `_build_summary` /
-  `_recompute_verdict_summary`, `build_llm_client(...)` argümanları scan/triage'da ×2, `.aegis/chroma` ×2);
+  `_recompute_verdict_summary`, `build_llm_client(...)` argümanları scan/triage'da ×2; `.aegis/chroma` ×2 D-P6 ile kalktı);
   `DecisionStore` `enabled` dallanması → `NullDecisionStore` çok biçimliliği.
 
 > Öncelik sırasına göre. Bitince buradan çıkar ve HISTORY.md oturum günlüğüne yaz.
@@ -69,7 +78,7 @@
 flash-lite: 9/13 → 13/13 (PR #3; kodda kaynak kanıtı zorunluluğu dahil, bkz. FIELD_TESTS.md). **Kalan:**
 - Diğer sağlayıcıların (Anthropic/OpenAI) maliyetleri hâlâ tek "blended" oran; Gemini gibi girdi/çıktı
   ayrımına geçirilebilir (fiyatlar resmi sayfadan doğrulanmalı).
-- Büyük modelleri ölçmek için Google faturalandırması gerekir (**sahibinin kararı**).
+- Büyük modelleri ölçmek için Google faturalandırması gerekir; **açılmayacak (D14, 2026-12-09)**: ücretsiz katmanda `flash-lite` ile kalınır.
 - Ücretsiz katmanda 429'lar: varsayılan `jobs`/`request_delay_sec` ücretsiz katmana göre mi ayarlansın? (sahibine sor)
 - Vaka setini büyüt (JS/TS, SSRF, path traversal, XXE); 14 vaka küçük bir örneklem.
 - ~~Hedef repoda `rules/` yoksa Aegis kurallarını `auto` ile birlikte çalıştırmak~~ — **YAPILDI 2026-11-18** (sahibinin onayıyla).
@@ -107,11 +116,6 @@ commit'lerinde recall/yanlış alarm ölçümü) → küçük adımlarla `aegis 
 ## Küçük işler
 - (2026-11-21) Online triage ölçümü tek çalıştırmada ±2 madde oynuyor (vulpy `bad/`: 9/11 ve 7/11, değişiklik dışı
   maddelerde de). Karar için en az 3 çalıştırmanın ortalaması (`scripts/bench_score.py`'ye triage özeti eklenebilir).
-- (2026-11-21, inceleme notu, önceden var) Audit log taranan repoda (`resolution.root/.aegis/audit`): repoya commit edilmiş
-  sahte LLM `false_positive` kayıtları (model kimliği + hesaplanabilir prompt sürümü) **medium/low** bulguları önbellekten
-  bastırabilir (high/critical korunuyor, D2). Seçenek: audit'i repo dışında tutmak ya da önbellek kayıtlarını imzalamak —
-  **sahibine sor**.
-- (2026-11-19) `python -m aegis.cli` hiçbir şey yapmıyor (`__main__` koruması yok; `aegis` giriş noktası çalışıyor).
 - (2026-11-19) vulpy'de kalan 3 madde: header → `glob` deseni (CWE-155) ve kullanıcı adı → yol (CWE-22) iki modül
   arasında akıyor (Semgrep sınırı); örnek verideki gömülü parolalar (tartışmalı).
 - (2026-11-19, şef) Kural 8 istisnaları (debug / kimlik bilgisi / güvensiz ayar) CWE + kural adı sezgisine dayanıyor;
@@ -120,5 +124,4 @@ commit'lerinde recall/yanlış alarm ölçümü) → küçük adımlarla `aegis 
   — **sahibine sor**.
 - `code-review` kontrol listesine eşzamanlılık maddesi ekle (event-loop'a bağlı nesneler, iptal,
   sıralama) — PR #2'de pacer 3 tur Qodo bulgusu aldı. Sahibine önerildi, cevap gelmedi.
-- `pytest-asyncio` uyarısı: `asyncio_default_fixture_loop_scope` ayarlanmamış (pyproject'e eklenebilir).
 - ~~Merge edilmiş `v0.2-mvp-improvements` dalı~~ — **YAPILDI 2026-12-06** (temizlikte tüm merge edilmiş dallar silindi; uzakta yalnızca `main`).

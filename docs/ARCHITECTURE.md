@@ -18,7 +18,7 @@ Bu ilkeler tüm tasarım kararlarının üstündedir; bir öneri bunlardan biriy
 | P1 | **Deterministik çekirdek, olasılıksal kabuk** | Tespit, normalizasyon ve raporlama saf Python'dur ve LLM olmadan tam çalışır. LLM yalnızca zenginleştirme katmanındadır ve devre dışı bırakılabilir. |
 | P2 | **LLM bulgu üretmez** | LLM'e yalnızca önceden üretilmiş bir `Finding` ve sınırlı kod bağlamı verilir; görevi sınıflandırma + gerekçelendirmedir. Yeni bulgu/kural ekleyemez. |
 | P3 | **Taranan kod = güvenilmeyen veri** | Kod hiçbir zaman çalıştırılmaz/import edilmez; LLM bağlamında `untrusted_data` olarak sarmalanır. |
-| P4 | **Kanıtsız iddia yok** | Her LLM kararı kanıt referansı (dosya, satır aralığı, kural kimliği) taşır. Kanıt yoksa `unverified`. |
+| P4 | **Kanıtsız iddia yok** | Her LLM kararı kanıt referansı (dosya, satır aralığı, kural kimliği) taşır. Kod bağlamı hiç yoksa LLM çağrılmaz ve bulgu `unverified` olur; `true_positive` kararı bağlamda görünen kaynak/işaretli satır kanıtı olmadan, (medium/low için) `false_positive` kararı bağlamda görünen bir kod satırı kanıtı olmadan `uncertain`'a çevrilir (§6.2). |
 | P5 | **Başarısızlıkta zarif bozulma** | Semgrep/LLM/ChromaDB hataları taramayı çökertmez; ilgili katman devre dışı kalır ve bu raporda görünür. |
 | P6 | **Soyutlama yalnızca sınırda** | Dış araçların (Semgrep, LLM, vektör DB, CrewAI) her biri için tek ince adaptör. İçeride ek soyutlama katmanı yok. |
 
@@ -114,7 +114,9 @@ src/aegis/
 └── app/
     ├── scan_pipeline.py
     ├── triage_pipeline.py
-    └── triage_batch.py    # scan ve triage'ın ortak adımı: eşzamanlı LLM triyajı + audit kaydı (`build_audit_record`)
+    ├── triage_batch.py    # scan ve triage'ın ortak adımı: eşzamanlı LLM triyajı + audit kaydı (`build_audit_record`)
+    ├── state.py           # varsayılan durum konumu (kullanıcı durum dizini, repo başına anahtar): audit + Chroma (D-P6)
+    └── report_output.py   # rapor dosyası yazımı: repodaki symlink yazmayı kök dışına yönlendiremez (`ReportTarget`)
 ```
 
 **Neden `app/` ile `domain/` ayrı:** CLI'ı test etmeden pipeline'ı test edebilmek için.
@@ -126,7 +128,8 @@ bayraklarından (`--jobs`, `--budget-*`, `--lang`) gelebilir; hepsi `config.py` 
 modellerinden geçerek `AegisConfig`'te birleşir (`apply_cli_overrides`). `ScanRequest` /
 `TriageRequest` bu değerleri taşımaz; pipeline'lar yalnızca `config.triage.*` ve `config.budget.*`
 okur. Audit kaydı da tek yerde kurulur (`triage_batch.build_audit_record`), böylece `scan`, `triage`
-ve analist override'ı aynı alanları yazar.
+ve analist override'ı aynı alanları yazar. Aynı şekilde audit/Chroma konumu tek yerde (`app/state.py`)
+belirlenir; `persistence/` varsayılan yol taşımaz, çağıran verir.
 
 ---
 
@@ -207,6 +210,25 @@ Bu bulguları yalnızca analist bastırabilir (`aegis triage --fingerprint … -
 false_positive`, `model_id = "analyst"`). Kural `Finding.is_suppressed()` içinde tek yerde
 tanımlıdır; önbellekten gelen eski kararlar da bu kontrolden geçer.
 
+**Kanıt kapıları (kodda uygulanır, yalnızca prompt'ta istenmez; `enrich/triage.py::_apply_gates`):**
+
+- `true_positive` için bağlamda görünen bir saldırgan kaynağı (veya işaretli satırın kendisi zayıflıksa o satır)
+  gösteren kanıt gerekir; yoksa `uncertain` (prompt kural 8).
+- **medium/low `false_positive` için de kanıt gerekir** (D-P5, `policy-13`): bulgunun *kendi dosyasında*,
+  bağlamda görünen, **boş ya da yorum olmayan bir kod satırını** (satır aralığı o satırı kapsıyorsa yeter:
+  `"40-45"`) gösteren en az bir kanıt öğesi (kanıt türü `kind` serbest; prompt kural 12). Yorum satırı: kırpılmış
+  satır `#`, `//`, `/*` ya da `*` ile başlar. Dosya eşleşmesi `true_positive`'inkiyle aynıdır (`_same_file`, tam
+  yol), satır kapsaması `_cited_spans` ile ortaktır; ek olarak `_code_lines` boş/yorum satırlarını eler
+  (`_cites_visible_code_line`). Yoksa karar `uncertain` olur, güven `min_confidence` ile sınırlanır ve
+  gerekçeye not eklenir. Kapı yalnızca alıntılanan satırın görünür bir kod satırı olduğunu denetler; satırın
+  bulguyu gerçekten zararsız kıldığını doğrulamaz, yani herhangi bir kod satırını gösteren bir model hâlâ
+  `false_positive` verebilir (yalnızca gerekçesi tek başına yetmez).
+  high/critical davranışı değişmedi: kanıt olsa da olmasa da `uncertain` (analist notu).
+- **Bağlam boşsa LLM çağrılmaz** (D-P5): dosya yok/okunamıyor/kök dışında ya da bulgunun yakınında satır
+  yoksa `extract_context` `""` döner; `triage_finding` istek, token ve bütçe harcamadan `unverified`
+  (`schema_ok = false`) sonucu verir. Audit kaydı yazılır ama `verdict` boş ve `schema_ok=false` olduğu için
+  önbellek bu kaydı hiçbir zaman doğrulanmış karar olarak sunmaz.
+
 ### 6.3 Şema ihlali davranışı
 LLM çıktısı `enrich/schemas.py` içindeki JSON şemasına uymuyorsa:
 1. Tek sefer yeniden denenir (`temperature=0`, aynı prompt).
@@ -249,6 +271,7 @@ AegisError
 | Semgrep çıktısı bozuk JSON | `ScannerError`, ham çıktının ilk 1KB'sı loglanır |
 | LLM 429/5xx | 2 kez üstel geri çekilme, sonra o bulgu `unverified` |
 | LLM bütçe aşımı | Kalan bulgular `unverified`, rapor üretilir, uyarı yazılır |
+| Bulgunun kaynak bağlamı boş (dosya yok/okunamıyor) | O bulgu için LLM çağrılmaz, `unverified` ("LLM çağrılmadı"); bütçe harcanmaz, önbelleğe doğrulanmış karar yazılmaz |
 | ChromaDB bozuk | Dizin yeniden oluşturma önerisi, tarama devam eder |
 | Tek dosya okunamıyor | Atla, `warnings` listesine ekle, devam et |
 

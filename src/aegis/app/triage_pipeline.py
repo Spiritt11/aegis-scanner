@@ -8,6 +8,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
+from aegis.app.state import audit_dir_for, decision_store_for, ensure_state_dir
 from aegis.app.triage_batch import (
     AUDIT_EVENT_ANALYST_OVERRIDE,
     TriageRun,
@@ -34,7 +35,6 @@ from aegis.domain.models import (
 )
 from aegis.enrich import LLMClient, build_llm_client, redact
 from aegis.persistence import AuditLog, DecisionStore
-from aegis.persistence.audit import DEFAULT_AUDIT_DIR
 
 
 @dataclass(frozen=True)
@@ -217,6 +217,7 @@ def _apply_analyst_override(
     matched = [f for f in result.findings if f.fingerprint == request.fingerprint]
     if not matched:
         raise TargetError(f"Bulgu bulunamadı: {request.fingerprint}")
+    ensure_state_dir(audit_log.audit_dir)  # the decision must be recorded: fail before changing it
 
     safe_rationale = redact(request.rationale or "Analyst manual override")
     for f in matched:
@@ -257,8 +258,8 @@ def run_triage(
     """Apply analyst override or LLM triage to an existing JSON `ScanResult`."""
     result = _load_scan_result(request.report_path)
     root = (request.workspace_root or Path.cwd()).resolve()
-    active_audit = audit_log or AuditLog(root / DEFAULT_AUDIT_DIR)
-    active_store = store or DecisionStore(Path(config.store.path), enabled=config.store.enabled)
+    active_audit = audit_log or AuditLog(audit_dir_for(root))
+    active_store = store or decision_store_for(config, root)
 
     if request.fingerprint is not None:
         _apply_analyst_override(

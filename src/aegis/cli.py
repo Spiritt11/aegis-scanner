@@ -11,12 +11,13 @@ from rich.console import Console
 
 from aegis import __version__
 from aegis.app import ScanRequest, TriageRequest, evaluate_fail_on, run_scan, run_triage
+from aegis.app.report_output import ReportTarget, scan_report_target
+from aegis.app.state import audit_dir_for, decision_store_for
 from aegis.config import apply_cli_overrides, load_config
 from aegis.detection import SemgrepRunner, iter_rule_files
 from aegis.domain.enums import FailOnThreshold, ReportFormat, Verdict
 from aegis.domain.errors import AegisError, ConfigError, ScannerError
-from aegis.persistence import AuditLog, DecisionStore
-from aegis.persistence.audit import DEFAULT_AUDIT_DIR
+from aegis.persistence import AuditLog
 from aegis.reporting import render_report
 
 app = typer.Typer(
@@ -38,20 +39,16 @@ app.add_typer(config_app, name="config")
 _JOBS_HELP = "LLM eşzamanlılık sınırı (1-32; varsayılan: triage.jobs)."
 _BUDGET_USD_HELP = "USD bütçe sınırı (>= 0; 0 = sınırsız; varsayılan: budget.usd)."
 _BUDGET_TOKENS_HELP = "Token bütçe sınırı (>= 0; 0 = sınırsız; varsayılan: budget.tokens)."
+_AUDIT_DIR_HELP = (
+    "Audit log dizini (varsayılan: kullanıcı durum dizininde bu deponun dizini, "
+    "$XDG_STATE_HOME/aegis/repos/<anahtar>/audit)."
+)
 
 
 def _exit_with_error(exc: AegisError) -> NoReturn:
     """Print `exc` and exit non-zero: errors whose `exit_code` is 0 ("non-fatal" for scan) fail."""
     typer.echo(f"Hata: {exc.message}", err=True)
     raise typer.Exit(code=exc.exit_code or 1) from exc
-
-
-def _atomic_write_text(target: Path, content: str) -> None:
-    """Write `content` via a sibling temp file and atomic rename."""
-    target.parent.mkdir(parents=True, exist_ok=True)
-    tmp = target.with_name(f".{target.name}.tmp")
-    tmp.write_text(content, encoding="utf-8")
-    tmp.replace(target)
 
 
 @app.command()
@@ -107,6 +104,9 @@ def scan(
             lang=lang,
         )
         targets = paths or cfg.scan.targets
+        report_fmt = fmt or cfg.report.format
+        # Checked before the scan: a destination the repository redirects must not cost an LLM run.
+        report_target = scan_report_target(output, cfg, report_fmt, root=Path.cwd().resolve())
         req = ScanRequest(
             targets=targets,
             no_llm=no_llm,
@@ -121,22 +121,15 @@ def scan(
         err_console = Console(stderr=True)
         progress_cb = None if quiet else (lambda msg: err_console.print(f"[dim]{msg}[/dim]"))
         result = run_scan(cfg, req, on_progress=progress_cb)
-        report_fmt = fmt or cfg.report.format
         rendered = render_report(
             result,
             report_fmt,
             include_false_positives=cfg.report.include_false_positives,
         )
-        out_path = output
-        if out_path is None and cfg.report.output:
-            configured = Path(cfg.report.output)
-            out_path = (
-                configured if configured.suffix else configured.with_suffix(f".{report_fmt.value}")
-            )
-        if out_path is not None:
-            _atomic_write_text(out_path, rendered)
+        if report_target is not None:
+            report_target.write(rendered)
             if not quiet:
-                typer.echo(f"Rapor yazıldı: {out_path}")
+                typer.echo(f"Rapor yazıldı: {report_target.path}")
         else:
             typer.echo(rendered)
 
@@ -163,6 +156,7 @@ def triage(
     """Mevcut JSON raporu üzerinde LLM triyajı veya manuel analist kararı uygula."""
     try:
         cfg = apply_cli_overrides(load_config(config_file), jobs=jobs)
+        target = ReportTarget(output or report, Path.cwd().resolve())
         req = TriageRequest(
             report_path=report,
             fingerprint=fingerprint,
@@ -170,10 +164,8 @@ def triage(
             rationale=rationale,
         )
         updated = run_triage(cfg, req)
-        rendered = render_report(updated, ReportFormat.JSON)
-        target = output or report
-        _atomic_write_text(target, rendered)
-        typer.echo(f"Triyaj güncellendi: {target}")
+        target.write(render_report(updated, ReportFormat.JSON))
+        typer.echo(f"Triyaj güncellendi: {target.path}")
     except AegisError as exc:
         typer.echo(f"Hata: {exc.message}", err=True)
         raise typer.Exit(code=exc.exit_code) from exc
@@ -267,9 +259,11 @@ def index_stats(
     config_file: Annotated[Path | None, typer.Option("--config")] = None,
 ) -> None:
     """ChromaDB karar indeksi istatistiklerini göster."""
-    cfg = load_config(config_file)
-    stats = DecisionStore(Path(cfg.store.path), enabled=cfg.store.enabled).stats()
-    typer.echo(stats)
+    try:
+        cfg = load_config(config_file)
+        typer.echo(decision_store_for(cfg, Path.cwd().resolve()).stats())
+    except AegisError as exc:
+        _exit_with_error(exc)
 
 
 @index_app.command("clear")
@@ -277,20 +271,21 @@ def index_clear(
     config_file: Annotated[Path | None, typer.Option("--config")] = None,
 ) -> None:
     """ChromaDB karar indeksini temizle (audit log korunur)."""
-    cfg = load_config(config_file)
-    if not cfg.store.enabled:
-        typer.echo("ChromaDB deposu devre dışı (store.enabled=false); hiçbir şey silinmedi.")
-        return
-    DecisionStore(Path(cfg.store.path), enabled=cfg.store.enabled).clear()
-    typer.echo("ChromaDB indeksi temizlendi (audit log korundu).")
+    try:
+        cfg = load_config(config_file)
+        if not cfg.store.enabled:
+            typer.echo("ChromaDB deposu devre dışı (store.enabled=false); hiçbir şey silinmedi.")
+            return
+        decision_store_for(cfg, Path.cwd().resolve()).clear()
+        typer.echo("ChromaDB indeksi temizlendi (audit log korundu).")
+    except AegisError as exc:
+        _exit_with_error(exc)
 
 
 @index_app.command("rebuild")
 def index_rebuild(
     config_file: Annotated[Path | None, typer.Option("--config")] = None,
-    audit_dir: Annotated[
-        Path, typer.Option("--audit-dir", help="Audit log dizini.")
-    ] = DEFAULT_AUDIT_DIR,
+    audit_dir: Annotated[Path | None, typer.Option("--audit-dir", help=_AUDIT_DIR_HELP)] = None,
 ) -> None:
     """Audit log'dan ChromaDB indeksini yeniden inşa et."""
     try:
@@ -299,10 +294,10 @@ def index_rebuild(
             raise ConfigError(
                 "ChromaDB deposu devre dışı (store.enabled=false); indeks yeniden inşa edilmedi."
             )
+        root = Path.cwd().resolve()
+        audit_dir = audit_dir or audit_dir_for(root)
         records = AuditLog(audit_dir).iter_records()
-        count = DecisionStore(Path(cfg.store.path), enabled=cfg.store.enabled).rebuild_from_audit(
-            records
-        )
+        count = decision_store_for(cfg, root).rebuild_from_audit(records)
         if count == 0:
             # The store keeps the existing index in this case; a "0 records" success would hide
             # a wrong `--audit-dir`.
@@ -320,9 +315,7 @@ def index_rebuild(
 @audit_app.command("prune")
 def audit_prune(
     before: Annotated[str, typer.Option("--before", help="YYYY-MM-DD öncesi dosyaları sil.")],
-    audit_dir: Annotated[
-        Path, typer.Option("--audit-dir", help="Audit log dizini.")
-    ] = DEFAULT_AUDIT_DIR,
+    audit_dir: Annotated[Path | None, typer.Option("--audit-dir", help=_AUDIT_DIR_HELP)] = None,
 ) -> None:
     """Belirtilen tarihten eski audit dosyalarını temizle."""
     try:
@@ -330,5 +323,13 @@ def audit_prune(
     except ValueError as exc:
         typer.echo(f"Geçersiz tarih (YYYY-MM-DD): {before}", err=True)
         raise typer.Exit(code=2) from exc
-    removed = AuditLog(audit_dir).prune(cutoff)
+    try:
+        target_dir = audit_dir or audit_dir_for(Path.cwd().resolve())
+    except AegisError as exc:
+        _exit_with_error(exc)
+    removed = AuditLog(target_dir).prune(cutoff)
     typer.echo(f"Silinen audit dosyası: {removed}")
+
+
+if __name__ == "__main__":
+    app()

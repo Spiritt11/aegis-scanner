@@ -34,24 +34,55 @@ arama yeteneği ise doğrudan ürün değeri taşır (benzer bulgu → tutarlı 
 
 ## 2. Depolama yerleşimi
 
+**Güven sınırı (D-P6, 2026-12-09):** taranan repo güvenilmeyen veridir. Audit log aynı zamanda
+LLM karar önbelleğidir ve ChromaDB "benzer geçmiş kararlar"ı prompt'a taşır; repoya konmuş bir
+`.aegis/audit` bu kararları belirleyebilirdi. Bu yüzden Aegis'in kendi durumu **repoda değil,
+kullanıcıya ait durum dizininde** tutulur ve taranan repo neyin okunacağına karar veremez:
+
 ```text
-.aegis/                        # proje kökünde, .gitignore'da
-├── chroma/                    # ChromaDB persistent dizini
-│   └── (chroma iç dosyaları)
-├── cache/
-│   └── semgrep-<hash>.json    # v0.2: tekrarlanan tarama önbelleği
-└── audit/
-    └── 2026-11-14.jsonl       # LLM kararlarının değiştirilemez kaydı
+$XDG_STATE_HOME/aegis/          # yoksa ~/.local/state/aegis/
+└── repos/
+    └── <anahtar>/              # tarama kökünün (çalışma dizininin) çözülmüş yolunun SHA-256'sının ilk 16 hanesi
+        ├── chroma/             # ChromaDB persistent dizini
+        │   └── (chroma iç dosyaları)
+        └── audit/
+            └── 2026-11-14.jsonl   # LLM kararlarının değiştirilemez kaydı
 ```
 
-| Yol | İçerik | Git'te? | Silinebilir? |
+| Yol (`<durum>` = `$XDG_STATE_HOME/aegis/repos/<anahtar>`) | İçerik | Git'te? | Silinebilir? |
 |---|---|---|---|
-| `.aegis/chroma/` | Kararlar + embedding'ler | ❌ hayır | ✅ `aegis index clear` |
-| `.aegis/cache/` | Semgrep çıktı önbelleği | ❌ hayır | ✅ serbest |
-| `.aegis/audit/` | JSONL audit log | ❌ hayır | ⚠️ yalnızca manuel |
+| `<durum>/chroma/` | Kararlar + embedding'ler | ❌ hayır (repoda değil) | ✅ `aegis index clear` |
+| `<durum>/audit/` | JSONL audit log + karar önbelleği | ❌ hayır (repoda değil) | ⚠️ yalnızca `aegis audit prune` / manuel |
 | Rapor çıktıları | `reports/` (varsayılan) | ✅ evet (opsiyonel) | ✅ |
 
-`.gitignore` zorunlu satırları:
+- **Dizinler özeldir:** Aegis'in kendi oluşturduğu durum dizinleri (`aegis/`, `repos/`, repo anahtarı dizini,
+  `audit/`) `0o700` modunda yaratılır (audit log kaynak kod parçaları içerir). Var olan bir
+  dizin `chmod` edilmez. İlk LLM isteğinden önce dizin yaratılıp bir geçici dosyayla yazılabilirliği denenir;
+  yazılamıyorsa `ConfigError` (exit 2). Çalışma sırasında tek bir kayıt yazılamazsa çalıştırma durmaz (uyarı,
+  önbelleğe alınmaz).
+- **Anahtar yalnızca yoldan türer**, git remote'tan değil: `.git/config` taranan repoya aittir; başka
+  bir projenin remote'unu iddia eden bir repo o projenin önbelleğini okuyamamalıdır. (Kayıtlardaki ve
+  Chroma'daki `repo_id` ise ayrı bir şeydir: remote URL'sinin hash'i, proje izolasyonu için.)
+- `XDG_STATE_HOME` yalnızca gerçek süreç ortamından okunur (repo `.env`'i yalnızca `AEGIS_*` anahtarı
+  yükleyebilir); göreli ya da boş değer yok sayılır ve `~/.local/state` kullanılır.
+- Açık kullanıcı girdisi önceliklidir: `aegis audit prune|index rebuild --audit-dir`, `store.path`
+  (kullanıcının kendi config'inde) ve gerçek ortamdaki / `~/.config/aegis/.env` içindeki
+  `AEGIS_STORE_PATH`. `index rebuild`, `index clear`, `index stats` ve `audit prune` varsayılan olarak
+  **çalışma dizininin** durum dizinine bakar.
+- **Davranış değişikliği:** eski sürümlerin `<repo>/.aegis/audit` ve `<repo>/.aegis/chroma` dizinleri
+  artık okunmaz ve yazılmaz (`.gitignore`'daki `.aegis/` satırı eski dizinler içindir). Önbellek boş
+  başlar: bulgular bir kez yeniden triyajlanır. Eski audit dosyalarını yeni `audit/` dizinine elle
+  kopyalamak da eski LLM kararlarını geri getirmez, çünkü D-P5 ile triyaj politikası etiketi
+  `policy-13` oldu ve `prompt_version` eşleşmeyen kayıtlar hem önbellekte hem benzerlik sorgusunda
+  yok sayılır (tek seferlik yeniden triyaj; `--no-llm` etkilenmez). Aegis eski dizini kendiliğinden
+  taşımaz, çünkü repodaki bir dizinin içeriğine güvenilemez.
+- Repo kökündeki `aegis.toml` `report.output`, `scan.rules_dir` ve `scan.targets` için yalnızca repo
+  içine işaret eden yollar verebilir ve `store.path`'i **hiç** veremez (repo içindeki bir dizin bile
+  olmaz: repoya konmuş bir ChromaDB "benzer geçmiş kararlar" olarak prompt'a girerdi); bkz. API.md §5.
+- Planlanan (v0.2, henüz yok) Semgrep çıktı önbelleği `cache/semgrep-<hash>.json` de aynı repo durum dizinine
+  girer; repoya yazılmaz.
+
+`.gitignore` önerilen satırları:
 ```gitignore
 .aegis/
 reports/
@@ -129,7 +160,7 @@ ChromaDB bir *arama indeksidir*, doğruluk kaynağı değil. Doğruluk kaynağı
 |---|---|
 | Format | Bir satır = bir JSON nesnesi |
 | Yazma | Yalnızca append (`a` modu), asla güncelleme |
-| Secret | `redact()` sonrası yazılır; ham prompt **yazılmaz**, `prompt_hash` yazılır |
+| Secret | `redact()` sonrası yazılır; ham prompt **yazılmaz**, `prompt_hash` yazılır (kaynak bağlamı boş olduğu için LLM çağrılmayan bulguda prompt hiç kurulmaz: `prompt_hash` `""`, `verdict` boş, `schema_ok=false`) |
 | Saklama | Varsayılan sınırsız; `aegis audit prune --before DATE` ile |
 | Amaç | "Bu karar neden verildi?" sorusunu aylar sonra yanıtlayabilmek |
 | Önbellek | `scan`, bulgu başına **en son** şema-geçerli LLM kaydını yeniden kullanır; yalnızca `true_positive`/`false_positive` ise ve `prompt_version` güncel triage prompt'u/politikası **ve dili** (`tr`/`en`) ile eşleşiyorsa. `prompt_version`, tam render edilmiş prompt'un (system + kullanıcı şablonu + JSON şeması + dil talimatı) ve politika etiketinin hash'idir; herhangi biri değişince eski kararlar otomatik olarak yeniden triyajlanır. ChromaDB kararları da `prompt_version` ile saklanır; "benzer geçmiş kararlar" yalnızca güncel sürümden (ve analist kararlarından) gelir; daha yeni bir `uncertain` eski bir onayı geçersiz kılar. Analist kayıtları hiçbir zaman otomatik yeniden kullanılmaz. Elle düzenlenmiş ya da bozuk bir kayıt (ör. `confidence: "high"` / `NaN`, bilinmeyen `severity_adjustment`, liste olmayan `evidence`) önbellek kaçırması sayılır: bulgu yeniden triyajlanır, tarama çökmez. `scan` ve `triage` aynı alanları yazar (`remediation` ve `severity_adjustment` dahil; tek kurucu `build_audit_record`). |
@@ -150,8 +181,9 @@ Tarama → Finding (bellek)
 | Tarama çöker | Audit log'da o ana kadarki kararlar kalır; Chroma'ya yazılmaz |
 | Chroma silinir | Arama yeteneği kaybolur, geçmiş kararlar audit'te durur; `aegis index rebuild` |
 | `repo_id` değişir (remote taşındı) | Eski kararlar erişilemez olur; belgelenmiş davranış |
+| Repo başka bir dizine taşınır / kopyalanır | Durum anahtarı yoldan türediği için yeni yolun durumu boş başlar (önbellek bir kez yeniden kurulur) |
 | Şema sürümü artar | Yeni yazımlar yeni sürümle; eski kayıtlar filtrelenir, migrasyon betiği v0.2 |
-| Kullanıcı `aegis index clear` | `.aegis/chroma/` silinir; audit log **korunur** |
+| Kullanıcı `aegis index clear` | `<durum>/chroma/` silinir; audit log **korunur** |
 
 ---
 
@@ -159,7 +191,8 @@ Tarama → Finding (bellek)
 
 | Garanti | Uygulama | Test |
 |---|---|---|
-| Kaynak kod repoya sızmaz | `.aegis/` `.gitignore`'da; CI'da kontrol | `test_gitignore_covers_aegis_dir` |
+| Kaynak kod repoya sızmaz | Durum repoda değil kullanıcı durum dizininde; `.aegis/` yine `.gitignore`'da | `test_default_audit_log_lives_in_the_user_state_dir_not_in_the_scanned_repo`, `test_gitignore_covers_aegis_dir` |
+| Repo durum dizinini belirleyemez / önbellek ekemez | Durum dizini yalnızca yoldan türer; repodaki `.aegis/audit` okunmaz | `test_repo_planted_audit_directory_is_not_used_as_a_verdict_cache` |
 | Mutlak yol saklanmaz | `repo_id` hash; `file_path` göreli | `test_no_absolute_paths_in_store` |
 | Secret saklanmaz | `redact()` yazma yolunda zorunlu | `test_store_never_contains_secrets` |
 | Embedding'ler yerel | ChromaDB gömülü; embedding sağlayıcısı `--offline`'da yerel | `test_offline_no_network` |

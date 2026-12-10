@@ -13,6 +13,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from aegis.app.state import ensure_state_dir
 from aegis.config import AegisConfig
 from aegis.domain.errors import EnrichmentError
 from aegis.domain.models import Finding
@@ -22,6 +23,7 @@ from aegis.enrich import (
     TriageOutcome,
     extract_context,
     extract_project_runtime_info,
+    has_usable_context,
     triage_finding,
     triage_prompt_version,
 )
@@ -122,13 +124,15 @@ async def _triage_one(finding: Finding, run: TriageRun, runtime_info: str) -> Tr
     context = extract_context(
         run.root, finding.location, max_lines=run.config.triage.max_context_lines
     )
+    # No context means no LLM call (`triage_finding` says `unverified`): skip the index query too.
+    similar = _similar_decisions(finding, run) if has_usable_context(context) else []
     outcome = await triage_finding(
         finding,
         context,
         client=run.client,
         budget=run.budget,
         min_confidence=run.config.triage.min_confidence,
-        similar_decisions=_similar_decisions(finding, run),
+        similar_decisions=similar,
         lang=run.config.triage.lang,
         runtime_info=runtime_info,
     )
@@ -136,8 +140,39 @@ async def _triage_one(finding: Finding, run: TriageRun, runtime_info: str) -> Tr
     return outcome
 
 
+def _record_verdict(finding: Finding, outcome: TriageOutcome, run: TriageRun) -> None:
+    """Append the audit entry of a triaged finding; a failed write warns once and never raises.
+
+    The directory was checked before the first request (`triage_and_record`), so a failure here is
+    rare (disk full, the directory removed mid-run). The verdict is already on the finding and the
+    tokens are spent: losing the cache entry must not lose the results of the whole run.
+    """
+    record = build_audit_record(
+        finding,
+        event=AUDIT_EVENT_TRIAGE,
+        prompt_hash=outcome.prompt_hash,
+        tokens=outcome.tokens_used,
+        cost_usd=outcome.cost_usd,
+        schema_ok=outcome.schema_ok,
+        prompt_version=run.prompt_version,
+    )
+    try:
+        run.audit_log.append(record)
+    except OSError as exc:
+        reason = exc.strerror or type(exc).__name__
+        warning = (
+            f"Audit kaydı yazılamadı ({reason}); bu çalıştırmanın kararları önbelleğe alınmadı."
+        )
+        if warning not in run.warnings:
+            run.warnings.append(warning)
+
+
 async def triage_and_record(findings: list[Finding], run: TriageRun) -> None:
-    """Triage `findings` concurrently (at most `triage.jobs` at once) and audit every verdict."""
+    """Triage `findings` concurrently (at most `triage.jobs` at once) and audit every verdict.
+
+    Raises `ConfigError` before any LLM request when the audit directory cannot be written.
+    """
+    ensure_state_dir(run.audit_log.audit_dir)
     semaphore = asyncio.Semaphore(run.config.triage.jobs)
     runtime_info = extract_project_runtime_info(run.root)
     total = len(findings)
@@ -154,16 +189,6 @@ async def triage_and_record(findings: list[Finding], run: TriageRun) -> None:
                     f"{finding.location.file}:{finding.location.start_line} "
                     f"-> {finding.triage.status.value}"
                 )
-            run.audit_log.append(
-                build_audit_record(
-                    finding,
-                    event=AUDIT_EVENT_TRIAGE,
-                    prompt_hash=outcome.prompt_hash,
-                    tokens=outcome.tokens_used,
-                    cost_usd=outcome.cost_usd,
-                    schema_ok=outcome.schema_ok,
-                    prompt_version=run.prompt_version,
-                )
-            )
+            _record_verdict(finding, outcome, run)
 
     await asyncio.gather(*(_one(f) for f in findings))

@@ -126,16 +126,39 @@ def test_overridden_false_positive_does_not_keep_its_confidence(severity: Severi
     assert outcome.verdict.confidence <= 0.6
 
 
-def test_llm_false_positive_on_medium_finding_is_kept() -> None:
+def test_llm_false_positive_on_medium_finding_is_kept_when_it_cites_a_shown_line() -> None:
+    # D-P5: the reply cites `app/run.py:3`, a line the context shows. (With a context that has no
+    # numbered line the citation cannot be verified and the verdict becomes uncertain.)
+    context = "1: import subprocess\n2: \n3: subprocess.run(cmd, shell=True)"
     outcome = asyncio.run(
         triage_finding(
             _finding(Severity.MEDIUM),
-            "import subprocess\n",
+            context,
             client=_FixedLLM(),
             budget=BudgetGuard(max_usd=0, max_tokens=0),
         )
     )
     assert outcome.verdict.verdict is Verdict.FALSE_POSITIVE
+
+
+@pytest.mark.parametrize("severity", [Severity.LOW, Severity.MEDIUM])
+def test_unproven_llm_false_positive_does_not_suppress_a_medium_finding(
+    severity: Severity,
+) -> None:
+    # D-P5: the same reply with no verifiable citation stays uncertain, so `--fail-on` still
+    # counts the finding (before, it was dropped from the gate on the model's word alone).
+    outcome = asyncio.run(
+        triage_finding(
+            _finding(severity),
+            "import subprocess\n",
+            client=_FixedLLM(),
+            budget=BudgetGuard(max_usd=0, max_tokens=0),
+        )
+    )
+    finding = _finding(severity, outcome.verdict)
+    assert outcome.verdict.verdict is Verdict.UNCERTAIN
+    assert not finding.is_suppressed()
+    assert evaluate_fail_on(_result([finding]), FailOnThreshold.LOW) == 1
 
 
 class _ScriptedLLM:

@@ -11,7 +11,7 @@ exclude_tests = true          # testler varsayılan olarak hariç; açıkça ver
 
 [report]
 format = "md"
-output = "reports/aegis"
+output = "reports/aegis"       # repo içinde kalmalı (kök dışı veya kök dışına symlink: ConfigError, exit 2)
 include_false_positives = false
 
 [triage]
@@ -28,7 +28,15 @@ usd = 0.25                    # 0 = SINIRSIZ ("harcama yok" DEĞİL; LLM'siz ça
 tokens = 100000               # 0 = SINIRSIZ
 
 [store]
-path = ".aegis/chroma"
+# Varsayılan (path verilmezse): $XDG_STATE_HOME/aegis/repos/<anahtar>/chroma, yoksa
+# ~/.local/state/aegis/... — yani repo dışında. Audit log / önbellek de aynı durum dizinindedir.
+# Taranan reponun kendi aegis.toml dosyası (çalışma dizinindeki) `path` AYARLAYAMAZ: repo içindeki bir
+# dizin bile ConfigError verir (repoya konmuş bir ChromaDB "benzer geçmiş kararlar" olurdu).
+# Yolu kendi yapılandırma dosyanızda (repo dışında tutup `--config` ile verin) ya da gerçek
+# ortamda AEGIS_STORE_PATH ile verin (repo .env'i bu değişkeni ayarlayamaz).
+# Yol MUTLAK olmalıdır: göreli (ya da `~` ile başlayan) değer taranan repoya çözüleceği için
+# yok sayılır (varsayılan durum dizini kullanılır, tek bir uyarı yazılır; `~` genişletilmez).
+# path = "/benim/chroma"
 enabled = true
 
 [security]

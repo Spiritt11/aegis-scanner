@@ -143,7 +143,7 @@ def _drop_overwrites_of_analyst_decisions(
 class DecisionStore:
     """Persistent local ChromaDB store for past triage decisions."""
 
-    def __init__(self, store_path: Path = Path(".aegis/chroma"), *, enabled: bool = True) -> None:
+    def __init__(self, store_path: Path, *, enabled: bool = True) -> None:
         self._path = store_path
         self._enabled = enabled
         self._collection: Any = None
