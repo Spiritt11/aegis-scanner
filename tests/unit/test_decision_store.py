@@ -548,13 +548,8 @@ def test_rebuild_repairs_an_old_index_directory_that_cannot_be_opened(
     assert _siblings(store_dir) == []
 
 
-@pytest.mark.parametrize("fails", [False, True], ids=["after-a-rebuild", "after-a-failed-rebuild"])
-def test_rebuild_forgets_the_chromadb_clients_cached_for_the_moved_directories(
-    tmp_path: Path, chroma: _FakeChroma, monkeypatch: pytest.MonkeyPatch, fails: bool
-) -> None:
-    # ChromaDB caches an opened directory per path for the whole process; after the swap that
-    # cache points at the directory that was moved away (a second rebuild in the same process
-    # failed with "attempt to write a readonly database").
+def _track_cache_clearing(monkeypatch: pytest.MonkeyPatch) -> list[bool]:
+    """Make ChromaDB's `clear_system_cache` a recorder; one entry per call."""
     cleared: list[bool] = []
     shared = types.ModuleType("chromadb.api.client")
     shared.SharedSystemClient = type(  # type: ignore[attr-defined]
@@ -564,6 +559,17 @@ def test_rebuild_forgets_the_chromadb_clients_cached_for_the_moved_directories(
     )
     monkeypatch.setitem(sys.modules, "chromadb.api", types.ModuleType("chromadb.api"))
     monkeypatch.setitem(sys.modules, "chromadb.api.client", shared)
+    return cleared
+
+
+@pytest.mark.parametrize("fails", [False, True], ids=["after-a-rebuild", "after-a-failed-rebuild"])
+def test_rebuild_forgets_the_chromadb_clients_cached_for_the_moved_directories(
+    tmp_path: Path, chroma: _FakeChroma, monkeypatch: pytest.MonkeyPatch, fails: bool
+) -> None:
+    # ChromaDB caches an opened directory per path for the whole process; after the swap that
+    # cache points at the directory that was moved away (a second rebuild in the same process
+    # failed with "attempt to write a readonly database").
+    cleared = _track_cache_clearing(monkeypatch)
     if fails:
         chroma.upsert_error = RuntimeError("disk full")
 
@@ -571,6 +577,139 @@ def test_rebuild_forgets_the_chromadb_clients_cached_for_the_moved_directories(
         DecisionStore(tmp_path / "chroma", enabled=True).rebuild_from_audit(_new_audit_records())
 
     assert cleared == [True]
+
+
+def test_clear_forgets_the_chromadb_clients_cached_for_the_deleted_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A client opened in this process after `clear()` would otherwise reuse the cached system of
+    # the directory that was just deleted.
+    cleared = _track_cache_clearing(monkeypatch)
+    store_dir = _store_dir_with_index(tmp_path)
+
+    DecisionStore(store_dir, enabled=True).clear()
+
+    assert not store_dir.exists()
+    assert cleared == [True]
+
+
+def test_a_disabled_store_does_not_touch_the_chromadb_cache_on_clear(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cleared = _track_cache_clearing(monkeypatch)
+    store_dir = _store_dir_with_index(tmp_path)
+
+    DecisionStore(store_dir, enabled=False).clear()
+
+    assert (store_dir / "index.bin").exists()
+    assert cleared == []
+
+
+def test_a_rebuild_that_died_between_the_two_moves_is_repaired_before_a_failing_write(
+    tmp_path: Path, chroma: _FakeChroma
+) -> None:
+    # SIGKILL after the live directory was renamed to `.previous`: the store directory does not
+    # exist and the only copy of the old index is `.previous`. The next rebuild must not delete it
+    # as a leftover before it has a replacement; if its own write fails, the old index is back.
+    store_dir = tmp_path / "chroma"
+    chroma.seed(tmp_path / "chroma.previous", *_OLD_IDS)
+    before = _snapshot(tmp_path / "chroma.previous")
+    chroma.upsert_error = RuntimeError("disk full")
+
+    with pytest.raises(EnrichmentError, match="yazımı başarısız .*disk full"):
+        DecisionStore(store_dir, enabled=True).rebuild_from_audit(_new_audit_records())
+
+    assert _snapshot(store_dir) == before
+    assert _siblings(store_dir) == []
+
+
+def test_a_rebuild_that_died_between_the_two_moves_is_repaired_and_then_succeeds(
+    tmp_path: Path, chroma: _FakeChroma
+) -> None:
+    store_dir = tmp_path / "chroma"
+    chroma.seed(tmp_path / "chroma.previous", *_OLD_IDS)
+    chroma.seed(tmp_path / "chroma.rebuild", "sha256:repoA:sha256:junk")
+    store = DecisionStore(store_dir, enabled=True)
+
+    assert store.rebuild_from_audit(_new_audit_records()) == 2
+
+    assert set(_index_records(store)) == {"sha256:repoA:sha256:new1", "sha256:repoA:sha256:new2"}
+    assert _siblings(store_dir) == []
+
+
+def test_a_previous_symlink_is_never_taken_for_the_old_index(
+    tmp_path: Path, chroma: _FakeChroma
+) -> None:
+    victim = tmp_path / "victim"
+    chroma.seed(victim, "sha256:repoA:sha256:other")
+    before = _snapshot(victim)
+    store_dir = tmp_path / "state" / "chroma"
+    store_dir.parent.mkdir()
+    (store_dir.parent / "chroma.previous").symlink_to(victim)
+    chroma.upsert_error = RuntimeError("disk full")
+
+    with pytest.raises(EnrichmentError, match="yazımı başarısız"):
+        DecisionStore(store_dir, enabled=True).rebuild_from_audit(_new_audit_records())
+
+    assert not store_dir.exists()  # the symlink was not moved into place
+    assert _snapshot(victim) == before
+    assert _siblings(store_dir) == []
+
+
+def test_when_putting_the_old_directory_back_fails_too_the_original_error_is_raised(
+    tmp_path: Path,
+    chroma: _FakeChroma,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    store_dir = tmp_path / "chroma"
+    chroma.seed(store_dir, *_OLD_IDS)
+    before = _snapshot(store_dir)
+    new_dir, previous_dir = tmp_path / "chroma.rebuild", tmp_path / "chroma.previous"
+    real_replace = os.replace
+
+    def _fail_both_moves(src: Any, dst: Any) -> None:
+        if Path(src) in (new_dir, previous_dir):  # the second move, then the undo of the first
+            raise OSError(f"cannot move {Path(src).name}")
+        real_replace(src, dst)
+
+    monkeypatch.setattr("aegis.persistence.decision_store.os.replace", _fail_both_moves)
+
+    with (
+        caplog.at_level("ERROR", logger="aegis.persistence.decision_store"),
+        pytest.raises(
+            EnrichmentError, match="yazımı başarısız .*cannot move chroma.rebuild"
+        ) as info,
+    ):
+        DecisionStore(store_dir, enabled=True).rebuild_from_audit(_new_audit_records())
+
+    assert "cannot move chroma.previous" not in str(info.value)  # the undo's error is not the error
+    notes = " ".join(getattr(info.value.__cause__, "__notes__", []))
+    assert str(previous_dir) in notes and "geri taşınamadı" in notes
+    assert str(previous_dir) in caplog.text  # the user is told where the old index is
+    assert not store_dir.exists()
+    assert _snapshot(previous_dir) == before  # still there, untouched, for the next rebuild
+
+
+@pytest.mark.parametrize("kind", ["file", "fifo"])
+def test_a_leftover_that_is_not_a_directory_is_removed_instead_of_stopping_the_rebuild(
+    tmp_path: Path, chroma: _FakeChroma, kind: str
+) -> None:
+    if kind == "fifo" and not hasattr(os, "mkfifo"):
+        pytest.skip("no FIFOs on this platform")
+    store_dir = tmp_path / "chroma"
+    for suffix in (".rebuild", ".previous"):
+        leftover = tmp_path / f"chroma{suffix}"
+        if kind == "fifo":
+            os.mkfifo(leftover)
+        else:
+            leftover.write_bytes(b"not a directory")
+    store = DecisionStore(store_dir, enabled=True)
+
+    assert store.rebuild_from_audit(_new_audit_records()) == 2
+
+    assert len(_index_records(store)) == 2
+    assert _siblings(store_dir) == []
 
 
 @pytest.mark.parametrize(

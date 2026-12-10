@@ -183,11 +183,27 @@ def _sibling(path: Path, suffix: str) -> Path:
 
 
 def _remove_leftover(path: Path) -> None:
-    """Remove what a crashed rebuild left at `path`; a symlink is unlinked, never followed."""
-    if path.is_symlink() or path.is_file():
-        path.unlink()
-    elif path.is_dir():
+    """Remove what a crashed rebuild left at `path`, whatever it is.
+
+    Only a real directory is removed recursively: a symlink (to anything), a file, a FIFO or a
+    socket is unlinked, so the target of a planted symlink is never followed or deleted.
+    """
+    if path.is_symlink() or not path.is_dir():
+        path.unlink(missing_ok=True)
+    else:
         shutil.rmtree(path)
+
+
+def _recover_interrupted_swap(live: Path, previous: Path) -> None:
+    """Put the old index back when a rebuild died between the two moves of its swap.
+
+    The store is then missing and `previous` holds the only copy of the old index: it must not
+    be deleted as a leftover before the next rebuild has written its replacement.
+    """
+    if live.is_symlink() or live.exists():
+        return
+    if previous.is_dir() and not previous.is_symlink():
+        os.replace(previous, live)
 
 
 def _remove_quietly(path: Path) -> None:
@@ -210,6 +226,23 @@ def _write_index(directory: Path, entries: dict[str, tuple[str, dict[str, Any]]]
     )
 
 
+def _put_back(live: Path, previous: Path, cause: OSError) -> None:
+    """Undo the first move of a swap. If that fails too, `cause` stays the error that is raised.
+
+    The failed undo is only reported (a note on `cause`, a log line): the old index is then in
+    `previous`, and the next rebuild moves it back (`_recover_interrupted_swap`).
+    """
+    try:
+        os.replace(previous, live)
+    except OSError as exc:
+        note = (
+            f"Eski indeks {previous} dizininde duruyor; geri taşınamadı ({exc.strerror or exc}). "
+            "Sonraki `aegis index rebuild` onu geri taşır."
+        )
+        cause.add_note(note)
+        _log.error(note)
+
+
 def _swap_directories(live: Path, new: Path, previous: Path) -> None:
     """Put the finished `new` directory where `live` is; undo the first move if the second fails.
 
@@ -221,9 +254,9 @@ def _swap_directories(live: Path, new: Path, previous: Path) -> None:
         os.replace(live, previous)
     try:
         os.replace(new, live)
-    except OSError:
+    except OSError as exc:
         if had_live:
-            os.replace(previous, live)
+            _put_back(live, previous, exc)
         raise
     # The rebuild succeeded: a `previous` that cannot be removed only costs disk until the next one.
     _remove_quietly(previous)
@@ -358,6 +391,7 @@ class DecisionStore:
             return
         self._client = None
         self._collection = None
+        _forget_cached_clients()  # it would hand a later client the files deleted below
         if self._path.exists():
             shutil.rmtree(self._path)
 
@@ -388,8 +422,9 @@ class DecisionStore:
         (and return 0) instead of wiping it. The new index is written to a sibling directory
         (`<store>.rebuild`) and swapped in only once that write has fully succeeded, so a failed
         write (disk full, ChromaDB error) never costs the old index, and the old directory is never
-        opened: a corrupt or incompatible one is simply replaced. Leftovers of a crashed rebuild
-        (`<store>.rebuild`, `<store>.previous`) are removed first.
+        opened: a corrupt or incompatible one is simply replaced. A rebuild that died between the
+        two moves of the swap is repaired first (the old index is moved back), then the leftovers
+        of a crashed rebuild (`<store>.rebuild`, `<store>.previous`) are removed.
         """
         if not self._enabled:
             return 0
@@ -401,6 +436,7 @@ class DecisionStore:
         new_dir = _sibling(self._path, _REBUILD_DIR_SUFFIX)
         previous_dir = _sibling(self._path, _PREVIOUS_DIR_SUFFIX)
         try:
+            _recover_interrupted_swap(self._path, previous_dir)
             _remove_leftover(new_dir)
             _remove_leftover(previous_dir)
             _write_index(new_dir, entries)
