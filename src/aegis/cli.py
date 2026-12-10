@@ -13,6 +13,7 @@ from aegis import __version__
 from aegis.app import ScanRequest, TriageRequest, evaluate_fail_on, run_scan, run_triage
 from aegis.app.report_output import ReportTarget, scan_report_target
 from aegis.app.state import audit_dir_for, decision_store_for
+from aegis.app.triage_batch import unreadable_source_warning
 from aegis.config import apply_cli_overrides, load_config
 from aegis.detection import SemgrepRunner, iter_rule_files
 from aegis.domain.enums import FailOnThreshold, ReportFormat, Verdict
@@ -49,6 +50,17 @@ def _exit_with_error(exc: AegisError) -> NoReturn:
     """Print `exc` and exit non-zero: errors whose `exit_code` is 0 ("non-fatal" for scan) fail."""
     typer.echo(f"Hata: {exc.message}", err=True)
     raise typer.Exit(code=exc.exit_code or 1) from exc
+
+
+def _warn_unreadable_sources(warnings: list[str]) -> None:
+    """Say on stderr why findings stayed `unverified`: the report alone is easy to overlook.
+
+    Only this one warning is repeated (never the other report warnings), also under `--quiet`
+    (it is a warning, not progress), and never on stdout, which may carry the report itself.
+    """
+    warning = unreadable_source_warning(warnings)
+    if warning is not None:
+        typer.echo(f"Uyarı: {warning}", err=True)
 
 
 @app.command()
@@ -132,6 +144,7 @@ def scan(
                 typer.echo(f"Rapor yazıldı: {report_target.path}")
         else:
             typer.echo(rendered)
+        _warn_unreadable_sources(result.warnings)
 
         raise typer.Exit(code=evaluate_fail_on(result, fail_on))
     except AegisError as exc:
@@ -166,6 +179,8 @@ def triage(
         updated = run_triage(cfg, req)
         target.write(render_report(updated, ReportFormat.JSON))
         typer.echo(f"Triyaj güncellendi: {target.path}")
+        if fingerprint is None:  # an analyst override triages nothing: an old warning is not news
+            _warn_unreadable_sources(updated.warnings)
     except AegisError as exc:
         typer.echo(f"Hata: {exc.message}", err=True)
         raise typer.Exit(code=exc.exit_code) from exc
