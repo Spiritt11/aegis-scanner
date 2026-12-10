@@ -162,78 +162,88 @@ def test_retry_delay_honors_retry_after_and_backoff() -> None:
     assert _retry_delay_seconds(1, httpx.ReadTimeout("timeout", request=req)) == 2.0
 
 
-def _openai_cost(model: str, total: int, **split: int | None) -> float:
-    client = OpenAICompatibleClient(model, api_key="k")
-    return client._estimate_cost_usd(
-        total, input_tokens=split.get("input_tokens"), output_tokens=split.get("output_tokens")
-    )
-
-
-def _anthropic_cost(model: str, total: int) -> float:
-    return AnthropicClient(model, api_key="k")._estimate_cost_usd(total)
-
-
-def _ollama_cost(model: str, total: int, **split: int | None) -> float:
-    client = OllamaClient(model)
-    return client._estimate_cost_usd(
-        total, input_tokens=split.get("input_tokens"), output_tokens=split.get("output_tokens")
-    )
-
-
 def test_estimate_cost_usd_varies_by_model() -> None:
-    assert _openai_cost("llama3.1:8b", 1_000_000) == 0.0
-    assert _openai_cost("gpt-4o-mini", 1_000_000) == 0.30
-    assert _anthropic_cost("claude-3-5-sonnet-latest", 1_000_000) == 6.00
-    assert _openai_cost("claude-3-5-sonnet-latest", 1_000_000) == 6.00  # e.g. via OpenRouter
+    from aegis.enrich.llm import _estimate_cost_usd
+
+    assert _estimate_cost_usd("gpt-4o-mini", 1_000_000) == 0.30
+    assert _estimate_cost_usd("claude-3-5-sonnet-latest", 1_000_000) == 6.00
     # Gemini without an input/output split: upper bound = output rate for all tokens.
-    assert _openai_cost("gemini-2.5-flash-lite", 1_000_000) == 0.40
-    assert _openai_cost("gemini-3.5-flash-lite", 1_000_000) == 2.50
-    assert _openai_cost("gemini-3.8-flash", 1_000_000) == 7.50
-    assert _openai_cost("gemini-pro-latest", 1_000_000) == 12.00
-    assert _openai_cost("models/gemini-3.1-pro-preview", 1_000_000) == 12.00
-    assert _anthropic_cost("claude-opus-4-20250514", 1_000_000) == 30.00
-    assert _openai_cost("custom-unknown-model", 1_000_000) == 1.00
-    assert _anthropic_cost("custom-unknown-model", 1_000_000) == 1.00
+    assert _estimate_cost_usd("gemini-2.5-flash-lite", 1_000_000) == 0.40
+    assert _estimate_cost_usd("gemini-3.5-flash-lite", 1_000_000) == 2.50
+    assert _estimate_cost_usd("gemini-3.8-flash", 1_000_000) == 7.50
+    assert _estimate_cost_usd("gemini-pro-latest", 1_000_000) == 12.00
+    assert _estimate_cost_usd("models/gemini-3.1-pro-preview", 1_000_000) == 12.00
+    assert _estimate_cost_usd("claude-opus-4-20250514", 1_000_000) == 30.00
+    assert _estimate_cost_usd("custom-unknown-model", 1_000_000) == 1.00
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        "llama3.1:8b",
+        "llama-3.3-70b-versatile",
+        "mistral-large-latest",
+        "qwen-max",
+        "deepseek-r1:7b",
+    ],
+)
+def test_a_model_name_that_looks_local_is_not_assumed_to_be_free(model: str) -> None:
+    # Groq, the Mistral API and DashScope serve these names and charge for them: only the Ollama
+    # client is free, so an unknown name gets the default rate (the safe side for the budget).
+    from aegis.enrich.llm import _estimate_cost_usd
+
+    assert _estimate_cost_usd(model, 1_000_000) == 1.00
 
 
 def test_gemini_cost_uses_input_output_split() -> None:
+    from aegis.enrich.llm import _estimate_cost_usd
+
     # Flash: $1.50 in / $7.50 out per 1M.
-    split = _openai_cost("gemini-3.8-flash", 1_000_000, input_tokens=800_000, output_tokens=200_000)
+    split = _estimate_cost_usd(
+        "gemini-3.8-flash", 1_000_000, input_tokens=800_000, output_tokens=200_000
+    )
     assert split == 2.70
     # Output-heavy response costs more than a 70/30 blend would have estimated (3.30).
-    heavy = _openai_cost("gemini-3.8-flash", 1_000_000, input_tokens=100_000, output_tokens=900_000)
+    heavy = _estimate_cost_usd(
+        "gemini-3.8-flash", 1_000_000, input_tokens=100_000, output_tokens=900_000
+    )
     assert heavy == 6.90
     # Thinking tokens counted only in the total are billed as output.
-    thinking = _openai_cost(
+    thinking = _estimate_cost_usd(
         "gemini-3.8-flash", 1_000_000, input_tokens=500_000, output_tokens=100_000
     )
     assert thinking == 4.50
 
 
+@pytest.mark.parametrize("client_class", [OpenAICompatibleClient, AnthropicClient])
 @pytest.mark.parametrize(
-    ("model", "openai_compatible", "anthropic", "ollama"),
+    ("model", "expected"),
     [
-        # The same model name costs what the *provider* charges, not what the name suggests.
-        # An OpenAI-compatible endpoint may be a proxy serving any vendor's model, so it also
-        # knows the Claude prices; only the Anthropic client is limited to its own table.
-        ("claude-3-5-sonnet", 6.00, 6.00, 0.0),
-        ("claude-opus-4-20250514", 30.00, 30.00, 0.0),
-        ("gpt-4o-mini", 0.30, 1.00, 0.0),  # no Anthropic price: the default rate
-        ("gpt-4o", 5.00, 1.00, 0.0),
-        ("gemini-3.8-flash", 7.50, 1.00, 0.0),  # Gemini is an OpenAI-compatible endpoint only
-        ("models/gemini-3.1-pro-preview", 12.00, 1.00, 0.0),
-        ("custom-unknown-model", 1.00, 1.00, 0.0),
+        # `base_url` can point either client at a proxy or gateway serving any vendor's models, so
+        # the price follows the model name for both API shapes (a low guess would delay the budget).
+        ("claude-3-5-sonnet", 6.00),
+        ("claude-opus-4-20250514", 30.00),
+        ("gpt-4o-mini", 0.30),
+        ("gpt-4o", 5.00),
+        ("gemini-3.8-flash", 7.50),
+        ("models/gemini-3.1-pro-preview", 12.00),
+        ("custom-unknown-model", 1.00),
     ],
 )
-def test_the_same_model_name_costs_what_its_provider_charges(
-    model: str, openai_compatible: float, anthropic: float, ollama: float
+def test_a_paid_client_prices_the_model_name_whatever_its_api_shape(
+    client_class: type[OpenAICompatibleClient | AnthropicClient], model: str, expected: float
 ) -> None:
-    assert _openai_cost(model, 1_000_000) == openai_compatible
-    assert _anthropic_cost(model, 1_000_000) == anthropic
-    assert _ollama_cost(model, 1_000_000) == ollama
+    assert client_class(model, api_key="k")._cost_usd(1_000_000) == expected
 
 
-def test_the_anthropic_client_never_prices_a_gemini_name_at_a_gemini_rate(
+@pytest.mark.parametrize(
+    "model", ["gpt-4o", "claude-opus-4-20250514", "gemini-3.1-pro-preview", "my-own-finetune"]
+)
+def test_the_ollama_client_never_costs_anything(model: str) -> None:
+    assert OllamaClient(model)._cost_usd(1_000_000, input_tokens=1, output_tokens=999_999) == 0.0
+
+
+def test_the_anthropic_client_prices_a_gemini_model_behind_a_gateway_at_the_gemini_rate(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     def _handler(request: httpx.Request) -> httpx.Response:
@@ -246,12 +256,33 @@ def test_the_anthropic_client_never_prices_a_gemini_name_at_a_gemini_rate(
         )
 
     _mock_httpx(monkeypatch, _handler)
-    client = AnthropicClient("gemini-3.8-flash", api_key="k")
+    client = AnthropicClient("gemini-3.8-flash", api_key="k", base_url="https://gateway.test/v1")
     res = asyncio.run(client.complete_json("sys", "usr", {}))
 
-    # Gemini would be $6.90 for this split; the Anthropic table has no such model: default rate.
+    # No input/output split is passed here: every token is priced at the Flash output rate.
     assert res.tokens_used == 1_000_000
-    assert res.cost_usd == 1.00
+    assert res.cost_usd == 7.50
+
+
+def test_an_openai_compatible_client_charges_for_a_local_looking_name_on_a_paid_api(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def _handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"content": "{}"}}],
+                "usage": {"prompt_tokens": 100_000, "completion_tokens": 900_000},
+            },
+        )
+
+    _mock_httpx(monkeypatch, _handler)
+    client = build_llm_client(
+        "openai", "mistral-large-latest", api_key="k", base_url="https://api.mistral.ai/v1"
+    )
+    res = asyncio.run(client.complete_json("sys", "usr", {}))
+
+    assert res.cost_usd == 1.00  # it used to be 0.0, and a USD budget could never fill up
 
 
 def test_ollama_is_always_free_whatever_the_model_is_called(
