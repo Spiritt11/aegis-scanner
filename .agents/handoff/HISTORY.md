@@ -540,6 +540,10 @@ PR #1 (`full-review`) yalnızca Qodo'ya tüm kodu inceletmek için açılıp kap
      var olan dizine `chmod` yok; `--audit-dir` gibi durum kökü dışındaki dizin varsayılan modda. `decision_store_for` varsayılan konumu
      da özel yaratır (hata sessiz, store kendi hatasını raporlar).
   7. **Küçük — `pytest-asyncio>=0.24`** (`pyproject.toml`; `asyncio_default_fixture_loop_scope` 0.24'ten beri var; yeni bağımlılık değil).
+- **Sahibin makinesinde bulgu (ajan dokunmadı):** `~/.config/aegis/.env` içinde eski `.env.example`'dan kalma
+  `AEGIS_STORE_PATH=.aegis/chroma` var; göreli `store.path` reddi (madde 4) nedeniyle her komut ve pre-push dogfood'u exit 2 verir
+  (`AEGIS_STORE_PATH=<mutlak yol>` gerçek ortamda verilince dogfood 0). Satırın silinmesi sahibe bırakıldı (NEXT.md madde 0); hata
+  mesajı artık `~/.config/aegis/.env`'i de adlandırıyor; CHANGELOG'da uyarı var.
 - Bilerek düzeltilmeyen: `SIGKILL` sonrası kalan `.<ad>.<hex>.tmp` rapor dosyası (NEXT.md'ye bir satır).
 - Doğrulama (son düzenlemeden sonra): `scripts/lint.sh` temiz (ruff format/check, `mypy --strict`, import-linter 2/2); `scripts/test.sh`
   **913 test** geçti (863 → 913), kapsama **%96**; testlerden sonra `~/.local/state/aegis` oluşmadı; dogfood exit 0.

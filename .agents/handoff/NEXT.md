@@ -7,6 +7,10 @@
   (yerel `feat/owner-decisions` dalı, push/PR bekliyor). GitHub secret-scanning'in 2 uyarısı sahibin kararıyla açık kalır (D17).
 
 ## B-yeni — `feat/owner-decisions` sonrası (2026-12-09)
+0. **SAHİBİN YAPMASI GEREKEN (ajan dokunmadı): `~/.config/aegis/.env` içindeki `AEGIS_STORE_PATH=.aegis/chroma` satırını sil.**
+   Eski `.env.example`'dan kopyalanmış göreli yol; 2026-12-10 düzeltmesinden (göreli `store.path` reddi) sonra **her** `aegis`
+   komutu exit 2 veriyor, pre-push dogfood'u (`aegis scan src --no-llm`) da. Geçici çözüm: gerçek ortamda mutlak bir
+   `AEGIS_STORE_PATH` vermek. Merge'den önce sahibe söylenmeli.
 1. **Push + PR** (`feat/owner-decisions`): önce CI'ın (3.11–3.15 + dogfood) yeşil olması, bağımsız inceleme (D11).
 2. **Yeniden puanlama** (2026-11-30 incelemesinin 59/100'ünü B2 + D14–D16 düzeltmelerinden sonra yeniden ölçmek): sahibi
    erteledi; **şef bu PR merge edildikten sonra çalıştıracak.**

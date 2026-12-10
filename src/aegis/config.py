@@ -365,8 +365,9 @@ def _require_absolute_store_path(cfg: AegisConfig) -> None:
     configured = cfg.store.path
     if configured and not Path(configured).is_absolute():
         raise ConfigError(
-            "`store.path` (ya da `AEGIS_STORE_PATH`) mutlak bir yol olmalı: göreli bir yol "
-            "taranan reponun içine çözülürdü (`~` genişletilmez, tam yolu yazın)."
+            "`store.path` (ya da `AEGIS_STORE_PATH`: ortam değişkeni, `~/.config/aegis/.env` veya "
+            "kendi yapılandırma dosyanız) mutlak bir yol olmalı: göreli bir yol taranan reponun "
+            "içine çözülürdü (`~` genişletilmez, tam yolu yazın ya da satırı silin)."
         )
 
 
