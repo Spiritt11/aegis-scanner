@@ -192,6 +192,81 @@ def test_the_prompt_tells_the_model_a_false_positive_must_cite_a_line() -> None:
     assert "sanitizer, guard" in system
 
 
+def test_the_prompt_and_the_gate_agree_on_the_kind_and_on_what_counts_as_a_line() -> None:
+    # The gate accepts any evidence kind (test above), so the prompt must not restrict it, and it
+    # rejects blank and comment-only lines, so the prompt must say so.
+    system, _ = build_triage_prompts(_finding(), _CONTEXT)
+    assert '"trace" or "match"' not in system
+    assert "any kind" in system
+    assert "blank line or a comment-only line does not count" in system
+
+
+# --- what a citation has to cover ------------------------------------------------------------
+
+# The window starts at line 10: a range that merely spans it has endpoints nobody can see.
+_WINDOW = "10: import os\n11: \n12: path = safe_join(base, name)\n13: open(path)"
+
+
+@pytest.mark.parametrize("lines", ["5-20", "12-99", "1-12", "9-11, 40", "13-12"])
+def test_a_range_covering_a_shown_code_line_counts(lines: str) -> None:
+    outcome, _ = _triage(
+        Severity.MEDIUM, _WINDOW, evidence=[{"file": _FILE, "lines": lines, "kind": "trace"}]
+    )
+    assert outcome.verdict.verdict is Verdict.FALSE_POSITIVE
+
+
+@pytest.mark.parametrize("lines", ["1-9", "14-20", "11", "0"])
+def test_a_range_that_misses_every_shown_code_line_does_not_count(lines: str) -> None:
+    # 11 is shown but blank; 1-9 and 14-20 lie outside the window.
+    outcome, _ = _triage(
+        Severity.MEDIUM, _WINDOW, evidence=[{"file": _FILE, "lines": lines, "kind": "trace"}]
+    )
+    assert outcome.verdict.verdict is Verdict.UNCERTAIN
+
+
+_COMMENTED = (
+    "1: # the value is validated by the caller\n"
+    "2: // validated upstream\n"
+    "3: /* sanitized */\n"
+    "4:  * more of the block comment\n"
+    "5: \n"
+    "6:     \t\n"
+    "7: value = compute(token)"
+)
+
+
+@pytest.mark.parametrize("lines", ["1", "2", "3", "4", "5", "6", "1-6", "2, 4, 5"])
+def test_a_citation_of_only_blank_or_comment_lines_does_not_prove_a_false_positive(
+    lines: str,
+) -> None:
+    outcome, _ = _triage(
+        Severity.MEDIUM, _COMMENTED, evidence=[{"file": _FILE, "lines": lines, "kind": "trace"}]
+    )
+
+    assert outcome.verdict.verdict is Verdict.UNCERTAIN
+    assert "kod satırını" in outcome.verdict.rationale
+    assert outcome.verdict.confidence is not None and outcome.verdict.confidence <= 0.6
+
+
+@pytest.mark.parametrize("lines", ["7", "1, 7", "6-7"])
+def test_a_citation_that_also_covers_a_code_line_counts(lines: str) -> None:
+    outcome, _ = _triage(
+        Severity.MEDIUM, _COMMENTED, evidence=[{"file": _FILE, "lines": lines, "kind": "trace"}]
+    )
+    assert outcome.verdict.verdict is Verdict.FALSE_POSITIVE
+
+
+def test_a_true_positive_source_citation_may_also_be_a_range() -> None:
+    # Rule 14: every valid line format is accepted, for a true_positive's source as for a dismissal.
+    outcome, _ = _triage(
+        Severity.MEDIUM,
+        _WINDOW,
+        verdict="true_positive",
+        evidence=[{"file": _FILE, "lines": "5-20", "kind": "source"}],
+    )
+    assert outcome.verdict.verdict is Verdict.TRUE_POSITIVE
+
+
 # --- high/critical behaviour is unchanged ----------------------------------------------------
 
 
@@ -206,7 +281,7 @@ def test_severe_false_positive_is_still_uncertain_with_the_analyst_note(
     verdict = outcome.verdict
     assert verdict.verdict is Verdict.UNCERTAIN
     assert "analist" in verdict.rationale  # the high/critical note, never the evidence note
-    assert "bağlamda görünen bir satırı" not in verdict.rationale
+    assert "kod satırını" not in verdict.rationale  # the evidence note, never for high/critical
     assert verdict.confidence is not None and verdict.confidence <= 0.6
     assert verdict.severity_adjustment is SeverityAdjustment.KEEP
 

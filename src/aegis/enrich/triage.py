@@ -64,11 +64,12 @@ _SYSTEM_PROMPT = (
     "does not expose authenticated data.\n"
     "11. confidence is your certainty in the verdict given ONLY the visible context. Use >= 0.9 "
     "only when both the source and the sink are visible and the flow between them is clear.\n"
-    "12. Use false_positive ONLY with proof from the visible context: cite in evidence (kind "
-    '"trace" or "match", the exact file path shown after `- file:`, line numbers shown in the '
-    "context) the line that makes the finding harmless: the sanitizer, guard, validation, "
-    "constant or safe API call. For a runtime-version warning (rule 5) cite the flagged line. "
-    "If you cannot cite such a line, use uncertain."
+    "12. Use false_positive ONLY with proof from the visible context: cite in evidence (any "
+    "kind, the exact file path shown after `- file:`, line numbers shown in the context) the "
+    "line that makes the finding harmless: the sanitizer, guard, validation, constant or safe "
+    "API call. The cited line must be code: a blank line or a comment-only line does not count. "
+    "For a runtime-version warning (rule 5) cite the flagged line. If you cannot cite such a "
+    "line, use uncertain."
 )
 
 # Bump when post-parse enforcement in `triage_finding` changes (code, not prompt text).
@@ -146,11 +147,12 @@ _NO_FLAGGED_LINE_NOTE = (
 )
 _NO_FALSE_POSITIVE_EVIDENCE_NOTE = (
     "[LLM false_positive önerdi ancak kanıtlarda bulgunun kendi dosyasındaki, bağlamda görünen "
-    "bir satırı (ör. temizleme veya koruma satırı) göstermedi; karar uncertain olarak "
-    "işaretlendi.]"
+    "bir kod satırını (ör. temizleme veya koruma satırı; boş ya da yorum satırı sayılmaz) "
+    "göstermedi; karar uncertain olarak işaretlendi.]"
 )
-_CONTEXT_LINE_RE = re.compile(r"^(\d+): ", re.MULTILINE)
-_LINE_NUMBER_RE = re.compile(r"\d+")
+_CONTEXT_ROW_RE = re.compile(r"^(\d+): (.*)$", re.MULTILINE)
+# A stripped context line starting with one of these is a comment (or blank): not a code line.
+_COMMENT_PREFIXES = ("#", "//", "/*", "*")
 
 # Prompt framing. `<untrusted_code>` tags are matched ignoring case and inner whitespace
 # (`</UNTRUSTED_CODE >`): a model reads those as the same tag, so the neutralizer must too.
@@ -179,27 +181,58 @@ def _same_file(cited: str, finding_file: str) -> bool:
     return bool(a) and a == b
 
 
+def _context_rows(code_context: str) -> dict[int, str]:
+    """Line number -> text of the lines shown in `code_context` (`extract_context` adds `N: `)."""
+    return {int(number): text for number, text in _CONTEXT_ROW_RE.findall(code_context)}
+
+
 def _visible_lines(code_context: str) -> set[int]:
-    """Line numbers shown in `code_context` (`extract_context` prefixes each line with `N: `)."""
-    return {int(n) for n in _CONTEXT_LINE_RE.findall(code_context)}
+    """Line numbers shown in `code_context`."""
+    return set(_context_rows(code_context))
+
+
+def _code_lines(code_context: str) -> set[int]:
+    """Shown line numbers that hold code: not blank and not comment-only."""
+    return {
+        number
+        for number, text in _context_rows(code_context).items()
+        if (stripped := text.strip()) and not stripped.startswith(_COMMENT_PREFIXES)
+    }
+
+
+def _cites_any_line(
+    evidence: list[TriageEvidenceSchema], finding_file: str, lines: set[int]
+) -> bool:
+    """True if an evidence item cites the finding's file at (a span covering) one of `lines`.
+
+    The context only ever contains the finding's own file, so a citation of another file (even
+    with a matching line number) cannot be verified and does not count. `lines` ("42", "40-45",
+    "3, 7-9") is read as spans, like every other line citation (`_cited_spans`).
+    """
+    for item in evidence:
+        if not _same_file(item.file, finding_file):
+            continue
+        if any(a <= n <= b for a, b in _cited_spans(item.lines) for n in lines):
+            return True
+    return False
 
 
 def _cites_visible_line(
     evidence: list[TriageEvidenceSchema], code_context: str, finding_file: str
 ) -> bool:
-    """True if an evidence item cites the finding's file at a line shown in the context.
+    """True if an evidence item cites the finding's file at a line shown in the context."""
+    return _cites_any_line(evidence, finding_file, _visible_lines(code_context))
 
-    The context only ever contains the finding's own file, so a citation of another file (even
-    with a matching line number) cannot be verified and does not count.
+
+def _cites_visible_code_line(
+    evidence: list[TriageEvidenceSchema], code_context: str, finding_file: str
+) -> bool:
+    """Like `_cites_visible_line`, but the cited line must be code (not blank, not a comment).
+
+    A `false_positive` is proven by the sanitizer, guard or constant that makes the finding
+    harmless; a blank line or a comment ("# sanitized above") proves nothing.
     """
-    visible = _visible_lines(code_context)
-    for item in evidence:
-        if not _same_file(item.file, finding_file):
-            continue
-        referenced = [int(n) for n in _LINE_NUMBER_RE.findall(item.lines)]
-        if any(n in visible for n in referenced):
-            return True
-    return False
+    return _cites_any_line(evidence, finding_file, _code_lines(code_context))
 
 
 def _has_visible_source_evidence(
@@ -456,8 +489,10 @@ def _gate_note(
     """Why the model's `verdict` cannot stand as given, or None if it can.
 
     A true_positive needs the rule-8 evidence. A false_positive can never dismiss a high/critical
-    finding (only an analyst can); a medium/low one needs the same kind of proof, an evidence item
-    citing a line of the finding's file that the context shows (the guard that makes it harmless).
+    finding (only an analyst can); a medium/low one needs an evidence item citing a code line (not
+    blank, not a comment) of the finding's file that the context shows: the guard that makes it
+    harmless. Aegis checks that the cited line is visible code, not that it really neutralizes the
+    finding; the model's reasoning stays unproven, which is why the prompt asks for the line.
     """
     if verdict is Verdict.TRUE_POSITIVE:
         if _has_required_evidence(evidence, code_context, finding):
@@ -466,7 +501,7 @@ def _gate_note(
     if verdict is Verdict.FALSE_POSITIVE:
         if _is_severe(finding):
             return _SEVERE_FP_NOTE
-        if not _cites_visible_line(evidence, code_context, finding.location.file):
+        if not _cites_visible_code_line(evidence, code_context, finding.location.file):
             return _NO_FALSE_POSITIVE_EVIDENCE_NOTE
     return None
 
