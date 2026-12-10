@@ -73,6 +73,13 @@ gürültü olmasın diye sessizce elenir. Hedeflerden hiç dosya kalmazsa ek ola
 taranmadı" uyarısı yazılır (çıkış kodu değişmez). `--baseline` değeri boş olamaz ve `-` ile
 başlayamaz (git seçeneği sayılırdı; exit 2).
 
+**Rapor dosyası.** `--output` (ve `aegis triage` çıktısı) hedefin yanındaki rastgele adlı bir geçici
+dosyaya (`.<ad>.<16 küçük hex>.tmp`) yazılır ve yerine `rename` edilir. İşlem `SIGKILL` ile ölürse bu
+dosya kalır; aynı hedefe bir sonraki **başarılı** yazma, yalnızca hedefin kendi dizininde (özyinelemesiz),
+adı bu desenle **birebir** eşleşen, **normal dosya** (symlink/dizin değil; symlink izlenmez) ve değişiklik
+zamanı **en az 1 saat önce** olan artıkları siler (eşzamanlı başka bir çalıştırmanın dosyasına dokunulmaz).
+Temizlik en iyi çabadır: bir `OSError` raporun yazılmasını asla bozmaz.
+
 **Bütçe `0` = sınırsız.** `--budget-usd 0` / `--budget-tokens 0` (veya `budget.usd = 0` /
 `budget.tokens = 0`) "harcama yok" demek **değildir**: ilgili sınır hiç uygulanmaz (`BudgetGuard`).
 LLM'e hiç harcama yapmamak için `--no-llm` (veya `--offline`) kullanın.
