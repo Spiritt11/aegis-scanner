@@ -141,5 +141,14 @@ Lint and tests did not catch any of these; each one shipped and was found in ext
     that decides what is read back into the prompt (`store.path` is refused outright, even inside the repo; "inside
     the root" is no boundary when the root is the attacker's), or where a file is written? Is output written through a
     fresh random sibling opened with `O_EXCL` and `os.replace`d, never a fixed `.name.tmp` a planted symlink can take?
+    Is "does this path belong to the repo?" decided on *identity*, not spelling (a path written through the logical
+    `$PWD`, a symlink to the root or a renamed mount is still the root: compare resolved parents, fail closed when
+    they cannot be resolved)? Does a path from a trusted source (`AEGIS_STORE_PATH`, the user's config) have to be
+    absolute, since a relative one resolves into the scanned working directory?
+39. **Prove the sink before the spend:** Does a run that pays (LLM tokens, minutes) and then writes its results (audit
+    log, cache, report) first create the destination and test a real write (`ensure_state_dir`), failing with a
+    configuration error before the first request? Does a *late* write failure (disk full) keep the results, warn once
+    and go on instead of aborting with a traceback? Test both with the sink unwritable (a regular file where the
+    directory should be works even as root) and assert the LLM was asked zero times.
 
 For each new behavior, write at least one test for the edge case, not only the happy path.

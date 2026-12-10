@@ -141,8 +141,10 @@ Tüm çıktı formatları bu nesneden türetilir. `docs/ARCHITECTURE.md` §5.1 s
 **LLM `high`/`critical` bulguyu `false_positive` ile bastıramaz**: verdict `uncertain` olur;
 yalnızca analist override'ı (`model_id: "analyst"`) bu bulguları `--fail-on` dışında bırakır.
 **medium/low bulgu için LLM `false_positive`'i de kanıtsız kabul edilmez:** yanıt, bulgunun kendi dosyasında ve
-bağlamda görünen bir satırı gösteren en az bir `evidence` öğesi taşımalıdır (zararsız kılan temizleme/koruma satırı);
-taşımıyorsa verdict `uncertain` olur ve bulgu `--fail-on`'da sayılmaya devam eder (`policy-13`).
+bağlamda görünen, boş ya da yorum olmayan bir kod satırını (zararsız kılan temizleme/koruma satırı) gösteren en az bir
+`evidence` öğesi taşımalıdır (`kind` serbest; `"40-45"` gibi bir aralık o satırı kapsıyorsa yeter); taşımıyorsa verdict
+`uncertain` olur ve bulgu `--fail-on`'da sayılmaya devam eder (`policy-13`). Kapı satırın görünür bir kod satırı
+olduğunu denetler, bulguyu gerçekten zararsız kıldığını doğrulamaz.
 
 `exposure` (isteğe bağlı, eklendi 2026-11-21): kuralın `metadata.aegis_exposure: flagged-line` bildirdiği bulgularda
 `"flagged-line"`, yani işaretli satırın kendisi zayıflıktır (parolaları loglayan iz geri çağrısı, `/tmp` yolu, zayıf
@@ -305,20 +307,32 @@ yüklenir (`AEGIS_ALLOW_NETWORK`, `AEGIS_LLM_BASE_URL`, `AEGIS_LLM_API_KEY` ve *
 `LD_PRELOAD`, `HTTPS_PROXY` gibi diğer anahtarlar yoksayılır ve yalnızca adlarıyla uyarı olarak
 bildirilir. Kullanıcıya ait `~/.config/aegis/.env` ve gerçek süreç ortamı bu kısıtlamaya tabi değildir.
 
-**Taranan reponun `aegis.toml` dosyası (D-P6).** Tarama kökünün (çalışma dizininin) içindeki
-yapılandırma dosyası güvenilmeyen veridir: (1) kökün dışındaki bir dosyaya symlink ise reddedilir;
+**Taranan reponun `aegis.toml` dosyası (D-P6).** Tarama kökü, komutun çalıştığı **çalışma dizinidir**
+(fiziksel yolu; symlink'ler çözülmüş). Kökün içindeki yapılandırma dosyası güvenilmeyen veridir. "İçinde" sayılma,
+yolun *yazıldığı biçime* göre karar verilir ve kökün takma adları da kök sayılır: mantıksal `$PWD`, köke giden bir
+symlink ya da yeniden adlandırılmış bir bağlama noktası (`/home` -> `/var/home`) üzerinden yazılan `--config
+"$PWD/aegis.toml"` ya da `--output "$PWD/reports/x.md"` yine reponun kendi yolu sayılır. Kökün dışında
+yazılan yol (ör. `~/.config/aegis/aegis.toml`, başka bir dizindeki dosya) kullanıcının kendi seçimidir; alt
+dizinden verilen `--config ../aegis.toml` de kökün **dışındadır** (kullanıcının açık bayrağı). Çözülemeyen bir yol
+(symlink döngüsü) kapalı tarafa düşer: repo kuralları uygulanır ve reddedilir. Kısıtlamalar: (1) kökün dışındaki
+bir dosyaya symlink ise reddedilir;
 (2) yol türündeki alanlar (`scan.targets`, `scan.rules_dir`, `report.output`)
 symlink'ler izlendikten sonra da kökün içinde kalmalıdır (`..`, kök dışı mutlak yol veya içerdiği bir
 symlink ile dışarı çıkan değer `ConfigError`, exit 2; hata yalnızca alanı adlandırır, değeri yazmaz);
 (3) `store.path` **hiç ayarlanamaz**, repo içindeki bir dizin bile olmaz (aynı `ConfigError`): repoya
 konmuş bir ChromaDB "benzer geçmiş kararlar" olarak LLM istemine girerdi. `store.path`'i kullanıcının
 kendi dosyası (repo dışında, `--config`), gerçek `AEGIS_STORE_PATH` ortam değişkeni ya da
-`~/.config/aegis/.env` verir.
+`~/.config/aegis/.env` verir; bu güvenilir kaynaklardan gelen `store.path` da **mutlak** olmalıdır (göreli bir
+yol çalışma dizinine, yani taranan repoya çözülürdü; `~` genişletilmez; aksi halde `ConfigError`, exit 2).
 Kullanıcının kendi dosyası (kök dışında tutulup `--config` ile verilen, `~/.config/aegis/...`), gerçek
 ortam değişkenleri ve komut satırı seçenekleri bu kısıtlamaya tabi değildir. `store.path` verilmezse
 `$XDG_STATE_HOME/aegis/repos/<anahtar>/chroma` (yoksa `~/.local/state/aegis/...`) kullanılır; audit
 log/önbellek de aynı durum dizinindeki `audit/` altındadır (DATABASE.md §2). Repodaki bir
-`.aegis/audit` hiçbir zaman önbellek olarak okunmaz.
+`.aegis/audit` hiçbir zaman önbellek olarak okunmaz. Durum dizini yazılamıyorsa (salt okunur, dosya, izin)
+`scan`/`triage` ilk LLM isteğinden **önce** `ConfigError` (exit 2) ile durur ve `XDG_STATE_HOME`'u önerir;
+bir çalıştırma sırasında tek bir audit kaydı yazılamazsa (disk dolu) çalıştırma sürer, bir uyarı eklenir ve o
+kayıt önbelleğe alınmaz. Evi belirlenemeyen bir ortamda (`HOME` yok, passwd kaydı yok) `~/.config/aegis/.env`
+yok sayılır.
 
 ---
 

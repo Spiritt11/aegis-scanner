@@ -55,6 +55,11 @@ $XDG_STATE_HOME/aegis/          # yoksa ~/.local/state/aegis/
 | `<durum>/audit/` | JSONL audit log + karar önbelleği | ❌ hayır (repoda değil) | ⚠️ yalnızca `aegis audit prune` / manuel |
 | Rapor çıktıları | `reports/` (varsayılan) | ✅ evet (opsiyonel) | ✅ |
 
+- **Dizinler özeldir:** Aegis'in kendi oluşturduğu durum dizinleri (`aegis/`, `repos/`, repo anahtarı dizini,
+  `audit/`) `0o700` modunda yaratılır (audit log kaynak kod parçaları içerir). Var olan bir
+  dizin `chmod` edilmez. İlk LLM isteğinden önce dizin yaratılıp bir geçici dosyayla yazılabilirliği denenir;
+  yazılamıyorsa `ConfigError` (exit 2). Çalışma sırasında tek bir kayıt yazılamazsa çalıştırma durmaz (uyarı,
+  önbelleğe alınmaz).
 - **Anahtar yalnızca yoldan türer**, git remote'tan değil: `.git/config` taranan repoya aittir; başka
   bir projenin remote'unu iddia eden bir repo o projenin önbelleğini okuyamamalıdır. (Kayıtlardaki ve
   Chroma'daki `repo_id` ise ayrı bir şeydir: remote URL'sinin hash'i, proje izolasyonu için.)

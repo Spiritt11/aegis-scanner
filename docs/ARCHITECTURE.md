@@ -18,7 +18,7 @@ Bu ilkeler tüm tasarım kararlarının üstündedir; bir öneri bunlardan biriy
 | P1 | **Deterministik çekirdek, olasılıksal kabuk** | Tespit, normalizasyon ve raporlama saf Python'dur ve LLM olmadan tam çalışır. LLM yalnızca zenginleştirme katmanındadır ve devre dışı bırakılabilir. |
 | P2 | **LLM bulgu üretmez** | LLM'e yalnızca önceden üretilmiş bir `Finding` ve sınırlı kod bağlamı verilir; görevi sınıflandırma + gerekçelendirmedir. Yeni bulgu/kural ekleyemez. |
 | P3 | **Taranan kod = güvenilmeyen veri** | Kod hiçbir zaman çalıştırılmaz/import edilmez; LLM bağlamında `untrusted_data` olarak sarmalanır. |
-| P4 | **Kanıtsız iddia yok** | Her LLM kararı kanıt referansı (dosya, satır aralığı, kural kimliği) taşır. Kod bağlamı hiç yoksa LLM çağrılmaz ve bulgu `unverified` olur; `true_positive` ve (medium/low için) `false_positive` kararları, bağlamda görünen bir satırı gösteren kanıt olmadan `uncertain`'a çevrilir (§6.2). |
+| P4 | **Kanıtsız iddia yok** | Her LLM kararı kanıt referansı (dosya, satır aralığı, kural kimliği) taşır. Kod bağlamı hiç yoksa LLM çağrılmaz ve bulgu `unverified` olur; `true_positive` kararı bağlamda görünen kaynak/işaretli satır kanıtı olmadan, (medium/low için) `false_positive` kararı bağlamda görünen bir kod satırı kanıtı olmadan `uncertain`'a çevrilir (§6.2). |
 | P5 | **Başarısızlıkta zarif bozulma** | Semgrep/LLM/ChromaDB hataları taramayı çökertmez; ilgili katman devre dışı kalır ve bu raporda görünür. |
 | P6 | **Soyutlama yalnızca sınırda** | Dış araçların (Semgrep, LLM, vektör DB, CrewAI) her biri için tek ince adaptör. İçeride ek soyutlama katmanı yok. |
 
@@ -215,10 +215,14 @@ tanımlıdır; önbellekten gelen eski kararlar da bu kontrolden geçer.
 - `true_positive` için bağlamda görünen bir saldırgan kaynağı (veya işaretli satırın kendisi zayıflıksa o satır)
   gösteren kanıt gerekir; yoksa `uncertain` (prompt kural 8).
 - **medium/low `false_positive` için de kanıt gerekir** (D-P5, `policy-13`): bulgunun *kendi dosyasında*,
-  bağlamda görünen bir satırı gösteren en az bir kanıt öğesi (zararsız kılan temizleme/koruma/sabit satırı;
-  prompt kural 12). `true_positive`'in kullandığı dosya+satır doğrulaması aynen kullanılır
-  (`_cites_visible_line`, `_same_file`). Yoksa karar `uncertain` olur, güven `min_confidence` ile sınırlanır
-  ve gerekçeye not eklenir; böylece kanıtsız bir model cümlesi bulguyu `--fail-on` dışına çıkaramaz.
+  bağlamda görünen, **boş ya da yorum olmayan bir kod satırını** (satır aralığı o satırı kapsıyorsa yeter:
+  `"40-45"`) gösteren en az bir kanıt öğesi (kanıt türü `kind` serbest; prompt kural 12). Yorum satırı: kırpılmış
+  satır `#`, `//`, `/*` ya da `*` ile başlar. Dosya eşleşmesi `true_positive`'inkiyle aynıdır (`_same_file`, tam
+  yol), satır kapsaması `_cited_spans` ile ortaktır; ek olarak `_code_lines` boş/yorum satırlarını eler
+  (`_cites_visible_code_line`). Yoksa karar `uncertain` olur, güven `min_confidence` ile sınırlanır ve
+  gerekçeye not eklenir. Kapı yalnızca alıntılanan satırın görünür bir kod satırı olduğunu denetler; satırın
+  bulguyu gerçekten zararsız kıldığını doğrulamaz, yani herhangi bir kod satırını gösteren bir model hâlâ
+  `false_positive` verebilir (yalnızca gerekçesi tek başına yetmez).
   high/critical davranışı değişmedi: kanıt olsa da olmasa da `uncertain` (analist notu).
 - **Bağlam boşsa LLM çağrılmaz** (D-P5): dosya yok/okunamıyor/kök dışında ya da bulgunun yakınında satır
   yoksa `extract_context` `""` döner; `triage_finding` istek, token ve bütçe harcamadan `unverified`
