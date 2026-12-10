@@ -39,8 +39,10 @@ class LLMClient(Protocol):
     ) -> LLMResult: ...
 
 
-# Conservative blended (input/output) USD cost per 1M tokens for budget guardrails.
-_MODEL_COST_PER_1M_USD: tuple[tuple[str, float], ...] = (
+# Conservative blended (input/output) USD cost per 1M tokens for budget guardrails. Each table
+# is read only by the client of its own provider: the price comes from who bills the call, never
+# from guessing the provider out of the model name.
+_OPENAI_COST_PER_1M_USD: tuple[tuple[str, float], ...] = (
     ("gpt-4o-mini", 0.30),
     ("gpt-4.1-mini", 0.80),
     ("gpt-4.1-nano", 0.20),
@@ -48,6 +50,8 @@ _MODEL_COST_PER_1M_USD: tuple[tuple[str, float], ...] = (
     ("gpt-4o", 5.00),
     ("o3-mini", 2.20),
     ("o4-mini", 2.20),
+)
+_ANTHROPIC_COST_PER_1M_USD: tuple[tuple[str, float], ...] = (
     ("claude-3-5-haiku", 1.60),
     ("claude-3-5-sonnet", 6.00),
     ("claude-3-7-sonnet", 6.00),
@@ -58,7 +62,8 @@ _DEFAULT_COST_PER_1M_USD = 1.00
 
 # Gemini (input, output) USD per 1M text tokens, from ai.google.dev pricing, checked 2026-11-17.
 # Flash uses the 2027 rate ($1.50 / $7.50) to stay conservative. Order matters: specific ids
-# first, then family fallbacks; any other Gemini model gets the Pro rate.
+# first, then family fallbacks; any other Gemini model gets the Pro rate. Gemini is reached
+# through its OpenAI-compatible endpoint, so only `OpenAICompatibleClient` reads this table.
 _GEMINI_COST_PER_1M_USD: tuple[tuple[str, float, float], ...] = (
     ("gemini-2.5-flash-lite", 0.10, 0.40),
     ("gemini-2.5-flash", 0.30, 2.50),
@@ -83,30 +88,33 @@ def _gemini_cost(
     return (input_tokens * in_rate + billed_output * out_rate) / 1_000_000
 
 
-def _estimate_cost_usd(
-    model_id: str,
-    total_tokens: int,
-    *,
-    input_tokens: int | None = None,
-    output_tokens: int | None = None,
-) -> float:
-    """Estimate USD cost conservatively for budget guardrails.
+def _blended_cost(table: tuple[tuple[str, float], ...], lowered: str, total_tokens: int) -> float:
+    """Price `total_tokens` at the first matching prefix of `table` (default rate if none)."""
+    rate = next((r for prefix, r in table if prefix in lowered), _DEFAULT_COST_PER_1M_USD)
+    return round((total_tokens / 1_000_000) * rate, 6)
 
-    Gemini models use separate input/output rates when the split is known (otherwise the
-    output rate as an upper bound); other models use a conservative blended rate.
+
+def _is_local_model_name(lowered: str) -> bool:
+    """Whether a model id looks like a locally served open model (free of charge)."""
+    return "ollama" in lowered or lowered.startswith(("llama", "qwen", "mistral", "deepseek-r1:"))
+
+
+def _openai_compatible_cost(
+    model_id: str, total_tokens: int, input_tokens: int | None, output_tokens: int | None
+) -> float:
+    """Cost of a call through an OpenAI-compatible endpoint: OpenAI and Gemini price tables.
+
+    Gemini models use separate input/output rates when the split is known (otherwise the output
+    rate as an upper bound); OpenAI and unknown models use a conservative blended rate. A local
+    model name (vLLM, LM Studio, ... behind `provider = "openai"` plus a base URL) costs nothing.
     """
     lowered = model_id.lower()
-    if "ollama" in lowered or lowered.startswith(("llama", "qwen", "mistral", "deepseek-r1:")):
+    if _is_local_model_name(lowered):
         return 0.0
     gemini = _gemini_cost(lowered, total_tokens, input_tokens, output_tokens)
     if gemini is not None:
         return round(gemini, 6)
-    rate = _DEFAULT_COST_PER_1M_USD
-    for prefix, model_rate in _MODEL_COST_PER_1M_USD:
-        if prefix in lowered:
-            rate = model_rate
-            break
-    return round((total_tokens / 1_000_000) * rate, 6)
+    return _blended_cost(_OPENAI_COST_PER_1M_USD, lowered, total_tokens)
 
 
 # No real model call reports anywhere near this many tokens. A larger value is a broken or hostile
@@ -284,7 +292,10 @@ async def _post_with_retries(
 
 
 class OpenAICompatibleClient:
-    """Adapter for OpenAI and OpenAI-compatible endpoints (including Ollama)."""
+    """Adapter for OpenAI and OpenAI-compatible endpoints (OpenAI, Gemini, local servers).
+
+    Ollama has its own subclass (`OllamaClient`) because it is billed differently.
+    """
 
     def __init__(
         self,
@@ -298,6 +309,12 @@ class OpenAICompatibleClient:
         self._api_key = api_key or ""
         self._base_url = (base_url or "https://api.openai.com/v1").rstrip("/")
         self._pacer = pacer
+
+    def _estimate_cost_usd(
+        self, total_tokens: int, *, input_tokens: int | None, output_tokens: int | None
+    ) -> float:
+        """Conservative USD cost of one call, from the OpenAI and Gemini price tables."""
+        return _openai_compatible_cost(self.model_id, total_tokens, input_tokens, output_tokens)
 
     async def complete_json(
         self,
@@ -345,13 +362,19 @@ class OpenAICompatibleClient:
         return LLMResult(
             raw_text=content,
             tokens_used=total,
-            cost_usd=_estimate_cost_usd(
-                self.model_id,
-                total,
-                input_tokens=prompt_tokens,
-                output_tokens=completion_tokens,
+            cost_usd=self._estimate_cost_usd(
+                total, input_tokens=prompt_tokens, output_tokens=completion_tokens
             ),
         )
+
+
+class OllamaClient(OpenAICompatibleClient):
+    """Local Ollama through its OpenAI-compatible endpoint: it runs on the user's machine."""
+
+    def _estimate_cost_usd(
+        self, total_tokens: int, *, input_tokens: int | None, output_tokens: int | None
+    ) -> float:
+        return 0.0
 
 
 class AnthropicClient:
@@ -369,6 +392,10 @@ class AnthropicClient:
         self._api_key = api_key
         self._base_url = (base_url or "https://api.anthropic.com/v1").rstrip("/")
         self._pacer = pacer
+
+    def _estimate_cost_usd(self, total_tokens: int) -> float:
+        """Conservative USD cost of one call, from the Anthropic price table only."""
+        return _blended_cost(_ANTHROPIC_COST_PER_1M_USD, self.model_id.lower(), total_tokens)
 
     async def complete_json(
         self,
@@ -413,7 +440,7 @@ class AnthropicClient:
         return LLMResult(
             raw_text="\n".join(text_parts),
             tokens_used=tokens,
-            cost_usd=_estimate_cost_usd(self.model_id, tokens),
+            cost_usd=self._estimate_cost_usd(tokens),
         )
 
 
@@ -437,7 +464,7 @@ def build_llm_client(
         return AnthropicClient(model_id=model_id, api_key=api_key, base_url=base_url, pacer=pacer)
 
     if prov == "ollama":
-        return OpenAICompatibleClient(
+        return OllamaClient(
             model_id=model_id,
             api_key=api_key,
             base_url=base_url or "http://localhost:11434/v1",

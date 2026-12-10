@@ -241,7 +241,7 @@ class LLMClient(Protocol):
 | Doğrulama | `schema` ile pydantic doğrulaması; başarısızsa 1 retry |
 | Timeout | 30 sn; 2 retry (üstel geri çekilme) |
 | Rate limit | `--jobs` semaforu + `triage.request_delay_sec` ile her HTTP isteği (retry'lar dahil) arasında asgari aralık |
-| Maliyet | `BudgetGuard` her çağrı öncesi kontrol eder |
+| Maliyet | `BudgetGuard` her çağrı öncesi kontrol eder. Çağrı başına USD tahmini, **istemcinin gerçek sağlayıcısına** göre hesaplanır, model adından sağlayıcı tahmin edilmez: `openai` (OpenAI-uyumlu uç, Gemini dahil) OpenAI ve Gemini fiyat tablolarına, `anthropic` yalnızca Anthropic tablosuna bakar; `ollama` her zaman 0'dır. OpenAI-uyumlu uçta yerel görünen model adları (`llama*`, `qwen*`, `mistral*`, `deepseek-r1:*`) 0 sayılır. Tabloda olmayan model için sabit varsayılan oran (1 USD / 1M token) uygulanır |
 | Secret | API key yalnızca `AEGIS_LLM_API_KEY` |
 
 Desteklenen sağlayıcılar (adaptör): `openai` (varsayılan, OpenAI-compatible base URL alır),
