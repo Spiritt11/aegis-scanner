@@ -58,6 +58,10 @@ _ANTHROPIC_COST_PER_1M_USD: tuple[tuple[str, float], ...] = (
     ("claude-sonnet-4", 6.00),
     ("claude-opus-4", 30.00),
 )
+# A client for the OpenAI API shape also reaches proxies (OpenRouter, LiteLLM, ...) that serve
+# any vendor's models, so it prices Claude names too: pricing them at the default would
+# underestimate the spend and let the budget guard act late.
+_OPENAI_COMPATIBLE_COST_PER_1M_USD = _OPENAI_COST_PER_1M_USD + _ANTHROPIC_COST_PER_1M_USD
 _DEFAULT_COST_PER_1M_USD = 1.00
 
 # Gemini (input, output) USD per 1M text tokens, from ai.google.dev pricing, checked 2026-11-17.
@@ -102,11 +106,12 @@ def _is_local_model_name(lowered: str) -> bool:
 def _openai_compatible_cost(
     model_id: str, total_tokens: int, input_tokens: int | None, output_tokens: int | None
 ) -> float:
-    """Cost of a call through an OpenAI-compatible endpoint: OpenAI and Gemini price tables.
+    """Cost of a call through an OpenAI-compatible endpoint: OpenAI, Gemini and Anthropic tables.
 
     Gemini models use separate input/output rates when the split is known (otherwise the output
-    rate as an upper bound); OpenAI and unknown models use a conservative blended rate. A local
-    model name (vLLM, LM Studio, ... behind `provider = "openai"` plus a base URL) costs nothing.
+    rate as an upper bound); the other known and unknown models use a conservative blended rate.
+    A local model name (vLLM, LM Studio, ... behind `provider = "openai"` plus a base URL) costs
+    nothing.
     """
     lowered = model_id.lower()
     if _is_local_model_name(lowered):
@@ -114,7 +119,7 @@ def _openai_compatible_cost(
     gemini = _gemini_cost(lowered, total_tokens, input_tokens, output_tokens)
     if gemini is not None:
         return round(gemini, 6)
-    return _blended_cost(_OPENAI_COST_PER_1M_USD, lowered, total_tokens)
+    return _blended_cost(_OPENAI_COMPATIBLE_COST_PER_1M_USD, lowered, total_tokens)
 
 
 # No real model call reports anywhere near this many tokens. A larger value is a broken or hostile
@@ -313,7 +318,7 @@ class OpenAICompatibleClient:
     def _estimate_cost_usd(
         self, total_tokens: int, *, input_tokens: int | None, output_tokens: int | None
     ) -> float:
-        """Conservative USD cost of one call, from the OpenAI and Gemini price tables."""
+        """Conservative USD cost of one call, from the OpenAI, Gemini and Anthropic tables."""
         return _openai_compatible_cost(self.model_id, total_tokens, input_tokens, output_tokens)
 
     async def complete_json(

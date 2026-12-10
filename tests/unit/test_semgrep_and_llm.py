@@ -184,6 +184,7 @@ def test_estimate_cost_usd_varies_by_model() -> None:
     assert _openai_cost("llama3.1:8b", 1_000_000) == 0.0
     assert _openai_cost("gpt-4o-mini", 1_000_000) == 0.30
     assert _anthropic_cost("claude-3-5-sonnet-latest", 1_000_000) == 6.00
+    assert _openai_cost("claude-3-5-sonnet-latest", 1_000_000) == 6.00  # e.g. via OpenRouter
     # Gemini without an input/output split: upper bound = output rate for all tokens.
     assert _openai_cost("gemini-2.5-flash-lite", 1_000_000) == 0.40
     assert _openai_cost("gemini-3.5-flash-lite", 1_000_000) == 2.50
@@ -213,8 +214,10 @@ def test_gemini_cost_uses_input_output_split() -> None:
     ("model", "openai_compatible", "anthropic", "ollama"),
     [
         # The same model name costs what the *provider* charges, not what the name suggests.
-        ("claude-3-5-sonnet", 1.00, 6.00, 0.0),  # no OpenAI/Gemini price: the default rate
-        ("claude-opus-4-20250514", 1.00, 30.00, 0.0),
+        # An OpenAI-compatible endpoint may be a proxy serving any vendor's model, so it also
+        # knows the Claude prices; only the Anthropic client is limited to its own table.
+        ("claude-3-5-sonnet", 6.00, 6.00, 0.0),
+        ("claude-opus-4-20250514", 30.00, 30.00, 0.0),
         ("gpt-4o-mini", 0.30, 1.00, 0.0),  # no Anthropic price: the default rate
         ("gpt-4o", 5.00, 1.00, 0.0),
         ("gemini-3.8-flash", 7.50, 1.00, 0.0),  # Gemini is an OpenAI-compatible endpoint only
