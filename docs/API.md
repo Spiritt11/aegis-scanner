@@ -241,7 +241,7 @@ class LLMClient(Protocol):
 | Doğrulama | `schema` ile pydantic doğrulaması; başarısızsa 1 retry |
 | Timeout | 30 sn; 2 retry (üstel geri çekilme) |
 | Rate limit | `--jobs` semaforu + `triage.request_delay_sec` ile her HTTP isteği (retry'lar dahil) arasında asgari aralık |
-| Maliyet | `BudgetGuard` her çağrı öncesi kontrol eder. Çağrı başına USD tahmini, **istemcinin gerçek sağlayıcısına** göre hesaplanır, model adından sağlayıcı tahmin edilmez: `openai` (OpenAI-uyumlu uç; her sağlayıcının modelini sunan proxy'ler dahil) OpenAI, Gemini ve Anthropic fiyat tablolarına, `anthropic` yalnızca Anthropic tablosuna bakar (Gemini/OpenAI adlarına onların fiyatını vermez); `ollama` her zaman 0'dır. OpenAI-uyumlu uçta yerel görünen model adları (`llama*`, `qwen*`, `mistral*`, `deepseek-r1:*`) 0 sayılır. Tabloda olmayan model için sabit varsayılan oran (1 USD / 1M token) uygulanır |
+| Maliyet | `BudgetGuard` her çağrı öncesi kontrol eder. Çağrı başına USD tahmini **model adından** hesaplanır (OpenAI, Gemini ve Anthropic fiyat tabloları); `base_url` ile verilen bir proxy ya da geçit, hangi API biçimini konuşursa konuşsun herhangi bir sağlayıcının modelini sunabilir, bu yüzden `openai` ve `anthropic` istemcileri aynı tabloyu kullanır. **Yalnızca `ollama` istemcisi her zaman 0'dır.** Tabloda olmayan model, adı yerel görünse de (`llama*`, `mistral*`, `qwen*`...) sabit varsayılan oranı (1 USD / 1M token) alır: güvenli yönde fazla tahmindir. Yerel bir vLLM ya da LM Studio için `provider = "ollama"` kullanın (OpenAI-uyumlu uç; adresi `AEGIS_LLM_BASE_URL` ile verin) ya da USD bütçesini yükseltin |
 | Secret | API key yalnızca `AEGIS_LLM_API_KEY` |
 
 Desteklenen sağlayıcılar (adaptör): `openai` (varsayılan, OpenAI-compatible base URL alır),
