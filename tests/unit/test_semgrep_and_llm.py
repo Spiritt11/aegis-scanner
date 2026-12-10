@@ -18,6 +18,7 @@ from aegis.domain.models import Finding, FindingMetadata, Location
 from aegis.enrich.budget import BudgetGuard
 from aegis.enrich.llm import (
     AnthropicClient,
+    OllamaClient,
     OpenAICompatibleClient,
     RequestPacer,
     _parse_retry_after,
@@ -164,7 +165,6 @@ def test_retry_delay_honors_retry_after_and_backoff() -> None:
 def test_estimate_cost_usd_varies_by_model() -> None:
     from aegis.enrich.llm import _estimate_cost_usd
 
-    assert _estimate_cost_usd("llama3.1:8b", 1_000_000) == 0.0
     assert _estimate_cost_usd("gpt-4o-mini", 1_000_000) == 0.30
     assert _estimate_cost_usd("claude-3-5-sonnet-latest", 1_000_000) == 6.00
     # Gemini without an input/output split: upper bound = output rate for all tokens.
@@ -175,6 +175,24 @@ def test_estimate_cost_usd_varies_by_model() -> None:
     assert _estimate_cost_usd("models/gemini-3.1-pro-preview", 1_000_000) == 12.00
     assert _estimate_cost_usd("claude-opus-4-20250514", 1_000_000) == 30.00
     assert _estimate_cost_usd("custom-unknown-model", 1_000_000) == 1.00
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        "llama3.1:8b",
+        "llama-3.3-70b-versatile",
+        "mistral-large-latest",
+        "qwen-max",
+        "deepseek-r1:7b",
+    ],
+)
+def test_a_model_name_that_looks_local_is_not_assumed_to_be_free(model: str) -> None:
+    # Groq, the Mistral API and DashScope serve these names and charge for them: only the Ollama
+    # client is free, so an unknown name gets the default rate (the safe side for the budget).
+    from aegis.enrich.llm import _estimate_cost_usd
+
+    assert _estimate_cost_usd(model, 1_000_000) == 1.00
 
 
 def test_gemini_cost_uses_input_output_split() -> None:
@@ -195,6 +213,105 @@ def test_gemini_cost_uses_input_output_split() -> None:
         "gemini-3.8-flash", 1_000_000, input_tokens=500_000, output_tokens=100_000
     )
     assert thinking == 4.50
+
+
+@pytest.mark.parametrize("client_class", [OpenAICompatibleClient, AnthropicClient])
+@pytest.mark.parametrize(
+    ("model", "expected"),
+    [
+        # `base_url` can point either client at a proxy or gateway serving any vendor's models, so
+        # the price follows the model name for both API shapes (a low guess would delay the budget).
+        ("claude-3-5-sonnet", 6.00),
+        ("claude-opus-4-20250514", 30.00),
+        ("gpt-4o-mini", 0.30),
+        ("gpt-4o", 5.00),
+        ("gemini-3.8-flash", 7.50),
+        ("models/gemini-3.1-pro-preview", 12.00),
+        ("custom-unknown-model", 1.00),
+    ],
+)
+def test_a_paid_client_prices_the_model_name_whatever_its_api_shape(
+    client_class: type[OpenAICompatibleClient | AnthropicClient], model: str, expected: float
+) -> None:
+    assert client_class(model, api_key="k")._cost_usd(1_000_000) == expected
+
+
+@pytest.mark.parametrize(
+    "model", ["gpt-4o", "claude-opus-4-20250514", "gemini-3.1-pro-preview", "my-own-finetune"]
+)
+def test_the_ollama_client_never_costs_anything(model: str) -> None:
+    assert OllamaClient(model)._cost_usd(1_000_000, input_tokens=1, output_tokens=999_999) == 0.0
+
+
+def test_the_anthropic_client_prices_a_gemini_model_behind_a_gateway_at_the_gemini_rate(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def _handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "content": [{"type": "text", "text": "{}"}],
+                "usage": {"input_tokens": 100_000, "output_tokens": 900_000},
+            },
+        )
+
+    _mock_httpx(monkeypatch, _handler)
+    client = AnthropicClient("gemini-3.8-flash", api_key="k", base_url="https://gateway.test/v1")
+    res = asyncio.run(client.complete_json("sys", "usr", {}))
+
+    # No input/output split is passed here: every token is priced at the Flash output rate.
+    assert res.tokens_used == 1_000_000
+    assert res.cost_usd == 7.50
+
+
+def test_an_openai_compatible_client_charges_for_a_local_looking_name_on_a_paid_api(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def _handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"content": "{}"}}],
+                "usage": {"prompt_tokens": 100_000, "completion_tokens": 900_000},
+            },
+        )
+
+    _mock_httpx(monkeypatch, _handler)
+    client = build_llm_client(
+        "openai", "mistral-large-latest", api_key="k", base_url="https://api.mistral.ai/v1"
+    )
+    res = asyncio.run(client.complete_json("sys", "usr", {}))
+
+    assert res.cost_usd == 1.00  # it used to be 0.0, and a USD budget could never fill up
+
+
+def test_ollama_is_always_free_whatever_the_model_is_called(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def _handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"content": "{}"}}],
+                "usage": {"prompt_tokens": 100_000, "completion_tokens": 900_000},
+            },
+        )
+
+    _mock_httpx(monkeypatch, _handler)
+    for model in ("gpt-4o", "claude-opus-4-20250514", "gemini-3.8-flash", "my-own-finetune"):
+        client = build_llm_client("ollama", model)
+        res = asyncio.run(client.complete_json("sys", "usr", {}))
+        assert res.tokens_used == 1_000_000
+        assert res.cost_usd == 0.0, model
+
+
+def test_build_llm_client_returns_the_client_that_matches_the_provider() -> None:
+    assert type(build_llm_client("openai", "gpt-4o-mini", api_key="k")) is OpenAICompatibleClient
+    assert type(build_llm_client("OpenAI", "gemini-3.8-flash", api_key="k")) is (
+        OpenAICompatibleClient
+    )
+    assert type(build_llm_client("anthropic", "claude-3-5-sonnet", api_key="k")) is AnthropicClient
+    assert type(build_llm_client("ollama", "llama3.1")) is OllamaClient
 
 
 def test_openai_compatible_client_passes_token_split_to_cost(

@@ -17,14 +17,30 @@ class Severity(StrEnum):
         """Numeric rank for comparison (higher = more severe)."""
         return _SEVERITY_RANK[self]
 
+    @property
+    def is_severe(self) -> bool:
+        """True for `high` and `critical`: the levels triage may never lower or suppress."""
+        return self.rank >= _SEVERITY_RANK[Severity.HIGH]
 
-_SEVERITY_RANK: dict[Severity, int] = {
-    Severity.INFO: 0,
-    Severity.LOW: 1,
-    Severity.MEDIUM: 2,
-    Severity.HIGH: 3,
-    Severity.CRITICAL: 4,
-}
+
+SEVERITY_ASCENDING: tuple[Severity, ...] = (
+    Severity.INFO,
+    Severity.LOW,
+    Severity.MEDIUM,
+    Severity.HIGH,
+    Severity.CRITICAL,
+)
+"""Every severity from least to most severe: the one place the order is defined."""
+
+_SEVERITY_RANK: dict[Severity, int] = {s: rank for rank, s in enumerate(SEVERITY_ASCENDING)}
+
+SUMMARY_SEVERITIES: tuple[Severity, ...] = tuple(
+    s for s in reversed(SEVERITY_ASCENDING) if s is not Severity.INFO
+)
+"""Severities counted in `ScanSummary.by_severity`, most severe first.
+
+The JSON report schema has no `info` key, so `info` is left out.
+"""
 
 
 class FailOnThreshold(StrEnum):

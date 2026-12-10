@@ -39,7 +39,10 @@ class LLMClient(Protocol):
     ) -> LLMResult: ...
 
 
-# Conservative blended (input/output) USD cost per 1M tokens for budget guardrails.
+# Conservative blended (input/output) USD cost per 1M tokens for budget guardrails. The price
+# follows the model name, whichever adapter sends the call: an endpoint set with `base_url` (a
+# proxy or gateway in either API shape) can serve any vendor's models, and guessing too low would
+# let the budget guard act late. Only the Ollama client is exempt (see `OllamaClient`).
 _MODEL_COST_PER_1M_USD: tuple[tuple[str, float], ...] = (
     ("gpt-4o-mini", 0.30),
     ("gpt-4.1-mini", 0.80),
@@ -93,11 +96,10 @@ def _estimate_cost_usd(
     """Estimate USD cost conservatively for budget guardrails.
 
     Gemini models use separate input/output rates when the split is known (otherwise the
-    output rate as an upper bound); other models use a conservative blended rate.
+    output rate as an upper bound); other models use a conservative blended rate, and a model
+    that is in no table the default rate: a name that looks local or free is not assumed to be.
     """
     lowered = model_id.lower()
-    if "ollama" in lowered or lowered.startswith(("llama", "qwen", "mistral", "deepseek-r1:")):
-        return 0.0
     gemini = _gemini_cost(lowered, total_tokens, input_tokens, output_tokens)
     if gemini is not None:
         return round(gemini, 6)
@@ -283,8 +285,29 @@ async def _post_with_retries(
     raise EnrichmentError(f"LLM API çağrısı başarısız ({err_detail})") from last_exc
 
 
-class OpenAICompatibleClient:
-    """Adapter for OpenAI and OpenAI-compatible endpoints (including Ollama)."""
+class _PricedClient:
+    """What the adapters share: the model id and the estimate of what one call costs."""
+
+    model_id: str
+
+    def _cost_usd(
+        self,
+        total_tokens: int,
+        *,
+        input_tokens: int | None = None,
+        output_tokens: int | None = None,
+    ) -> float:
+        """USD cost of one call, from the model name (`_estimate_cost_usd`)."""
+        return _estimate_cost_usd(
+            self.model_id, total_tokens, input_tokens=input_tokens, output_tokens=output_tokens
+        )
+
+
+class OpenAICompatibleClient(_PricedClient):
+    """Adapter for OpenAI and OpenAI-compatible endpoints (OpenAI, Gemini, proxies, ...).
+
+    Ollama has its own subclass (`OllamaClient`): the one client that never costs anything.
+    """
 
     def __init__(
         self,
@@ -345,16 +368,26 @@ class OpenAICompatibleClient:
         return LLMResult(
             raw_text=content,
             tokens_used=total,
-            cost_usd=_estimate_cost_usd(
-                self.model_id,
-                total,
-                input_tokens=prompt_tokens,
-                output_tokens=completion_tokens,
+            cost_usd=self._cost_usd(
+                total, input_tokens=prompt_tokens, output_tokens=completion_tokens
             ),
         )
 
 
-class AnthropicClient:
+class OllamaClient(OpenAICompatibleClient):
+    """Local Ollama through its OpenAI-compatible endpoint: it runs on the user's machine."""
+
+    def _cost_usd(
+        self,
+        total_tokens: int,
+        *,
+        input_tokens: int | None = None,
+        output_tokens: int | None = None,
+    ) -> float:
+        return 0.0
+
+
+class AnthropicClient(_PricedClient):
     """Adapter for Anthropic Messages API."""
 
     def __init__(
@@ -413,7 +446,7 @@ class AnthropicClient:
         return LLMResult(
             raw_text="\n".join(text_parts),
             tokens_used=tokens,
-            cost_usd=_estimate_cost_usd(self.model_id, tokens),
+            cost_usd=self._cost_usd(tokens),
         )
 
 
@@ -437,7 +470,7 @@ def build_llm_client(
         return AnthropicClient(model_id=model_id, api_key=api_key, base_url=base_url, pacer=pacer)
 
     if prov == "ollama":
-        return OpenAICompatibleClient(
+        return OllamaClient(
             model_id=model_id,
             api_key=api_key,
             base_url=base_url or "http://localhost:11434/v1",

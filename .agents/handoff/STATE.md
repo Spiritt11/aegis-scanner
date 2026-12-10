@@ -1,6 +1,6 @@
 # Şu anki durum
 
-> Son güncelleme: **2026-12-11** (PR #22 `main`'e merge edildi, temizlik yapıldı; sahibinin yeni öncelik sırası D19). Her oturum sonunda baştan güncellenir.
+> Son güncelleme: **2026-12-11** (v0.3.0 öncesi küçük işler `fix/small-tasks-v030` dalında bitti, PR açılacak; sahibinin öncelik sırası D19). Her oturum sonunda baştan güncellenir.
 
 ## Kapsam kararı (güncel: 2026-11-18, D9)
 **Proje devam ediyor; ölçerek ilerleniyor.** Tespit/rapor iyileştirmeleri benchmark skoruyla (`benchmarks/`,
@@ -15,7 +15,9 @@
 `main`'e merge edildi (`b7bf19c`)**. Aynı gün sahibi D-P4/D-P5/D-P6'yı şefe bıraktı; şef karara bağladı (DECISIONS.md D14–D16) ve
 uygulandı: **PR #22 (`feat/owner-decisions`) 2026-12-11'de `main`'e merge edildi (`42da1aa`)** (HISTORY.md 2026-12-09 (2),
 2026-12-10, 2026-12-11). **Bekleyen sahip kararı yok.** Sahibin global `.env`'indeki göreli `AEGIS_STORE_PATH` satırı
-artık yalnızca bir uyarı üretir (D18; NEXT.md madde 0, isteğe bağlı silme).
+artık yalnızca bir uyarı üretir (D18; NEXT.md madde 0, isteğe bağlı silme). **2026-12-11 (2): küçük işler üç paketle yapıldı ve
+`fix/small-tasks-v030` dalında birleştirildi (okunamayan bağlam uyarısı + stderr, eski `.tmp` temizliği, model adına göre maliyet tahmini (yalnızca `ollama` bedava),
+dizin takaslı `index rebuild`, ciddiyet sabitleri; bağımsız inceleme turu 3 de işlendi); PR açılacak, merge sonrası v0.3.0 sürümü (sahibi onayladı; NEXT.md 1a).**
 Sıradaki işler: NEXT.md.
 Oturum adları: **şef** (koordinatör/doğrulayıcı); uygulayıcı gerektiğinde **ajan_1** (ayrı worktree'de alt ajan).
 Bu düzen `.agents/skills/orkestra/` skill'inde yazılı (şef yalnızca kontrol eder; ajanlar Sonnet 5.5 xhigh).
@@ -25,8 +27,10 @@ Bu düzen `.agents/skills/orkestra/` skill'inde yazılı (şef yalnızca kontrol
   `SECURITY.md` PR #17 ile `main`'de. Commit e-postası: GitHub noreply (`git config user.email`); gerçek e-postayı commit'lere
   yazma (eski commit'lerdeki e-posta geçmişte kalır; force-push yapılmadı). PR #16'nın tek commit'i eski e-postayla yazılmıştı;
   sahibi commit'e dokunulmamasını istedi, `main` ile çakışma noreply bir merge commit'iyle çözüldü.
-- **Dal durumu (2026-12-11):** `origin/main` = `42da1aa` (PR #22 merge'ü). Açık kod PR'ı yok. Merge sonrası temizlik yapıldı:
-  ajan worktree'leri, yerel paket dalları ve uzak `feat/owner-decisions` silindi; yerelde ve uzakta yalnızca `main`.
+- **Dal durumu (2026-12-11):** `origin/main` = `dc455c9` (PR #23, handoff; kod PR #22 `42da1aa`). **Açık PR bilgisi: `fix/small-tasks-v030`
+  (üç paketin ve inceleme turu 3'ün `--no-ff` birleşimi + CHANGELOG/handoff commit'leri), PR açılacak, henüz push edilmedi.** PR #22 sonrası temizlik yapıldı:
+  ajan worktree'leri, yerel paket dalları ve uzak `feat/owner-decisions` silindi; yerelde ve uzakta yalnızca `main` (2026-12-11 (2)'de
+  yeni paket dalları ve ajan worktree'leri açıldı, PR merge edilince temizlenecek).
   `.claude/worktrees/` `.gitignore`'da. Etiketler: `v0.1.0`, `v0.2.0` (PR #15–#22 CHANGELOG `[Unreleased]`'da).
 - Yerel `.git/config`'te `core.bare` `false` olmalı (2026-12-09'daki olayda `true` olmuştu, onarıldı; HISTORY.md). Şüphede:
   `git config core.bare`.
@@ -34,9 +38,10 @@ Bu düzen `.agents/skills/orkestra/` skill'inde yazılı (şef yalnızca kontrol
   `gh pr list --state all --limit 5`, `git tag`. Bu dosyadaki bilgi yazıldığı anın görüntüsüdür.
 
 ## Kalite durumu
-- **`main` (`42da1aa`, PR #22 dahil): 921 test, kapsama %96** (`domain/*` %100, `app/*` %90–100); `scripts/lint.sh`
-  (ruff + `mypy --strict` + import-linter 2/2) temiz, dogfood (`aegis scan src --no-llm --fail-on high`) exit 0, testlerden sonra
-  `~/.local/state/aegis` oluşmuyor; PR #22'de CI (Python 3.11–3.15 + dogfood) yeşildi, testler `GIT_DIR` ayarlıyken de geçer. (Eski ölçüm, 2026-12-06: 367 test, kapsama %94.)
+- **`fix/small-tasks-v030` (2026-12-11, yerel ölçüm): 1046 test, kapsama %96** (`domain/*` %100, `app/*` %90–100); `scripts/lint.sh`
+  (ruff + `mypy --strict` + import-linter 2/2) temiz, dogfood (`python -m aegis scan src --no-llm --fail-on high`) exit 0, testlerden sonra
+  `~/.local/state/aegis` oluşmadı. **Bu dal için CI henüz çalışmadı** (push/PR yok). `main` (`42da1aa`, PR #22): 921 test, kapsama %96, CI
+  (Python 3.11–3.15 + dogfood) yeşildi, testler `GIT_DIR` ayarlıyken de geçer. (Eski ölçüm, 2026-12-06: 367 test, kapsama %94.)
 - PR #20'nin ilk CI çalıştırması yalnızca Python 3.11'de kırılmıştı (doğrusal kodda mutlak süre eşiği); süre testleri artık
   ölçeklenme denetimi (`tests/conftest.py::assert_linear_time`).
 - **Qodo planı bitti (sahibi, 2026-12-06): şu an Qodo yok** — PR'lara `qodo-code-review[bot]` incelemesi gelmiyor, `/review`
@@ -74,11 +79,14 @@ Bu düzen `.agents/skills/orkestra/` skill'inde yazılı (şef yalnızca kontrol
 
 ## Açık / yarım işler
 - Düzeltilmeyen kod incelemesi bulguları: NEXT.md **B2** (düzeltilebilir olanlar PR #20 ile `main`'de; onay gerektirenler D-P5/D-P6
-  `feat/owner-decisions` içinde kapandı; kalanlar: maliyet modeli, disk-dolu sınırı, büyük refaktör, tırnaksız secret
-  redaksiyonu ödünleşimi). **Yeniden puanlama sahibi tarafından yeniden ertelendi (2026-12-11, D19): önce işler bitecek.**
-- Bilinen yeni sınırlar (NEXT.md): okunamayan bağlamlı bulgu çoksa toplu uyarı yok; `SIGKILL` sonrası `.<rapor>.<hex>.tmp` artığı kalabilir.
-- **Öncelik (D19, 2026-12-11):** önce kalan işler (online ölçüm vb.), yeniden puanlama en sonda; küçük iyileştirmeler
-  (NEXT.md B-yeni 4–5) "zamanı gelince". Ücretsiz Gemini yetmezse sahibi başka bir API alabilir (sahibine sorulur).
+  `feat/owner-decisions` içinde kapandı; maliyet modeli ve `index rebuild` disk-dolu sınırı ile ciddiyet sabitleri `fix/small-tasks-v030`'da
+  kapandı; kalanlar: büyük refaktör (`run_scan`, `triage_finding`, subprocess kalıbı vb.), tırnaksız secret redaksiyonu ödünleşimi).
+  **Yeniden puanlama sahibi tarafından yeniden ertelendi (2026-12-11, D19): önce işler bitecek.**
+- Bilinen küçük sınırlar (NEXT.md "Bilinen küçük sınırlar"): `<store>` symlink ise `index rebuild` symlink'i değiştirir, eski hedef yetim
+  kalır; `aegis index clear` çöküşten kalan `<store>.rebuild`/`.previous` dizinlerini silmez (sonraki `rebuild` siler); Windows'ta açık sqlite
+  ile dizin taşıma denenmedi.
+- **Öncelik (D19, 2026-12-11):** önce kalan işler (v0.3.0 sürümü, online ölçüm vb.), yeniden puanlama en sonda; küçük iyileştirmeler
+  (eski NEXT.md B-yeni 4–5) 2026-12-11'de yapıldı. Ücretsiz Gemini yetmezse sahibi başka bir API alabilir (sahibine sorulur).
 - Sahibi yeni özellik istemiyor (okul projesi). Yalnızca sahibi isterse hata düzeltme/doküman.
 - Bilinen sınırlamalar: ücretsiz Gemini katmanında 429 → bazı bulgular "Doğrulanamadı" olabilir
   (`triage.jobs=1`, `triage.request_delay_sec` artırılarak azaltılır); Semgrep'in kuralı olmayan mantık

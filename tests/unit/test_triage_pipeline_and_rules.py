@@ -606,6 +606,333 @@ def test_triage_without_the_source_files_makes_no_llm_call(tmp_path: Path) -> No
     assert audit.latest_verified_by_fingerprint() == {}
 
 
+# --- One warning for findings whose source could not be read --------------------------------------
+_UNREADABLE_WARNING = (
+    "{count} bulgunun kaynak kodu okunamadı; bu bulgular doğrulanamadı "
+    "(dosya taşınmış/silinmiş olabilir ya da komut tarama kökünden çalıştırılmamış)."
+)
+
+
+def _unreadable_warnings(warnings: list[str]) -> list[str]:
+    return [w for w in warnings if "kaynak kodu okunamadı" in w]
+
+
+def _triage_in(root: Path, report_path: Path, llm: _FakeLLM) -> Any:
+    root.mkdir(exist_ok=True)
+    return run_triage(
+        AegisConfig(),
+        TriageRequest(report_path=report_path, workspace_root=root),
+        llm_client=llm,
+        store=DecisionStore(root / ".aegis" / "chroma", enabled=False),
+        audit_log=AuditLog(root / ".aegis" / "audit"),
+    )
+
+
+def test_triage_from_the_wrong_directory_adds_one_counted_warning(tmp_path: Path) -> None:
+    report_path = _write_initial_report(tmp_path)
+    llm = _FakeLLM()
+
+    result = _triage_in(tmp_path / "elsewhere", report_path, llm)
+
+    assert llm.prompts == []
+    assert [f.triage.status for f in result.findings] == [TriageStatus.UNVERIFIED] * 2
+    assert result.warnings == [_UNREADABLE_WARNING.format(count=2)]
+
+
+def test_the_warning_counts_only_unreadable_findings_and_leaks_neither_path_nor_code(
+    tmp_path: Path,
+) -> None:
+    report_path = _write_initial_report(tmp_path)  # findings in app/db.py and app/auth.py
+    partial = tmp_path / "partial"
+    (partial / "app").mkdir(parents=True)
+    (partial / "app" / "db.py").write_text("secret_marker = 1\n", encoding="utf-8")
+    llm = _FakeLLM()
+
+    result = _triage_in(partial, report_path, llm)
+
+    status = {f.location.file: f.triage.status for f in result.findings}
+    assert status == {"app/db.py": TriageStatus.TRIAGED, "app/auth.py": TriageStatus.UNVERIFIED}
+    assert len(llm.prompts) == 1  # the finding with a readable source was still triaged
+    assert result.warnings == [_UNREADABLE_WARNING.format(count=1)]
+    # The counted findings are exactly those `triage_finding` answered without a request.
+    assert [f.location.file for f in result.findings if "LLM çağrılmadı" in f.triage.rationale] == [
+        "app/auth.py"
+    ]
+    leaked = ("db.py", "auth.py", "secret_marker", str(partial), str(tmp_path))
+    assert not any(part in warning for warning in result.warnings for part in leaked)
+
+
+def test_no_warning_when_every_source_could_be_read(tmp_path: Path) -> None:
+    result = _triage_in(tmp_path, _write_initial_report(tmp_path), _FakeLLM())
+
+    assert all(f.triage.status is TriageStatus.TRIAGED for f in result.findings)
+    assert result.warnings == []
+
+
+def test_other_warnings_of_the_report_are_kept_next_to_the_unreadable_one(tmp_path: Path) -> None:
+    report_path = _write_initial_report(tmp_path)
+    data = json.loads(report_path.read_text(encoding="utf-8"))
+    data["warnings"] = ["app/legacy.py: dosya 2 MB sınırını aştı, atlandı"]
+    report_path.write_text(json.dumps(data), encoding="utf-8")
+
+    result = _triage_in(tmp_path / "elsewhere", report_path, _FakeLLM())
+
+    assert result.warnings == [
+        "app/legacy.py: dosya 2 MB sınırını aştı, atlandı",
+        _UNREADABLE_WARNING.format(count=2),
+    ]
+
+
+def test_triaging_a_report_again_replaces_the_earlier_unreadable_warning(tmp_path: Path) -> None:
+    # The advice of the warning is "run it from the scan root": the report then still carries the
+    # old count, which must not stay next to (or contradict) the result of the second run.
+    first_pass = _triage_in(tmp_path / "elsewhere", _write_initial_report(tmp_path), _FakeLLM())
+    again = tmp_path / "again.json"
+    again.write_text(render_report(first_pass, ReportFormat.JSON), encoding="utf-8")
+    assert _unreadable_warnings(json.loads(again.read_text(encoding="utf-8"))["warnings"]) != []
+
+    partial = tmp_path / "partial"
+    (partial / "app").mkdir(parents=True)
+    (partial / "app" / "db.py").write_text("x = 1\n", encoding="utf-8")
+    second_pass = _triage_in(partial, again, _FakeLLM())
+    assert second_pass.warnings == [_UNREADABLE_WARNING.format(count=1)]
+
+    again.write_text(render_report(second_pass, ReportFormat.JSON), encoding="utf-8")
+    (tmp_path / "app").mkdir(exist_ok=True)
+    third_pass = _triage_in(tmp_path, again, _FakeLLM())
+
+    assert all(f.triage.status is TriageStatus.TRIAGED for f in third_pass.findings)
+    assert third_pass.warnings == []
+
+
+class _GarbageLLM:
+    """Replies with no triage JSON, so every finding ends `unverified` after a real request."""
+
+    model_id = "fake-garbage"
+
+    def __init__(self) -> None:
+        self.prompts: list[str] = []
+
+    async def complete_json(
+        self, system: str, user: str, schema: dict[str, Any], max_tokens: int = 1500
+    ) -> LLMResult:
+        self.prompts.append(user)
+        return LLMResult(raw_text="not json", tokens_used=10, cost_usd=0.0)
+
+
+def test_findings_that_are_unverified_for_another_reason_are_not_counted_as_unreadable(
+    tmp_path: Path,
+) -> None:
+    llm = _GarbageLLM()
+
+    result = _triage_in(tmp_path, _write_initial_report(tmp_path), llm)
+
+    assert llm.prompts  # the sources were read and sent
+    assert [f.triage.status for f in result.findings] == [TriageStatus.UNVERIFIED] * 2
+    assert result.warnings == []
+
+
+def _close_as_analyst(report: Path, root: Path, fingerprint: str) -> None:
+    """Record an analyst verdict for `fingerprint` and write the report back (like the CLI)."""
+    closed = run_triage(
+        AegisConfig(),
+        TriageRequest(
+            report_path=report,
+            workspace_root=root,
+            fingerprint=fingerprint,
+            verdict=Verdict.FALSE_POSITIVE,
+        ),
+        store=DecisionStore(root / ".aegis" / "chroma", enabled=False),
+        audit_log=AuditLog(root / ".aegis" / "audit"),
+    )
+    report.write_text(render_report(closed, ReportFormat.JSON), encoding="utf-8")
+
+
+def _report_triaged_from_the_wrong_directory_then_closed_by_the_analyst(tmp_path: Path) -> Path:
+    """A report that still carries the old "N unreadable" warning although nothing is unverified."""
+    first_pass = _triage_in(tmp_path / "elsewhere", _write_initial_report(tmp_path), _FakeLLM())
+    report = tmp_path / "closed.json"
+    report.write_text(render_report(first_pass, ReportFormat.JSON), encoding="utf-8")
+    for finding in first_pass.findings:
+        _close_as_analyst(report, tmp_path, finding.fingerprint)
+    stale = json.loads(report.read_text(encoding="utf-8"))["warnings"]
+    assert stale == [_UNREADABLE_WARNING.format(count=2)]  # an override leaves the report's text
+    return report
+
+
+def test_a_stale_unreadable_warning_is_dropped_when_nothing_is_left_to_triage(
+    tmp_path: Path,
+) -> None:
+    report = _report_triaged_from_the_wrong_directory_then_closed_by_the_analyst(tmp_path)
+    llm = _FakeLLM()
+
+    result = _triage_in(tmp_path, report, llm)
+
+    assert llm.prompts == []  # no pending finding: no client, no request
+    assert result.warnings == []
+
+
+def test_cli_triage_with_nothing_left_to_triage_does_not_repeat_a_stale_warning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    report = _report_triaged_from_the_wrong_directory_then_closed_by_the_analyst(tmp_path)
+    (tmp_path / "aegis.toml").write_text("[store]\nenabled = false\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+
+    res = runner.invoke(app, ["triage", str(report), "--output", "out.json"])
+
+    assert res.exit_code == 0
+    assert res.stderr == ""
+    assert json.loads((tmp_path / "out.json").read_text(encoding="utf-8"))["warnings"] == []
+
+
+# A hand-edited report can hold anything under `warnings`; it must not crash the run after the LLM
+# was paid for (the stale-warning replacement and the renderers treat the entries as text).
+@pytest.mark.parametrize(
+    ("raw_warnings", "kept"),
+    [
+        pytest.param([None], [], id="null-entry"),
+        pytest.param([123], [], id="number-entry"),
+        pytest.param([{"a": 1}], [], id="object-entry"),
+        pytest.param(["old note", None, 5, "other note"], ["old note", "other note"], id="mixed"),
+    ],
+)
+def test_non_text_warning_entries_of_a_report_are_dropped_not_a_crash(
+    tmp_path: Path, raw_warnings: list[Any], kept: list[str]
+) -> None:
+    report_path = _write_initial_report(tmp_path)
+    data = json.loads(report_path.read_text(encoding="utf-8"))
+    data["warnings"] = raw_warnings
+    report_path.write_text(json.dumps(data), encoding="utf-8")
+    llm = _FakeLLM()
+
+    result = _triage_in(tmp_path, report_path, llm)
+
+    assert len(llm.prompts) == 2  # the whole report was triaged
+    assert result.warnings == kept
+    for fmt in (ReportFormat.JSON, ReportFormat.MD, ReportFormat.SARIF):
+        assert render_report(result, fmt)
+
+
+@pytest.mark.parametrize(
+    "raw_warnings",
+    [
+        pytest.param("one long warning", id="text"),
+        pytest.param({"a": "b"}, id="object"),
+        pytest.param(5, id="number"),
+        pytest.param(None, id="null"),
+    ],
+)
+def test_a_report_whose_warnings_are_not_a_list_is_refused_before_any_llm_request(
+    tmp_path: Path, raw_warnings: Any
+) -> None:
+    from aegis.domain.errors import ConfigError
+
+    report_path = _write_initial_report(tmp_path)
+    data = json.loads(report_path.read_text(encoding="utf-8"))
+    data["warnings"] = raw_warnings
+    report_path.write_text(json.dumps(data), encoding="utf-8")
+    llm = _FakeLLM()
+
+    with pytest.raises(ConfigError, match="warnings") as excinfo:
+        _triage_in(tmp_path, report_path, llm)
+
+    assert excinfo.value.exit_code == 2
+    assert llm.prompts == []
+    assert not (tmp_path / ".aegis").exists()  # nothing was set up for a run that never started
+
+
+def _invoke_cli_triage(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    cwd: Path,
+    args: list[str],
+    report_warnings: list[str] | None = None,
+) -> tuple[Any, _FakeLLM]:
+    """Run `aegis triage <report built in tmp_path>` from `cwd` with a fake LLM and network on."""
+    report_path = _write_initial_report(tmp_path)
+    if report_warnings:
+        data = json.loads(report_path.read_text(encoding="utf-8"))
+        data["warnings"] = report_warnings
+        report_path.write_text(json.dumps(data), encoding="utf-8")
+    cwd.mkdir(exist_ok=True)
+    (cwd / "aegis.toml").write_text("[store]\nenabled = false\n", encoding="utf-8")
+    monkeypatch.chdir(cwd)
+    monkeypatch.setattr("aegis.config._global_dotenv_path", lambda: tmp_path / "no-global.env")
+    monkeypatch.setenv("AEGIS_ALLOW_NETWORK", "true")
+    llm = _FakeLLM()
+    monkeypatch.setattr("aegis.app.triage_pipeline.build_llm_client", lambda *a, **k: llm)
+    return runner.invoke(app, ["triage", str(report_path), *args]), llm
+
+
+def test_cli_triage_from_the_wrong_directory_explains_it_on_stderr_and_in_the_report(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    elsewhere = tmp_path / "elsewhere"
+
+    res, llm = _invoke_cli_triage(
+        tmp_path, monkeypatch, cwd=elsewhere, args=["--output", "updated.json"]
+    )
+
+    assert res.exit_code == 0
+    assert llm.prompts == []
+    warning = _UNREADABLE_WARNING.format(count=2)
+    written = json.loads((elsewhere / "updated.json").read_text(encoding="utf-8"))
+    assert written["warnings"] == [warning]
+    assert written["summary"]["by_verdict"]["unverified"] == 2
+    assert res.stderr.count(warning) == 1
+    assert res.stderr.strip() == f"Uyarı: {warning}"  # nothing else is repeated
+    assert "kaynak kodu okunamadı" not in res.stdout
+    assert "Triyaj güncellendi: updated.json" in res.stdout
+
+
+def test_cli_triage_with_readable_sources_prints_no_warning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    res, llm = _invoke_cli_triage(tmp_path, monkeypatch, cwd=tmp_path, args=[])
+
+    assert res.exit_code == 0
+    assert len(llm.prompts) == 2
+    assert res.stderr == ""
+    assert "kaynak kodu okunamadı" not in res.stdout
+
+
+def test_cli_triage_does_not_repeat_other_report_warnings_on_stderr(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    res, _ = _invoke_cli_triage(
+        tmp_path,
+        monkeypatch,
+        cwd=tmp_path,
+        args=[],
+        report_warnings=["app/legacy.py: dosya 2 MB sınırını aştı, atlandı"],
+    )
+
+    assert res.exit_code == 0
+    assert res.stderr == ""  # a warning of the report that this run did not produce stays silent
+
+
+def test_cli_analyst_override_does_not_repeat_the_reports_old_unreadable_warning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    report_path = _write_initial_report(tmp_path)
+    data = json.loads(report_path.read_text(encoding="utf-8"))
+    data["warnings"] = [_UNREADABLE_WARNING.format(count=2)]
+    report_path.write_text(json.dumps(data), encoding="utf-8")
+    (tmp_path / "aegis.toml").write_text("[store]\nenabled = false\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+
+    res = runner.invoke(
+        app,
+        ["triage", str(report_path), "--fingerprint", data["findings"][0]["fingerprint"]]
+        + ["--verdict", "false_positive"],
+    )
+
+    assert res.exit_code == 0
+    assert res.stderr == ""
+
+
 class _MemoryCollection:
     """In-memory stand-in for the Chroma collection (id -> metadata)."""
 

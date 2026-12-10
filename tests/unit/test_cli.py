@@ -238,6 +238,16 @@ def test_cli_index_rebuild_with_disabled_store_keeps_index_and_exits_2(
     assert (store_dir / "index.bin").read_bytes() == b"existing index"
 
 
+class _RebuildClient:
+    """Minimal ChromaDB client for `index rebuild`: hands out one scripted collection."""
+
+    def __init__(self, collection: object) -> None:
+        self._collection = collection
+
+    def get_or_create_collection(self, *, name: str) -> object:
+        return self._collection
+
+
 def test_cli_index_rebuild_reports_the_rebuilt_record_count(
     chromadb_installed: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -250,10 +260,9 @@ def test_cli_index_rebuild_reports_the_rebuilt_record_count(
 
     collection = _Collection()
     monkeypatch.setattr(
-        "aegis.persistence.decision_store.DecisionStore._get_collection",
-        lambda self: collection,
+        "aegis.persistence.decision_store._open_client", lambda path: _RebuildClient(collection)
     )
-    config, _, audit_dir = _index_project(tmp_path, monkeypatch)
+    config, store_dir, audit_dir = _index_project(tmp_path, monkeypatch)
 
     res = runner.invoke(
         app, ["index", "rebuild", "--config", str(config), "--audit-dir", str(audit_dir)]
@@ -262,6 +271,8 @@ def test_cli_index_rebuild_reports_the_rebuilt_record_count(
     assert res.exit_code == 0
     assert "1 kayıt" in res.stdout
     assert collection.ids == ["r1:sha256:a"]
+    assert not (store_dir / "index.bin").exists()  # the new directory replaced the old one
+    assert sorted(p.name for p in tmp_path.iterdir() if p.name.startswith("chroma")) == ["chroma"]
 
 
 def test_cli_index_rebuild_without_chromadb_fails_and_keeps_index(
@@ -281,7 +292,7 @@ def test_cli_index_rebuild_without_chromadb_fails_and_keeps_index(
     assert (store_dir / "index.bin").read_bytes() == b"existing index"
 
 
-def test_cli_index_rebuild_write_failure_exits_nonzero(
+def test_cli_index_rebuild_write_failure_exits_nonzero_and_keeps_index(
     chromadb_installed: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     class _BrokenCollection:
@@ -289,10 +300,10 @@ def test_cli_index_rebuild_write_failure_exits_nonzero(
             raise RuntimeError("disk full")
 
     monkeypatch.setattr(
-        "aegis.persistence.decision_store.DecisionStore._get_collection",
-        lambda self: _BrokenCollection(),
+        "aegis.persistence.decision_store._open_client",
+        lambda path: _RebuildClient(_BrokenCollection()),
     )
-    config, _, audit_dir = _index_project(tmp_path, monkeypatch)
+    config, store_dir, audit_dir = _index_project(tmp_path, monkeypatch)
 
     res = runner.invoke(
         app, ["index", "rebuild", "--config", str(config), "--audit-dir", str(audit_dir)]
@@ -300,6 +311,8 @@ def test_cli_index_rebuild_write_failure_exits_nonzero(
 
     assert res.exit_code == 1
     assert "yazımı başarısız" in res.stderr
+    assert (store_dir / "index.bin").read_bytes() == b"existing index"
+    assert sorted(p.name for p in tmp_path.iterdir() if p.name.startswith("chroma")) == ["chroma"]
 
 
 def test_cli_index_clear_with_disabled_store_deletes_nothing(
@@ -607,6 +620,73 @@ def test_cli_scan_uses_configured_report_output_when_flag_omitted(
     expected = tmp_path / "reports" / "aegis.json"
     assert expected.exists()
     assert '"rule_id": "py.sqli"' in expected.read_text(encoding="utf-8")
+
+
+_UNREADABLE_WARNING = (
+    "3 bulgunun kaynak kodu okunamadı; bu bulgular doğrulanamadı "
+    "(dosya taşınmış/silinmiş olabilir ya da komut tarama kökünden çalıştırılmamış)."
+)
+
+
+def _scan_result_with_warnings(warnings: list[str]) -> ScanResult:
+    result = _sample_result()
+    result.warnings = warnings
+    return result
+
+
+@pytest.mark.parametrize("quiet", [False, True], ids=["default", "quiet"])
+def test_cli_scan_json_on_stdout_stays_pure_and_the_unreadable_warning_goes_to_stderr(
+    isolated_config_env: Path, monkeypatch: pytest.MonkeyPatch, quiet: bool
+) -> None:
+    result = _scan_result_with_warnings(["other warning", _UNREADABLE_WARNING])
+    monkeypatch.setattr("aegis.cli.run_scan", lambda cfg, req, **kwargs: result)
+    quiet_flag = ["--quiet"] if quiet else []
+
+    res = runner.invoke(app, ["scan", "src", "--format", "json", *quiet_flag])
+
+    assert res.exit_code == 0
+    assert json.loads(res.stdout)["warnings"] == ["other warning", _UNREADABLE_WARNING]
+    assert res.stderr.count(_UNREADABLE_WARNING) == 1
+    assert res.stderr.strip() == f"Uyarı: {_UNREADABLE_WARNING}"  # the other warning is not echoed
+
+
+def test_cli_scan_stdout_is_exactly_the_rendered_report_whatever_goes_to_stderr(
+    isolated_config_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from aegis.domain.enums import ReportFormat
+    from aegis.reporting import render_report
+
+    result = _scan_result_with_warnings([_UNREADABLE_WARNING])
+    monkeypatch.setattr("aegis.cli.run_scan", lambda cfg, req, **kwargs: result)
+
+    res = runner.invoke(app, ["scan", "src", "--format", "json"])
+
+    assert res.stdout == render_report(result, ReportFormat.JSON) + "\n"
+    assert res.stderr == f"Uyarı: {_UNREADABLE_WARNING}\n"
+
+
+def test_cli_scan_without_the_unreadable_warning_prints_nothing_on_stderr(
+    isolated_config_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = _scan_result_with_warnings(["Semgrep uyarısı: something else"])
+    monkeypatch.setattr("aegis.cli.run_scan", lambda cfg, req, **kwargs: result)
+
+    res = runner.invoke(app, ["scan", "src", "--no-llm", "--format", "json"])
+
+    assert res.exit_code == 0
+    assert res.stderr == ""
+
+
+def test_cli_scan_warns_about_unreadable_sources_even_when_fail_on_fails_the_run(
+    isolated_config_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = _scan_result_with_warnings([_UNREADABLE_WARNING])
+    monkeypatch.setattr("aegis.cli.run_scan", lambda cfg, req, **kwargs: result)
+
+    res = runner.invoke(app, ["scan", "src", "--format", "json", "--fail-on", "high"])
+
+    assert res.exit_code == 1
+    assert res.stderr.count(_UNREADABLE_WARNING) == 1
 
 
 def test_version_is_consistent_across_package_metadata() -> None:

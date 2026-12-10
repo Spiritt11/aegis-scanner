@@ -23,9 +23,9 @@ from aegis.detection import (
     resolve_targets,
 )
 from aegis.domain.enums import (
+    SUMMARY_SEVERITIES,
     FailOnThreshold,
     ScanMode,
-    Severity,
     SeverityAdjustment,
     TriageStatus,
     Verdict,
@@ -78,7 +78,7 @@ def evaluate_fail_on(result: ScanResult, threshold: FailOnThreshold) -> int:
 
 
 def _build_summary(findings: list[Finding]) -> ScanSummary:
-    by_sev = {s.value: 0 for s in (Severity.CRITICAL, Severity.HIGH, Severity.MEDIUM, Severity.LOW)}
+    by_sev = {s.value: 0 for s in SUMMARY_SEVERITIES}
     by_verdict = {
         "true_positive": 0,
         "false_positive": 0,

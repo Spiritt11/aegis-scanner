@@ -15,6 +15,13 @@ from aegis.persistence.audit import recorded_confidence
 
 _log = logging.getLogger(__name__)
 _COLLECTION_NAME = "findings"
+# `rebuild_from_audit` writes the new index into a sibling directory (`<store>.rebuild`) and swaps
+# it in only when it is complete; the old directory waits as `<store>.previous` for the one step
+# in which the swap could still be undone. Both are private, like the state directories of
+# `aegis.app.state` (a layer this one must not import).
+_REBUILD_DIR_SUFFIX = ".rebuild"
+_PREVIOUS_DIR_SUFFIX = ".previous"
+_PRIVATE_DIR_MODE = 0o700
 _SCHEMA_VERSION = "1"
 
 
@@ -140,35 +147,147 @@ def _drop_overwrites_of_analyst_decisions(
             entries.pop(doc_id, None)
 
 
+def _open_client(path: Path) -> Any:
+    """Open the persistent ChromaDB client of the directory `path` (created if missing)."""
+    chromadb = _import_chromadb()
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+        try:
+            from chromadb.config import Settings  # type: ignore[import-not-found]
+
+            return chromadb.PersistentClient(
+                path=str(path), settings=Settings(anonymized_telemetry=False)
+            )
+        except ImportError:
+            return chromadb.PersistentClient(path=str(path))
+    except Exception as exc:
+        raise EnrichmentError(f"ChromaDB açılamadı ({path}): {exc}") from exc
+
+
+def _forget_cached_clients() -> None:
+    """Drop ChromaDB's per-process cache of opened directories.
+
+    It is keyed by path and still points at the files of a directory that was just moved or
+    removed, so a later client for the same path in this process would read and write those.
+    """
+    try:
+        from chromadb.api.client import SharedSystemClient  # type: ignore[import-not-found]
+
+        SharedSystemClient.clear_system_cache()
+    except (ImportError, AttributeError):
+        pass  # no ChromaDB, or a version without the cache: nothing is kept per process
+
+
+def _sibling(path: Path, suffix: str) -> Path:
+    return path.with_name(path.name + suffix)
+
+
+def _remove_leftover(path: Path) -> None:
+    """Remove what a crashed rebuild left at `path`, whatever it is.
+
+    Only a real directory is removed recursively: a symlink (to anything), a file, a FIFO or a
+    socket is unlinked, so the target of a planted symlink is never followed or deleted.
+    """
+    if path.is_symlink() or not path.is_dir():
+        path.unlink(missing_ok=True)
+    else:
+        shutil.rmtree(path)
+
+
+def _recover_interrupted_swap(live: Path, previous: Path) -> None:
+    """Put the old index back when a rebuild died between the two moves of its swap.
+
+    The store is then missing and `previous` holds the only copy of the old index: it must not
+    be deleted as a leftover before the next rebuild has written its replacement.
+    """
+    if live.is_symlink() or live.exists():
+        return
+    if previous.is_dir() and not previous.is_symlink():
+        os.replace(previous, live)
+
+
+def _remove_quietly(path: Path) -> None:
+    """Clean up a temporary directory without failing: a warning, since it only costs disk."""
+    try:
+        _remove_leftover(path)
+    except OSError as exc:
+        _log.warning("Geçici indeks dizini silinemedi (%s): %s", path, exc.strerror or exc)
+
+
+def _write_index(directory: Path, entries: dict[str, tuple[str, dict[str, Any]]]) -> None:
+    """Create the new, private index directory and write every entry into it."""
+    directory.parent.mkdir(parents=True, exist_ok=True)
+    directory.mkdir(mode=_PRIVATE_DIR_MODE)
+    collection = _open_client(directory).get_or_create_collection(name=_COLLECTION_NAME)
+    collection.upsert(
+        ids=list(entries),
+        documents=[document for document, _ in entries.values()],
+        metadatas=[metadata for _, metadata in entries.values()],
+    )
+
+
+def _put_back(live: Path, previous: Path, cause: OSError) -> None:
+    """Undo the first move of a swap. If that fails too, `cause` stays the error that is raised.
+
+    The failed undo is only reported (a note on `cause`, a log line): the old index is then in
+    `previous`, and the next rebuild moves it back (`_recover_interrupted_swap`).
+    """
+    try:
+        os.replace(previous, live)
+    except OSError as exc:
+        note = (
+            f"Eski indeks {previous} dizininde duruyor; geri taşınamadı ({exc.strerror or exc}). "
+            "Sonraki `aegis index rebuild` onu geri taşır."
+        )
+        cause.add_note(note)
+        _log.error(note)
+
+
+def _swap_directories(live: Path, new: Path, previous: Path) -> None:
+    """Put the finished `new` directory where `live` is; undo the first move if the second fails.
+
+    `live` is only renamed to `previous` (and back), never opened or modified: it is deleted
+    after the new directory is in place.
+    """
+    had_live = live.is_symlink() or live.exists()
+    if had_live:
+        os.replace(live, previous)
+    try:
+        os.replace(new, live)
+    except OSError as exc:
+        if had_live:
+            _put_back(live, previous, exc)
+        raise
+    # The rebuild succeeded: a `previous` that cannot be removed only costs disk until the next one.
+    _remove_quietly(previous)
+
+
 class DecisionStore:
     """Persistent local ChromaDB store for past triage decisions."""
 
     def __init__(self, store_path: Path, *, enabled: bool = True) -> None:
         self._path = store_path
         self._enabled = enabled
+        self._client: Any = None
         self._collection: Any = None
+
+    def _get_client(self) -> Any:
+        """Open (once) the persistent ChromaDB client of the store directory."""
+        if self._client is None:
+            self._client = _open_client(self._path)
+        return self._client
 
     def _get_collection(self) -> Any:
         if not self._enabled:
             return None
         if self._collection is not None:
             return self._collection
-        chromadb = _import_chromadb()
+        client = self._get_client()
         try:
-            self._path.mkdir(parents=True, exist_ok=True)
-            try:
-                from chromadb.config import Settings  # type: ignore[import-not-found]
-
-                client = chromadb.PersistentClient(
-                    path=str(self._path),
-                    settings=Settings(anonymized_telemetry=False),
-                )
-            except ImportError:
-                client = chromadb.PersistentClient(path=str(self._path))
             self._collection = client.get_or_create_collection(name=_COLLECTION_NAME)
-            return self._collection
         except Exception as exc:
             raise EnrichmentError(f"ChromaDB açılamadı ({self._path}): {exc}") from exc
+        return self._collection
 
     def query_similar(
         self,
@@ -270,7 +389,9 @@ class DecisionStore:
         """
         if not self._enabled:
             return
+        self._client = None
         self._collection = None
+        _forget_cached_clients()  # it would hand a later client the files deleted below
         if self._path.exists():
             shutil.rmtree(self._path)
 
@@ -298,7 +419,12 @@ class DecisionStore:
 
         The existing index is only replaced when at least one record can be indexed: a disabled
         store, an empty/wrong audit directory or records without a verdict leave it untouched
-        (and return 0) instead of wiping it.
+        (and return 0) instead of wiping it. The new index is written to a sibling directory
+        (`<store>.rebuild`) and swapped in only once that write has fully succeeded, so a failed
+        write (disk full, ChromaDB error) never costs the old index, and the old directory is never
+        opened: a corrupt or incompatible one is simply replaced. A rebuild that died between the
+        two moves of the swap is repaired first (the old index is moved back), then the leftovers
+        of a crashed rebuild (`<store>.rebuild`, `<store>.previous`) are removed.
         """
         if not self._enabled:
             return 0
@@ -306,17 +432,20 @@ class DecisionStore:
         if not entries:
             return 0
 
-        # Check before `clear()` that a new index can be written at all: without ChromaDB the
-        # rebuild must fail with the old index still in place.
-        _import_chromadb()
-        self.clear()
-        collection = self._get_collection()
+        _import_chromadb()  # without ChromaDB the rebuild must fail with nothing touched on disk
+        new_dir = _sibling(self._path, _REBUILD_DIR_SUFFIX)
+        previous_dir = _sibling(self._path, _PREVIOUS_DIR_SUFFIX)
         try:
-            collection.upsert(
-                ids=list(entries),
-                documents=[document for document, _ in entries.values()],
-                metadatas=[metadata for _, metadata in entries.values()],
-            )
+            _recover_interrupted_swap(self._path, previous_dir)
+            _remove_leftover(new_dir)
+            _remove_leftover(previous_dir)
+            _write_index(new_dir, entries)
+            _swap_directories(self._path, new_dir, previous_dir)
         except Exception as exc:
+            _remove_quietly(new_dir)
             raise EnrichmentError(f"ChromaDB yazımı başarısız ({self._path}): {exc}") from exc
+        finally:
+            self._client = None  # both handles point at the directory that was replaced
+            self._collection = None
+            _forget_cached_clients()
         return len(entries)

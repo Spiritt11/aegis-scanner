@@ -804,6 +804,70 @@ def test_missing_source_file_is_unverified_without_an_llm_call_and_never_cached(
     assert any("Önbellekten 1 bulgu" in m for m in progress)  # only auth.py came from the cache
 
 
+_UNREADABLE_WARNING = (
+    "{count} bulgunun kaynak kodu okunamadı; bu bulgular doğrulanamadı "
+    "(dosya taşınmış/silinmiş olabilir ya da komut tarama kökünden çalıştırılmamış)."
+)
+
+
+def test_scan_with_unreadable_sources_adds_one_counted_warning_to_the_report(
+    tmp_path: Path,
+) -> None:
+    root = _setup_sample_workspace(tmp_path)
+    (root / "app" / "db.py").write_text("secret_marker = 1\n", encoding="utf-8")
+    (root / "app" / "auth.py").unlink()
+    llm = _CountingLLM([_tp_reply()])
+
+    result = _scan_online(root, llm)
+
+    assert len(llm.prompts) == 1  # db.py was still triaged
+    assert result.warnings == [_UNREADABLE_WARNING.format(count=1)]
+    assert json.loads(render_report(result, ReportFormat.JSON))["warnings"] == result.warnings
+    markdown = render_report(result, ReportFormat.MD)
+    assert "## Uyarılar" in markdown and "1 bulgunun kaynak kodu okunamadı" in markdown
+    leaked = ("db.py", "auth.py", "secret_marker", str(root))
+    assert not any(part in warning for warning in result.warnings for part in leaked)
+
+
+def test_scan_counts_every_unreadable_source_into_the_same_single_warning(tmp_path: Path) -> None:
+    root = _setup_sample_workspace(tmp_path)
+    (root / "app" / "db.py").unlink()
+    (root / "app" / "auth.py").unlink()
+    (root / "app" / "other.py").write_text("x = 1\n", encoding="utf-8")
+    llm = _CountingLLM([_tp_reply()])
+
+    result = _scan_online(root, llm)
+
+    assert llm.prompts == []
+    assert [f.triage.status for f in result.findings] == [TriageStatus.UNVERIFIED] * 2
+    assert result.warnings == [_UNREADABLE_WARNING.format(count=2)]
+
+
+def test_scan_without_unreadable_sources_adds_no_such_warning(tmp_path: Path) -> None:
+    root = _setup_sample_workspace(tmp_path)
+
+    result = _scan_online(root, _CountingLLM([_tp_reply(), _tp_reply()]))
+
+    assert all(f.triage.status is TriageStatus.TRIAGED for f in result.findings)
+    assert result.warnings == []
+
+
+def test_no_llm_scan_does_not_warn_about_unreadable_sources(tmp_path: Path) -> None:
+    root = _setup_sample_workspace(tmp_path)
+    (root / "app" / "db.py").unlink()  # no triage runs, so nothing reads the source
+    raw = json.loads(_SAMPLE.read_text(encoding="utf-8"))
+
+    result = run_scan(
+        AegisConfig(),
+        ScanRequest(targets=["app"], workspace_root=root, no_llm=True),
+        backend=_FakeSemgrep(raw),
+        scanned_at="2026-11-14T00:00:00Z",
+    )
+
+    assert result.warnings == []
+    assert {f.triage.status for f in result.findings} == {TriageStatus.SKIPPED}
+
+
 def test_false_positive_cached_under_policy_12_is_triaged_again(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

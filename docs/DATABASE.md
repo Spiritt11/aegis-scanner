@@ -115,6 +115,31 @@ Tek koleksiyon + metadata filtreleme (ADR-0002). Çoklu koleksiyon v0.2'ye ertel
 | `metadata.model_id` | string | `gpt-4o-mini` | İzlenebilirlik |
 | `metadata.semgrep_version` | string | `1.60.0` | İzlenebilirlik |
 
+**`aegis index rebuild` ve geçici dizinler:** yeni indeks, store dizininin yanındaki bir kardeş dizine
+(`<store>.rebuild`, 0o700) yazılır; yazım tamamen başarılı olunca iki `os.replace` ile yerine konur: eski
+dizin `<store>.previous` adına alınır, yeni dizin `<store>` olur, `<store>.previous` silinir. Eski dizin
+`rebuild` sırasında **hiç açılmaz**: bozuk ya da uyumsuz bir ChromaDB dizini de onarılır ve eski dizinin
+diskteki tüm dosyaları (silinen koleksiyonların segment dizinleri dahil) değiştirilir, indeks sınırsız
+büyümez. Yeni (canlı) dizin her zaman 0o700 modundadır.
+
+- **Yazım başarısız olursa** (disk dolu, ChromaDB hatası): `<store>.rebuild` silinir, eski dizine dokunulmaz
+  (içeriği bayt bayt aynı kalır) ve `EnrichmentError` ile çıkılır.
+- **İkinci taşıma başarısız olursa**: eski dizin `<store>` adına geri taşınır. Geri taşıma da başarısız
+  olursa (ör. eşzamanlı bir süreç aynı anda boş bir `<store>` açtıysa) asıl hata yükseltilir, geri
+  taşımanın hatası not ve log olarak eklenir: eski indeks bu durumda `<store>.previous` içinde durur.
+- **Süreç iki taşıma arasında öldürülürse** (SIGKILL, elektrik): `<store>` yoktur ve eski indeks yalnızca
+  `<store>.previous` içindedir. Sonraki `rebuild` önce bunu `<store>` adına geri taşır, sonra devam eder;
+  yani o rebuild'in yazımı da başarısız olsa eski indeks yerinde olur. (`<store>.previous` bir symlink ise
+  eski indeks sayılmaz.)
+- Çöküşten kalan `<store>.rebuild` / `<store>.previous` her `rebuild` başında temizlenir: bir dizin
+  silinir; symlink, dosya, FIFO gibi her şey yalnızca `unlink` edilir, symlink hedefi asla silinmez.
+  `aegis index clear` bunları silmez; sonraki `rebuild` siler.
+- **Gereksinim:** `rebuild`, store dizininin **üst dizininde yazma izni** ister (kardeş dizinleri orada
+  yaratır ve yeniden adlandırır).
+- **Bilinen sınır:** kilit dosyası yoktur. Aynı store üzerinde eşzamanlı çalışan iki `rebuild` ya da bir
+  `rebuild` ile bir `scan`/`triage` yazımı birbirini bozabilir (kullanıcı tek süreçle çalıştırmalıdır);
+  en kötü durumda indeks eksik kalır ve `aegis index rebuild` audit log'dan yeniden kurar.
+
 ### 3.2 `repo_id` neden zorunlu
 
 Aynı makinede birden fazla proje taranabilir. `repo_id` olmadan A projesinin kararları
@@ -180,6 +205,7 @@ Tarama → Finding (bellek)
 |---|---|
 | Tarama çöker | Audit log'da o ana kadarki kararlar kalır; Chroma'ya yazılmaz |
 | Chroma silinir | Arama yeteneği kaybolur, geçmiş kararlar audit'te durur; `aegis index rebuild` |
+| `aegis index rebuild` yazarken başarısız olur (disk dolu vb.) | Eski indeks dizini bayt bayt aynı kalır, `<store>.rebuild` silinir; komut hata kodu ile çıkar. İki taşıma arasında süreç ölürse eski indeks `<store>.previous` içinde kalır ve sonraki `rebuild` onu geri taşır (§3.1) |
 | `repo_id` değişir (remote taşındı) | Eski kararlar erişilemez olur; belgelenmiş davranış |
 | Repo başka bir dizine taşınır / kopyalanır | Durum anahtarı yoldan türediği için yeni yolun durumu boş başlar (önbellek bir kez yeniden kurulur) |
 | Şema sürümü artar | Yeni yazımlar yeni sürümle; eski kayıtlar filtrelenir, migrasyon betiği v0.2 |
@@ -209,7 +235,7 @@ Tarama → Finding (bellek)
 - `schema_version` her kayıtta bulunur. Uyumsuz kayıtlar **okunmaz** (filtreyle dışlanır), silinmez.
 - Migrasyon betikleri `migrations/` altında, tek yönlü ve idempotent.
 - ChromaDB kendi iç şemasını yönetir; bizim migrasyonumuz yalnızca `metadata` alanlarına dokunur.
-- Kırıcı değişiklikte: `aegis index rebuild --from-audit` (audit log'dan yeniden inşa).
+- Kırıcı değişiklikte: `aegis index rebuild --from-audit` (audit log'dan yeniden inşa; eski dizin açılmadığı için bozuk ya da uyumsuz indeks de değiştirilir, bkz. §3.1).
 
 ---
 

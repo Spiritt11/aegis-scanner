@@ -73,6 +73,13 @@ gürültü olmasın diye sessizce elenir. Hedeflerden hiç dosya kalmazsa ek ola
 taranmadı" uyarısı yazılır (çıkış kodu değişmez). `--baseline` değeri boş olamaz ve `-` ile
 başlayamaz (git seçeneği sayılırdı; exit 2).
 
+**Rapor dosyası.** `--output` (ve `aegis triage` çıktısı) hedefin yanındaki rastgele adlı bir geçici
+dosyaya (`.<ad>.<16 küçük hex>.tmp`) yazılır ve yerine `rename` edilir. İşlem `SIGKILL` ile ölürse bu
+dosya kalır; aynı hedefe bir sonraki **başarılı** yazma, yalnızca hedefin kendi dizininde (özyinelemesiz),
+adı bu desenle **birebir** eşleşen, **normal dosya** (symlink/dizin değil; symlink izlenmez) ve değişiklik
+zamanı **en az 1 saat önce** olan artıkları siler (eşzamanlı başka bir çalıştırmanın dosyasına dokunulmaz).
+Temizlik en iyi çabadır: bir `OSError` raporun yazılmasını asla bozmaz.
+
 **Bütçe `0` = sınırsız.** `--budget-usd 0` / `--budget-tokens 0` (veya `budget.usd = 0` /
 `budget.tokens = 0`) "harcama yok" demek **değildir**: ilgili sınır hiç uygulanmaz (`BudgetGuard`).
 LLM'e hiç harcama yapmamak için `--no-llm` (veya `--offline`) kullanın.
@@ -134,6 +141,19 @@ Tüm çıktı formatları bu nesneden türetilir. `docs/ARCHITECTURE.md` §5.1 s
 | `triaged` | LLM karar verdi ve şema geçerli | Normal |
 | `skipped` | LLM hiç çalışmadı | `--no-llm`, `--offline`, bütçe öncesi durum |
 | `unverified` | LLM denendi ama doğrulanamadı | Şema ihlali, API hatası, bütçe aşımı; kaynak bağlamı boşsa (dosya yok/okunamıyor) LLM hiç çağrılmaz ve `rationale` "LLM çağrılmadı" der |
+
+Kaynak bağlamı okunamadığı için `unverified` olan bulgular için `scan` ve `triage`, raporun `warnings`
+listesine **tek** bir sabit uyarı ekler: `N bulgunun kaynak kodu okunamadı; bu bulgular doğrulanamadı
+(dosya taşınmış/silinmiş olabilir ya da komut tarama kökünden çalıştırılmamış).` Metin nedeni varsaymaz:
+bağlam, `aegis triage rapor.json`'u taramanın yapıldığı dizinden başka bir yerde çalıştırmaktan, taramadan
+sonra silinen ya da kök dışına çıkan bir dosyadan veya dosya sonunu aşan bir satırdan da boş kalabilir.
+`N` yalnızca sayıdır (dosya yolu ya da kod içermez); `N = 0` ise uyarı yoktur, `--no-llm`/`--offline`
+çıktısı değişmez. Rapor tekrar triyajlanırsa önceki çalıştırmanın bu uyarısı yeni sayıyla değiştirilir;
+triyajlanacak bulgu kalmadıysa silinir. Bu uyarı raporda durur ve ayrıca (başka hiçbir uyarı değil)
+stderr'e `Uyarı: ...` olarak **bir kez** yazılır: `--quiet` ile de, stdout'a hiç dokunmadan
+(`aegis scan --format json` çıktısı bozulmaz; `aegis triage --fingerprint` analist kararı bu satırı
+yazmaz). Elle düzenlenmiş bir raporda `warnings` bir liste değilse `triage` LLM'e hiç gitmeden exit `2` ile
+durur; listedeki metin olmayan öğeler yok sayılır.
 
 `severity` alanı **her zaman Semgrep'in verdiği değerdir**. LLM'in ayarı
 `triage.severity_adjustment` içinde ayrı tutulur ve raporlamada "etkin önem" hesaplanır.
@@ -241,7 +261,7 @@ class LLMClient(Protocol):
 | Doğrulama | `schema` ile pydantic doğrulaması; başarısızsa 1 retry |
 | Timeout | 30 sn; 2 retry (üstel geri çekilme) |
 | Rate limit | `--jobs` semaforu + `triage.request_delay_sec` ile her HTTP isteği (retry'lar dahil) arasında asgari aralık |
-| Maliyet | `BudgetGuard` her çağrı öncesi kontrol eder |
+| Maliyet | `BudgetGuard` her çağrı öncesi kontrol eder. Çağrı başına USD tahmini **model adından** hesaplanır (OpenAI, Gemini ve Anthropic fiyat tabloları); `base_url` ile verilen bir proxy ya da geçit, hangi API biçimini konuşursa konuşsun herhangi bir sağlayıcının modelini sunabilir, bu yüzden `openai` ve `anthropic` istemcileri aynı tabloyu kullanır. **Yalnızca `ollama` istemcisi her zaman 0'dır.** Tabloda olmayan model, adı yerel görünse de (`llama*`, `mistral*`, `qwen*`...) sabit varsayılan oranı (1 USD / 1M token) alır: güvenli yönde fazla tahmindir. Yerel bir vLLM ya da LM Studio için `provider = "ollama"` kullanın (OpenAI-uyumlu uç; adresi `AEGIS_LLM_BASE_URL` ile verin) ya da USD bütçesini yükseltin |
 | Secret | API key yalnızca `AEGIS_LLM_API_KEY` |
 
 Desteklenen sağlayıcılar (adaptör): `openai` (varsayılan, OpenAI-compatible base URL alır),

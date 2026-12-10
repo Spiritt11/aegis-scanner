@@ -573,3 +573,63 @@ PR #1 (`full-review`) yalnızca Qodo'ya tüm kodu inceletmek için açılıp kap
 - Sahibi (D19): yeniden puanlama çok zaman alıyor, önce işler bitecek; NEXT.md B-yeni 4–5 "zamanı gelince"; ücretsiz Gemini
   yetmezse başka API alabilir. Bu oturumda yalnızca handoff güncellendi (STATE, NEXT, DECISIONS D19, bu kayıt); kod değişmedi.
 
+
+### 2026-12-11 (2) — şef + alt ajanlar — v0.3.0 öncesi küçük işler (`fix/small-tasks-v030`; push edilmedi, şef itecek)
+- Sahibinin D19 sırasındaki küçük işler (NEXT.md B-yeni 4–5 ve B2'nin iki maddesi) üç pakette, ayrı worktree'lerde alt ajanlarca
+  yapıldı; entegrasyon ajanı üç dalı `main`'den (`dc455c9`) açılan `fix/small-tasks-v030` içinde `--no-ff` ile birleştirdi
+  (sıra: sabitler, A, B). **Üç birleştirmede de çakışma çıkmadı** (`docs/API.md`, `tests/conftest.py`, `tests/unit/test_cli.py` kendiliğinden
+  birleşti; API.md'de A'nın iki paragrafı ve B'nin tek satırı farklı bölümlerde, conftest'te yalnızca B değişti).
+  - **Sabitler (`refactor/severity-constants`, `f301fc0`; merge `158d37f`):** ciddiyet sırası ve "severe" (high/critical) demeti tek
+    yerde: `domain/enums.py` içinde `SEVERITY_ASCENDING`, `SUMMARY_SEVERITIES`, `Severity.is_severe`; `models.py`, `scan_pipeline.py`,
+    `triage.py` bunları kullanıyor. Kullanıcıya görünmez davranış değişikliği yok; yeni `tests/unit/test_severity_enum.py`. CHANGELOG'a yazılmadı.
+  - **A paketi (`fix/small-app-a`, `b4b410f`'e kadar; merge `dc9e168`):** `dd85a36` öldürülmüş rapor yazımından kalan, 1 saatten eski
+    `.<ad>.<hex>.tmp` dosyaları bir sonraki başarılı yazımda siliniyor (`app/report_output.py`; yalnızca hedefin dizini, özyinelemesiz,
+    birebir ad deseni, normal dosya, symlink izlenmez); `091e422` okunamayan kaynak bağlamı için sayı içeren **tek** rapor uyarısı
+    (`app/triage_batch.py`); `b4b410f` aynı uyarı stderr'de (`cli.py`, `scan` ve `triage`).
+  - **B paketi (`fix/small-b`, `e12e2d9`'a kadar; merge `2ef5c36`):** `b614d0e` maliyet tahmini artık istemcinin gerçek sağlayıcısına göre
+    (Ollama 0; Anthropic istemcisi yalnızca Anthropic fiyatları; OpenAI-uyumlu istemci eskisi gibi); `3e91d34` `index rebuild` yazım
+    başarısız olunca eski indeksi kaybetmiyor; `8b97b7b` ve `e12e2d9` aşağıdaki düzeltme turu.
+- **Düzeltme turları (şefin incelemesi sonrası):**
+  - **A, tur 2 (`b4b410f`):** tur 1'de uyarı yalnızca rapordaydı; `--format json` ya da çıktı dosyası kullanan biri görmüyordu. Aynı tek uyarı
+    artık stderr'e de yazılıyor (`--quiet` altında da, stdout'a dokunmadan; `aegis triage --fingerprint` analist kararı yazmıyor).
+  - **B, tur 2 (`8b97b7b`, `e12e2d9`):** (1) tur 1'in koleksiyon takası (aynı ChromaDB dizininde hazırlık koleksiyonu + yeniden adlandırma; eski
+    koleksiyon silinir) her `rebuild`'de silinen koleksiyonun HNSW segment dizinini diskte yetim bırakıyordu (disk büyüyor) ve bozuk/uyumsuz bir indeksi onaramıyordu (eski dizin
+    açılıyordu); bu yüzden **dizin takasına geçildi**: yeni indeks `<store>.rebuild` kardeş dizinine yazılır, yazım tamamen başarılıysa
+    `os.replace` ile yerine taşınır (eski dizin kısa süre `<store>.previous`; ikinci taşıma başarısızsa geri alınır), yazım ya da taşıma
+    başarısızsa `<store>.rebuild` silinir ve eski indeks dokunulmadan kalır; eski dizin hiç açılmaz; çöküşten kalan `.rebuild`/`.previous`
+    her `rebuild` başında temizlenir (symlink ise yalnızca bağlantı silinir); aynı süreçte taşınan dizin için ChromaDB'nin
+    `SharedSystemClient` önbelleği temizleniyor. (2) OpenAI-uyumlu istemcide (OpenRouter, LiteLLM gibi vekiller her sağlayıcının modelini
+    sunar) tur 1 yalnızca OpenAI + Gemini tablolarına bakıyordu; Claude model adları varsayılan orana (1,00 USD / 1M token) düşüyordu: Claude fiyatı (6,00) **6 kat düşük** tahmin
+    ediliyordu, bütçe koruması geç devreye girerdi. OpenAI-uyumlu istemci artık OpenAI + Gemini + Anthropic tablolarının birleşimine bakıyor.
+  - **Bağımsız inceleme turu (tur 3; `360e7c1`, `1921456`, `5377d06`; merge `5af1dc4`, `2860bb9`):** 1 önemli + 8 küçük bulgu, hepsi düzeltildi.
+    - **Önemli: Anthropic istemcisinin dar fiyat tablosu (`1921456`).** `base_url` ile gösterilen bir vekil/geçit her sağlayıcının modelini
+      sunabilir; `AnthropicClient` yalnızca Anthropic tablosuna baktığı için arkasındaki `gpt-4o` ya da `gemini-3.1-pro` varsayılan oranda
+      (1,00) fiyatlanıyor, bütçe koruması geç devreye giriyordu. B tur 2'nin "OpenAI-uyumlu istemci üç tabloya bakar" düzeltmesi sorunu yarım
+      çözmüştü. Şimdi **tüm ücretli istemciler tek yardımcı ve tek tabloyla model adından fiyatlıyor**; yalnızca `OllamaClient` her zaman 0.
+    - **Küçük — ad sezgisi (`1921456`):** `llama*`, `qwen*`, `mistral*`, `deepseek-r1:*` (ve içinde `ollama` geçen) adlar 0 sayılıyordu; Groq,
+      Mistral API ve DashScope bu adlara ücret kesiyor, USD bütçesi hiç dolmuyordu. Sezgi kalktı; tabloda olmayan ad varsayılan oranı alır.
+      Yerel vLLM / LM Studio için `provider = "ollama"` ya da USD bütçesini yükseltmek gerekir (CHANGELOG'da davranış değişikliği).
+    - **Küçük — bayat uyarı (`360e7c1`):** triyajlanacak bulgu kalmayınca önceki çalıştırmanın "N okunamadı" uyarısı raporda ve stderr'de kalıyordu;
+      `run_triage` erken dönüşte sayıyı 0'a çekip uyarıyı siliyor.
+    - **Küçük — `[null]` warnings (`360e7c1`; bu dalın içinde doğmuş bir gerileme):** elle düzenlenmiş raporda `warnings` içinde metin olmayan
+      öğe (`[null]`) LLM çağrıları ödendikten sonra çöküyordu; artık `warnings` liste değilse `aegis triage` LLM'den önce exit 2 verir,
+      metin olmayan öğeler atılır.
+    - **Küçük — uyarı metni (`360e7c1`):** "Komutu tarama kökünden çalıştırın" tek nedeni varsayıyordu; metin artık "(dosya taşınmış/silinmiş
+      olabilir ya da komut tarama kökünden çalıştırılmamış)" diyor.
+    - **Küçük — kesilen takas (`5377d06`):** iki `os.replace` arasında ölen bir rebuild eski indeksi yalnızca `<store>.previous` içinde bırakıyordu ve
+      sonraki rebuild onu "artık" diye siliyordu; artık sonraki rebuild, `<store>` yoksa `.previous`'ı önce geri taşıyor (symlink ise saymaz).
+    - **Küçük — geri alma hatası (`5377d06`):** ikinci taşıma başarısız olup geri koyma da başarısız olursa asıl hata yükselir, geri almanın hatası
+      not + log olur (eski indeksin yeri yazılır); artık her tür artık (dosya, FIFO, symlink) `unlink` ediliyor.
+    - **Küçük — `clear` önbelleği (`5377d06`):** `DecisionStore.clear()` de ChromaDB'nin `SharedSystemClient` önbelleğini temizliyor.
+    - **Küçük — belgeler (`5377d06`, `360e7c1`):** `docs/DATABASE.md` §3.1 başarısızlık durumlarını tek tek anlatıyor (üst dizinde yazma izni, yeni dizin
+      0o700, kilit yok), `docs/API.md` yeni uyarı metni, maliyet satırı ve `warnings` doğrulaması.
+    - **Bilerek bırakılanlar:** kilit dosyası yok (eşzamanlı `rebuild`/`scan` pencereleri; DATABASE.md §3.1'de yazılı, NEXT.md'de); `has_usable_context`
+      `triage_batch._triage_one` ve `triage_finding`'de iki kez soruluyor (`TriageOutcome` sayacın okuyacağı bir bayrak taşımıyor; yorumla
+      belgelendi); `_PRIVATE_DIR_MODE` iki yerde (`app/state.py` ve `persistence/decision_store.py`; katman kuralı: `persistence` `app`'i import edemez).
+- CHANGELOG `[Unreleased]`: A ve B'nin kullanıcıya görünen değişiklikleri eklendi (Changed: maliyet tahmini, **davranış değişikliği olarak**; Fixed: okunamayan bağlam uyarısı,
+  `aegis triage` `warnings` doğrulaması, eski `.tmp` temizliği, `index rebuild`). Ciddiyet sabitleri iç refaktör olduğu için CHANGELOG'a yazılmadı. `docs/API.md` ve
+  `docs/DATABASE.md` paketlerin kendi commit'lerinde güncellenmişti.
+- Doğrulama (tur 3 birleşiminden ve CHANGELOG düzeltmesinden sonra, `fix/small-tasks-v030` üzerinde, entegrasyon ajanı): `scripts/lint.sh` temiz (ruff format/check,
+  `mypy --strict`, import-linter 2/2); `scripts/test.sh` **1046 test** geçti (921 → 1010 → 1046), kapsama **%96** (`domain/*` %100, `app/*` %90–100);
+  dogfood (`python -m aegis scan src --no-llm --fail-on high`) exit 0; testlerden sonra `~/.local/state/aegis` oluşmadı.
+- **Henüz yapılmadı:** push ve PR (şef); v0.3.0 sürümü (PR merge edildikten sonra; NEXT.md 1a). Yeni bilinen küçük sınırlar NEXT.md'de.
