@@ -502,3 +502,44 @@ PR #1 (`full-review`) yalnızca Qodo'ya tüm kodu inceletmek için açılıp kap
   `~/.local/state/aegis` oluşmadı; dogfood (`aegis scan src --no-llm --fail-on high --quiet`) exit 0.
 - **Henüz yapılmadı:** push ve PR (sahip/şef); yeniden puanlama (sahibi erteledi; şef bu PR'dan sonra çalıştıracak);
   online triage ölçümü `policy-13` altında (NEXT.md).
+
+### 2026-12-10 — şef + alt ajan — bağımsız inceleme düzeltme turu (`feat/owner-decisions`, PR #22; push edilmedi, şef itti)
+- Bağımsız incelemenin 2 önemli + 5 küçük bulgusu (hepsini şef karara bağladı) düzeltildi; tek tek commit grupları:
+  1. **Önemli — kök takma adı repo kurallarını atlatıyordu** (`config.py::written_inside`, eski adı `lexically_inside`). Kök
+     fiziksel çalışma dizinidir (`Path.cwd().resolve()`); mantıksal `$PWD`, köke symlink ya da yeniden adlandırılmış bağlama
+     noktası üzerinden yazılan `--config` / `--output` "kullanıcının kendi yolu" sayılıp tüm kısıtlamalar atlanıyordu
+     (`cd alias && aegis scan --config "$PWD/aegis.toml"` ve `report.output = "../../outside/x.md"` kök dışına yazdı; `--output
+     "$PWD/reports/x.md"` + `reports -> ../outside` de). Tek yardımcı iki yerde (`load_config`, `ReportTarget._check`): yol köke
+     göre sözcük olarak içindeyse **ya da** üst dizinlerinden biri köke çözülüyorsa "içinde"; çözülemeyen üst dizin de "içinde"
+     (kapalı tarafa düşer, sonra `resolves_inside` reddeder). 7 yeni test, hepsi eski mantıkta başarısız oldu (5'i kritik: takma
+     adlı `--config`, takma adlı `--output`, symlink'li config, döngü/çözülemeyen yol). `~/.config/aegis/aegis.toml` ve kök
+     dışı yollar güvenilir kalır; alt dizinden `--config ../aegis.toml` kök **dışı** sayılır (kullanıcının açık bayrağı;
+     docs/API.md §5'te yazılı).
+  2. **Önemli — yazılamayan durum dizini LLM harcamasından sonra traceback** (`persistence/audit.py` `append` →
+     `triage_and_record`). `app/state.py::ensure_state_dir` (dizini yarat + gerçek bir geçici dosya yazma denemesi, `OSError` →
+     `ConfigError` exit 2, `XDG_STATE_HOME` önerisi) `triage_and_record` başında (scan ve triage ortak) ve analist kararından
+     önce çalışıyor; ilk LLM isteğinden önce durur (test: LLM çağrısı 0). Çalışma sırasında tek bir `append` `OSError` verirse
+     (disk dolu) `_record_verdict` bir kez uyarır, sonuçlar korunur. Yapılacak bir şey yoksa (önbellekten/`--no-llm`) yazılabilirlik
+     gerekmez. Not: `--audit-dir` yalnızca `audit prune` / `index rebuild` komutlarında var, `scan`/`triage`'da yok; mesaj bu yüzden
+     yalnızca `XDG_STATE_HOME`'u öneriyor.
+  3. **Küçük — FP kanıt kapısı** (`enrich/triage.py`): aralık (`40-45`) görünen bir kod satırını kapsıyorsa sayılır (`_cited_spans`,
+     SKILL 14; `true_positive` kaynak kanıtı için de, eskiden yalnızca uç noktalara bakıyordu); yalnızca boş/yorum satırı
+     (kırpılmış metin `#`, `//`, `/*`, `*` ile başlar) alıntılayan kanıt sayılmaz (`_cites_visible_code_line`); prompt kural 12 artık
+     `kind` kısıtlamıyor (kapı hiç kısıtlamadı) ve boş/yorum satırının sayılmadığını söylüyor. CHANGELOG/SECURITY/ARCHITECTURE/API
+     metinlerinden "`true_positive` ile aynı kontrol" ve "model cümlesi tek başına `--fail-on` dışına çıkaramaz" kaldırıldı; kodun gerçekte
+     denetlediği yazıldı (alıntılanan görünür kod satırı; satırın bulguyu gerçekten zararsız kıldığı doğrulanmıyor). 12 yeni test eski
+     kodda başarısız. Prompt metni değiştiği için `triage_prompt_version` kendiliğinden değişti; `policy-13` yayımlanmadığı için etiket
+     artırılmadı.
+  4. **Küçük — göreli `store.path`** (`config.py::_require_absolute_store_path`): güvenilir kaynaktan (repo dışı config, `AEGIS_STORE_PATH`,
+     `~/.config/aegis/.env`) gelen göreli değer çalışma dizinine, yani taranan repoya çözülürdü; `ConfigError` exit 2 ("mutlak yol
+     olmalı"). `~` genişletilmiyor (zaten desteklenmiyordu), mesaj bunu söylüyor. Repo `aegis.toml`'unun `store.path`'i hiç ayarlayamaması
+     değişmedi (öncelikli, ayrı mesaj).
+  5. **Küçük — `Path.home()` `RuntimeError`** (`config.py::_global_dotenv_path` artık `Path | None`): ev dizini belirlenemezse global `.env`
+     atlanır.
+  6. **Küçük — durum dizini 0o700** (`app/state.py::_create_dirs`): Aegis'in yarattığı `aegis/`, `repos/`, anahtar dizini, `audit/` 0o700;
+     var olan dizine `chmod` yok; `--audit-dir` gibi durum kökü dışındaki dizin varsayılan modda. `decision_store_for` varsayılan konumu
+     da özel yaratır (hata sessiz, store kendi hatasını raporlar).
+  7. **Küçük — `pytest-asyncio>=0.24`** (`pyproject.toml`; `asyncio_default_fixture_loop_scope` 0.24'ten beri var; yeni bağımlılık değil).
+- Bilerek düzeltilmeyen: `SIGKILL` sonrası kalan `.<ad>.<hex>.tmp` rapor dosyası (NEXT.md'ye bir satır).
+- Doğrulama (son düzenlemeden sonra): `scripts/lint.sh` temiz (ruff format/check, `mypy --strict`, import-linter 2/2); `scripts/test.sh`
+  **913 test** geçti (863 → 913), kapsama **%96**; testlerden sonra `~/.local/state/aegis` oluşmadı; dogfood exit 0.

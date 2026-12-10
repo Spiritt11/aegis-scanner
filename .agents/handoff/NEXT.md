@@ -17,8 +17,9 @@
 4. **Okunamayan bağlam uyarısı:** çok sayıda bulgunun kaynak bağlamı boşsa (ör. `aegis triage report.json` başka dizinden) her biri
    tek tek `unverified` oluyor; toplu bir uyarı ("N bulgunun kaynağı okunamadı; raporu tarama kökünden çalıştırın") kullanıcıya
    daha açık olur. Küçük iş.
-5. **Durum dizini yazılamazsa (`OSError`) ele alınmıyor:** `~/.local/state/aegis` salt okunur / dolu / izinsiz ise `scan`/`triage`
-   `OSError` ile düşebilir. Beklenen: `ConfigError`/uyarı (taramayı kurtarıp önbelleksiz devam etmek ya da exit 2 + net mesaj).
+5. **`SIGKILL` sonrası artık dosya:** rapor yazımı `.<ad>.<hex>.tmp` rastgele adlı kardeş dosyaya yazıp `os.replace` ediyor
+   (`app/report_output.py`); işlem `SIGKILL` ile ölürse bu geçici dosya kalır (normal hata yollarında siliniyor). Küçük; istenirse
+   `aegis` bir sonraki yazımda aynı dizindeki eski `.<ad>.*.tmp` artıklarını silebilir.
 
 ## B0 — Sıradaki (şef önerisi, 2026-11-21; sahibine sorulacak)
 1. ~~`v0.2.0` sürümü~~ — **YAPILDI 2026-11-21**.
