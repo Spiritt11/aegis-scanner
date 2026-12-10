@@ -142,14 +142,18 @@ Tüm çıktı formatları bu nesneden türetilir. `docs/ARCHITECTURE.md` §5.1 s
 | `skipped` | LLM hiç çalışmadı | `--no-llm`, `--offline`, bütçe öncesi durum |
 | `unverified` | LLM denendi ama doğrulanamadı | Şema ihlali, API hatası, bütçe aşımı; kaynak bağlamı boşsa (dosya yok/okunamıyor) LLM hiç çağrılmaz ve `rationale` "LLM çağrılmadı" der |
 
-Kaynak bağlamı okunamadığı için `unverified` olan bulgular (ör. `aegis triage rapor.json`'u taramanın
-yapıldığı dizinden başka bir yerde çalıştırmak) için `scan` ve `triage`, raporun `warnings` listesine
-**tek** bir sabit uyarı ekler: `N bulgunun kaynak kodu okunamadı; bu bulgular doğrulanamadı. Komutu tarama
-kökünden çalıştırın.` (`N` yalnızca sayıdır; dosya yolu ya da kod içermez; `N = 0` ise uyarı yoktur,
-`--no-llm`/`--offline` çıktısı değişmez). Rapor tekrar triyajlanırsa önceki çalıştırmanın bu uyarısı yeni
-sayıyla değiştirilir. Bu uyarı raporda durur ve ayrıca (başka hiçbir uyarı değil) stderr'e `Uyarı: ...`
-olarak **bir kez** yazılır: `--quiet` ile de, stdout'a hiç dokunmadan (`aegis scan --format json` çıktısı
-bozulmaz; `aegis triage --fingerprint` analist kararı bu satırı yazmaz).
+Kaynak bağlamı okunamadığı için `unverified` olan bulgular için `scan` ve `triage`, raporun `warnings`
+listesine **tek** bir sabit uyarı ekler: `N bulgunun kaynak kodu okunamadı; bu bulgular doğrulanamadı
+(dosya taşınmış/silinmiş olabilir ya da komut tarama kökünden çalıştırılmamış).` Metin nedeni varsaymaz:
+bağlam, `aegis triage rapor.json`'u taramanın yapıldığı dizinden başka bir yerde çalıştırmaktan, taramadan
+sonra silinen ya da kök dışına çıkan bir dosyadan veya dosya sonunu aşan bir satırdan da boş kalabilir.
+`N` yalnızca sayıdır (dosya yolu ya da kod içermez); `N = 0` ise uyarı yoktur, `--no-llm`/`--offline`
+çıktısı değişmez. Rapor tekrar triyajlanırsa önceki çalıştırmanın bu uyarısı yeni sayıyla değiştirilir;
+triyajlanacak bulgu kalmadıysa silinir. Bu uyarı raporda durur ve ayrıca (başka hiçbir uyarı değil)
+stderr'e `Uyarı: ...` olarak **bir kez** yazılır: `--quiet` ile de, stdout'a hiç dokunmadan
+(`aegis scan --format json` çıktısı bozulmaz; `aegis triage --fingerprint` analist kararı bu satırı
+yazmaz). Elle düzenlenmiş bir raporda `warnings` bir liste değilse `triage` LLM'e hiç gitmeden exit `2` ile
+durur; listedeki metin olmayan öğeler yok sayılır.
 
 `severity` alanı **her zaman Semgrep'in verdiği değerdir**. LLM'in ayarı
 `triage.severity_adjustment` içinde ayrı tutulur ve raporlamada "etkin önem" hesaplanır.

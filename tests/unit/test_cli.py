@@ -610,8 +610,8 @@ def test_cli_scan_uses_configured_report_output_when_flag_omitted(
 
 
 _UNREADABLE_WARNING = (
-    "3 bulgunun kaynak kodu okunamadı; bu bulgular doğrulanamadı. "
-    "Komutu tarama kökünden çalıştırın."
+    "3 bulgunun kaynak kodu okunamadı; bu bulgular doğrulanamadı "
+    "(dosya taşınmış/silinmiş olabilir ya da komut tarama kökünden çalıştırılmamış)."
 )
 
 

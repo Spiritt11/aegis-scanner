@@ -14,6 +14,7 @@ from aegis.app.triage_batch import (
     TriageRun,
     budget_from_config,
     build_audit_record,
+    note_unreadable_sources,
     triage_and_record,
 )
 from aegis.config import AegisConfig
@@ -46,6 +47,18 @@ class TriageRequest:
     fingerprint: str | None = None
     verdict: Verdict | None = None
     rationale: str = ""
+
+
+def _loaded_warnings(raw: dict[str, Any], report_path: Path) -> list[str]:
+    """The report's warnings; a hand-edited entry that is not text is dropped, not a crash later.
+
+    The list is read before any LLM request, so a bad shape fails here (exit 2) rather than after
+    tokens were spent; the warnings are matched and rendered as text further on.
+    """
+    raw_warnings = raw.get("warnings", [])
+    if not isinstance(raw_warnings, list):
+        raise ConfigError(f"Geçersiz rapor formatı (`warnings` bir liste olmalı): {report_path}")
+    return [w for w in raw_warnings if isinstance(w, str)]
 
 
 def _load_scan_result(report_path: Path) -> ScanResult:
@@ -150,7 +163,7 @@ def _load_scan_result(report_path: Path) -> ScanResult:
                 by_verdict=dict(summary_raw["by_verdict"]),
             ),
             findings=findings,
-            warnings=list(raw.get("warnings", [])),
+            warnings=_loaded_warnings(raw, report_path),
         )
     except (KeyError, TypeError, ValueError) as exc:
         raise ConfigError(f"Geçersiz rapor formatı ({report_path}): {exc}") from exc
@@ -274,6 +287,9 @@ def run_triage(
         if f.triage.status is not TriageStatus.TRIAGED and not f.is_informational()
     ]
     if not pending:
+        note_unreadable_sources(
+            result.warnings, 0
+        )  # nothing is left unverified: drop a stale count
         return _refresh_summary(result)
 
     if not config.security.allow_network and llm_client is None:
