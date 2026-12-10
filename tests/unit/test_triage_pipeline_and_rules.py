@@ -606,6 +606,123 @@ def test_triage_without_the_source_files_makes_no_llm_call(tmp_path: Path) -> No
     assert audit.latest_verified_by_fingerprint() == {}
 
 
+# --- One warning for findings whose source could not be read --------------------------------------
+_UNREADABLE_WARNING = (
+    "{count} bulgunun kaynak kodu okunamadı; bu bulgular doğrulanamadı. "
+    "Komutu tarama kökünden çalıştırın."
+)
+
+
+def _unreadable_warnings(warnings: list[str]) -> list[str]:
+    return [w for w in warnings if "kaynak kodu okunamadı" in w]
+
+
+def _triage_in(root: Path, report_path: Path, llm: _FakeLLM) -> Any:
+    root.mkdir(exist_ok=True)
+    return run_triage(
+        AegisConfig(),
+        TriageRequest(report_path=report_path, workspace_root=root),
+        llm_client=llm,
+        store=DecisionStore(root / ".aegis" / "chroma", enabled=False),
+        audit_log=AuditLog(root / ".aegis" / "audit"),
+    )
+
+
+def test_triage_from_the_wrong_directory_adds_one_counted_warning(tmp_path: Path) -> None:
+    report_path = _write_initial_report(tmp_path)
+    llm = _FakeLLM()
+
+    result = _triage_in(tmp_path / "elsewhere", report_path, llm)
+
+    assert llm.prompts == []
+    assert [f.triage.status for f in result.findings] == [TriageStatus.UNVERIFIED] * 2
+    assert result.warnings == [_UNREADABLE_WARNING.format(count=2)]
+
+
+def test_the_warning_counts_only_unreadable_findings_and_leaks_neither_path_nor_code(
+    tmp_path: Path,
+) -> None:
+    report_path = _write_initial_report(tmp_path)  # findings in app/db.py and app/auth.py
+    partial = tmp_path / "partial"
+    (partial / "app").mkdir(parents=True)
+    (partial / "app" / "db.py").write_text("secret_marker = 1\n", encoding="utf-8")
+    llm = _FakeLLM()
+
+    result = _triage_in(partial, report_path, llm)
+
+    status = {f.location.file: f.triage.status for f in result.findings}
+    assert status == {"app/db.py": TriageStatus.TRIAGED, "app/auth.py": TriageStatus.UNVERIFIED}
+    assert len(llm.prompts) == 1  # the finding with a readable source was still triaged
+    assert result.warnings == [_UNREADABLE_WARNING.format(count=1)]
+    leaked = ("db.py", "auth.py", "secret_marker", str(partial), str(tmp_path))
+    assert not any(part in warning for warning in result.warnings for part in leaked)
+
+
+def test_no_warning_when_every_source_could_be_read(tmp_path: Path) -> None:
+    result = _triage_in(tmp_path, _write_initial_report(tmp_path), _FakeLLM())
+
+    assert all(f.triage.status is TriageStatus.TRIAGED for f in result.findings)
+    assert result.warnings == []
+
+
+def test_other_warnings_of_the_report_are_kept_next_to_the_unreadable_one(tmp_path: Path) -> None:
+    report_path = _write_initial_report(tmp_path)
+    data = json.loads(report_path.read_text(encoding="utf-8"))
+    data["warnings"] = ["app/legacy.py: dosya 2 MB sınırını aştı, atlandı"]
+    report_path.write_text(json.dumps(data), encoding="utf-8")
+
+    result = _triage_in(tmp_path / "elsewhere", report_path, _FakeLLM())
+
+    assert result.warnings == [
+        "app/legacy.py: dosya 2 MB sınırını aştı, atlandı",
+        _UNREADABLE_WARNING.format(count=2),
+    ]
+
+
+def test_triaging_a_report_again_replaces_the_earlier_unreadable_warning(tmp_path: Path) -> None:
+    # The advice of the warning is "run it from the scan root": the report then still carries the
+    # old count, which must not stay next to (or contradict) the result of the second run.
+    first_pass = _triage_in(tmp_path / "elsewhere", _write_initial_report(tmp_path), _FakeLLM())
+    again = tmp_path / "again.json"
+    again.write_text(render_report(first_pass, ReportFormat.JSON), encoding="utf-8")
+    assert _unreadable_warnings(json.loads(again.read_text(encoding="utf-8"))["warnings"]) != []
+
+    partial = tmp_path / "partial"
+    (partial / "app").mkdir(parents=True)
+    (partial / "app" / "db.py").write_text("x = 1\n", encoding="utf-8")
+    second_pass = _triage_in(partial, again, _FakeLLM())
+    assert second_pass.warnings == [_UNREADABLE_WARNING.format(count=1)]
+
+    again.write_text(render_report(second_pass, ReportFormat.JSON), encoding="utf-8")
+    (tmp_path / "app").mkdir(exist_ok=True)
+    third_pass = _triage_in(tmp_path, again, _FakeLLM())
+
+    assert all(f.triage.status is TriageStatus.TRIAGED for f in third_pass.findings)
+    assert third_pass.warnings == []
+
+
+def test_cli_triage_from_the_wrong_directory_writes_the_warning_to_the_report(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    report_path = _write_initial_report(tmp_path)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "aegis.toml").write_text("[store]\nenabled = false\n", encoding="utf-8")
+    monkeypatch.chdir(elsewhere)
+    monkeypatch.setattr("aegis.config._global_dotenv_path", lambda: tmp_path / "no-global.env")
+    monkeypatch.setenv("AEGIS_ALLOW_NETWORK", "true")
+    llm = _FakeLLM()
+    monkeypatch.setattr("aegis.app.triage_pipeline.build_llm_client", lambda *a, **k: llm)
+
+    res = runner.invoke(app, ["triage", str(report_path), "--output", "updated.json"])
+
+    assert res.exit_code == 0
+    assert llm.prompts == []
+    written = json.loads((elsewhere / "updated.json").read_text(encoding="utf-8"))
+    assert written["warnings"] == [_UNREADABLE_WARNING.format(count=2)]
+    assert written["summary"]["by_verdict"]["unverified"] == 2
+
+
 class _MemoryCollection:
     """In-memory stand-in for the Chroma collection (id -> metadata)."""
 

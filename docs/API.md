@@ -142,6 +142,13 @@ Tüm çıktı formatları bu nesneden türetilir. `docs/ARCHITECTURE.md` §5.1 s
 | `skipped` | LLM hiç çalışmadı | `--no-llm`, `--offline`, bütçe öncesi durum |
 | `unverified` | LLM denendi ama doğrulanamadı | Şema ihlali, API hatası, bütçe aşımı; kaynak bağlamı boşsa (dosya yok/okunamıyor) LLM hiç çağrılmaz ve `rationale` "LLM çağrılmadı" der |
 
+Kaynak bağlamı okunamadığı için `unverified` olan bulgular (ör. `aegis triage rapor.json`'u taramanın
+yapıldığı dizinden başka bir yerde çalıştırmak) için `scan` ve `triage`, raporun `warnings` listesine
+**tek** bir sabit uyarı ekler: `N bulgunun kaynak kodu okunamadı; bu bulgular doğrulanamadı. Komutu tarama
+kökünden çalıştırın.` (`N` yalnızca sayıdır; dosya yolu ya da kod içermez; `N = 0` ise uyarı yoktur,
+`--no-llm`/`--offline` çıktısı değişmez). Rapor tekrar triyajlanırsa önceki çalıştırmanın bu uyarısı yeni
+sayıyla değiştirilir. `aegis triage` bu uyarıyı yalnızca yazdığı JSON raporunda gösterir.
+
 `severity` alanı **her zaman Semgrep'in verdiği değerdir**. LLM'in ayarı
 `triage.severity_adjustment` içinde ayrı tutulur ve raporlamada "etkin önem" hesaplanır.
 **LLM asla `high`/`critical` bulguyu düşüremez** (`lower` isteği yok sayılır ve loglanır).
