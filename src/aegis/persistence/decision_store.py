@@ -15,11 +15,13 @@ from aegis.persistence.audit import recorded_confidence
 
 _log = logging.getLogger(__name__)
 _COLLECTION_NAME = "findings"
-# Reserved names `rebuild_from_audit` uses next to the live collection: the new index is written
-# to the staging one and swapped in only when it is complete; the live one waits under the
-# previous name for the few steps in which the swap could still be rolled back.
-_STAGING_COLLECTION_NAME = f"{_COLLECTION_NAME}_rebuild"
-_PREVIOUS_COLLECTION_NAME = f"{_COLLECTION_NAME}_previous"
+# `rebuild_from_audit` writes the new index into a sibling directory (`<store>.rebuild`) and swaps
+# it in only when it is complete; the old directory waits as `<store>.previous` for the one step
+# in which the swap could still be undone. Both are private, like the state directories of
+# `aegis.app.state` (a layer this one must not import).
+_REBUILD_DIR_SUFFIX = ".rebuild"
+_PREVIOUS_DIR_SUFFIX = ".previous"
+_PRIVATE_DIR_MODE = 0o700
 _SCHEMA_VERSION = "1"
 
 
@@ -145,32 +147,86 @@ def _drop_overwrites_of_analyst_decisions(
             entries.pop(doc_id, None)
 
 
-def _discard_collection(client: Any, name: str) -> None:
-    """Delete a temporary collection if it exists; it is only cleanup, so it never raises.
+def _open_client(path: Path) -> Any:
+    """Open the persistent ChromaDB client of the directory `path` (created if missing)."""
+    chromadb = _import_chromadb()
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+        try:
+            from chromadb.config import Settings  # type: ignore[import-not-found]
 
-    A leftover that cannot be removed makes the next `create_collection` of the same name fail,
-    which stops that rebuild before it touches the live index.
+            return chromadb.PersistentClient(
+                path=str(path), settings=Settings(anonymized_telemetry=False)
+            )
+        except ImportError:
+            return chromadb.PersistentClient(path=str(path))
+    except Exception as exc:
+        raise EnrichmentError(f"ChromaDB açılamadı ({path}): {exc}") from exc
+
+
+def _forget_cached_clients() -> None:
+    """Drop ChromaDB's per-process cache of opened directories.
+
+    It is keyed by path and still points at the files of a directory that was just moved or
+    removed, so a later client for the same path in this process would read and write those.
     """
     try:
-        client.delete_collection(name)
-    except Exception as exc:  # absent (the usual case) or not removable: both are non-fatal
-        _log.debug("ChromaDB koleksiyonu %r silinemedi: %s", name, exc)
+        from chromadb.api.client import SharedSystemClient  # type: ignore[import-not-found]
+
+        SharedSystemClient.clear_system_cache()
+    except (ImportError, AttributeError):
+        pass  # no ChromaDB, or a version without the cache: nothing is kept per process
 
 
-def _swap_in(client: Any, staging: Any) -> None:
-    """Make the fully written `staging` collection the live one; roll back if that fails.
+def _sibling(path: Path, suffix: str) -> Path:
+    return path.with_name(path.name + suffix)
 
-    The live collection is renamed out of the way first, so it still exists, complete, until the
-    staging one is under the live name. Only then is the old data deleted.
-    """
-    live = client.get_or_create_collection(name=_COLLECTION_NAME)
-    live.modify(name=_PREVIOUS_COLLECTION_NAME)
+
+def _remove_leftover(path: Path) -> None:
+    """Remove what a crashed rebuild left at `path`; a symlink is unlinked, never followed."""
+    if path.is_symlink() or path.is_file():
+        path.unlink()
+    elif path.is_dir():
+        shutil.rmtree(path)
+
+
+def _remove_quietly(path: Path) -> None:
+    """Clean up a temporary directory without failing: a warning, since it only costs disk."""
     try:
-        staging.modify(name=_COLLECTION_NAME)
-    except Exception:
-        live.modify(name=_COLLECTION_NAME)
+        _remove_leftover(path)
+    except OSError as exc:
+        _log.warning("Geçici indeks dizini silinemedi (%s): %s", path, exc.strerror or exc)
+
+
+def _write_index(directory: Path, entries: dict[str, tuple[str, dict[str, Any]]]) -> None:
+    """Create the new, private index directory and write every entry into it."""
+    directory.parent.mkdir(parents=True, exist_ok=True)
+    directory.mkdir(mode=_PRIVATE_DIR_MODE)
+    collection = _open_client(directory).get_or_create_collection(name=_COLLECTION_NAME)
+    collection.upsert(
+        ids=list(entries),
+        documents=[document for document, _ in entries.values()],
+        metadatas=[metadata for _, metadata in entries.values()],
+    )
+
+
+def _swap_directories(live: Path, new: Path, previous: Path) -> None:
+    """Put the finished `new` directory where `live` is; undo the first move if the second fails.
+
+    `live` is only renamed to `previous` (and back), never opened or modified: it is deleted
+    after the new directory is in place.
+    """
+    had_live = live.is_symlink() or live.exists()
+    if had_live:
+        os.replace(live, previous)
+    try:
+        os.replace(new, live)
+    except OSError:
+        if had_live:
+            os.replace(previous, live)
         raise
-    _discard_collection(client, _PREVIOUS_COLLECTION_NAME)
+    # The rebuild succeeded: a `previous` that cannot be removed only costs disk until the next one.
+    _remove_quietly(previous)
 
 
 class DecisionStore:
@@ -184,24 +240,9 @@ class DecisionStore:
 
     def _get_client(self) -> Any:
         """Open (once) the persistent ChromaDB client of the store directory."""
-        if self._client is not None:
-            return self._client
-        chromadb = _import_chromadb()
-        try:
-            self._path.mkdir(parents=True, exist_ok=True)
-            try:
-                from chromadb.config import Settings  # type: ignore[import-not-found]
-
-                client = chromadb.PersistentClient(
-                    path=str(self._path),
-                    settings=Settings(anonymized_telemetry=False),
-                )
-            except ImportError:
-                client = chromadb.PersistentClient(path=str(self._path))
-        except Exception as exc:
-            raise EnrichmentError(f"ChromaDB açılamadı ({self._path}): {exc}") from exc
-        self._client = client
-        return client
+        if self._client is None:
+            self._client = _open_client(self._path)
+        return self._client
 
     def _get_collection(self) -> Any:
         if not self._enabled:
@@ -344,10 +385,11 @@ class DecisionStore:
 
         The existing index is only replaced when at least one record can be indexed: a disabled
         store, an empty/wrong audit directory or records without a verdict leave it untouched
-        (and return 0) instead of wiping it. The new index is written to a separate collection
-        and swapped in only once that write has fully succeeded, so a failed write (disk full,
-        ChromaDB error) never costs the old index. A staging collection left behind by a crashed
-        rebuild is removed first.
+        (and return 0) instead of wiping it. The new index is written to a sibling directory
+        (`<store>.rebuild`) and swapped in only once that write has fully succeeded, so a failed
+        write (disk full, ChromaDB error) never costs the old index, and the old directory is never
+        opened: a corrupt or incompatible one is simply replaced. Leftovers of a crashed rebuild
+        (`<store>.rebuild`, `<store>.previous`) are removed first.
         """
         if not self._enabled:
             return 0
@@ -355,21 +397,19 @@ class DecisionStore:
         if not entries:
             return 0
 
-        # Without ChromaDB the rebuild must fail with the old index still in place.
-        client = self._get_client()
-        _discard_collection(client, _STAGING_COLLECTION_NAME)
-        _discard_collection(client, _PREVIOUS_COLLECTION_NAME)
+        _import_chromadb()  # without ChromaDB the rebuild must fail with nothing touched on disk
+        new_dir = _sibling(self._path, _REBUILD_DIR_SUFFIX)
+        previous_dir = _sibling(self._path, _PREVIOUS_DIR_SUFFIX)
         try:
-            staging = client.create_collection(name=_STAGING_COLLECTION_NAME)
-            staging.upsert(
-                ids=list(entries),
-                documents=[document for document, _ in entries.values()],
-                metadatas=[metadata for _, metadata in entries.values()],
-            )
-            _swap_in(client, staging)
+            _remove_leftover(new_dir)
+            _remove_leftover(previous_dir)
+            _write_index(new_dir, entries)
+            _swap_directories(self._path, new_dir, previous_dir)
         except Exception as exc:
-            _discard_collection(client, _STAGING_COLLECTION_NAME)
+            _remove_quietly(new_dir)
             raise EnrichmentError(f"ChromaDB yazımı başarısız ({self._path}): {exc}") from exc
         finally:
-            self._collection = None  # a replaced or renamed collection's handle must not be reused
+            self._client = None  # both handles point at the directory that was replaced
+            self._collection = None
+            _forget_cached_clients()
         return len(entries)

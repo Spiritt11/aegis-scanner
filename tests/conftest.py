@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import math
 import os
+import sys
 import time
+import types
 from collections.abc import Callable
 from pathlib import Path
 from typing import TypeVar
@@ -43,6 +45,17 @@ def isolated_user_home(
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("XDG_STATE_HOME", str(home / ".local" / "state"))
     return home
+
+
+@pytest.fixture
+def chromadb_installed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Stand-in for the optional `store` extra (ChromaDB) being importable.
+
+    `DecisionStore.rebuild_from_audit` checks that ChromaDB can be imported before it touches
+    the disk; tests that replace the ChromaDB client with a fake need that check to pass without
+    the extra.
+    """
+    monkeypatch.setitem(sys.modules, "chromadb", types.ModuleType("chromadb"))
 
 
 @pytest.fixture

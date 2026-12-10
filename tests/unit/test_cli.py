@@ -239,30 +239,19 @@ def test_cli_index_rebuild_with_disabled_store_keeps_index_and_exits_2(
 
 
 class _RebuildClient:
-    """Minimal ChromaDB client for `index rebuild`: hands out one scripted staging collection."""
+    """Minimal ChromaDB client for `index rebuild`: hands out one scripted collection."""
 
-    def __init__(self, staging: object) -> None:
-        self._staging = staging
-
-    def delete_collection(self, name: str) -> None:
-        raise ValueError(f"Collection {name} does not exist.")  # nothing left over to remove
-
-    def create_collection(self, *, name: str) -> object:
-        return self._staging
+    def __init__(self, collection: object) -> None:
+        self._collection = collection
 
     def get_or_create_collection(self, *, name: str) -> object:
-        return _SwappableCollection()
-
-
-class _SwappableCollection:
-    def modify(self, *, name: str) -> None:
-        pass
+        return self._collection
 
 
 def test_cli_index_rebuild_reports_the_rebuilt_record_count(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    chromadb_installed: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    class _Collection(_SwappableCollection):
+    class _Collection:
         def __init__(self) -> None:
             self.ids: list[str] = []
 
@@ -271,10 +260,9 @@ def test_cli_index_rebuild_reports_the_rebuilt_record_count(
 
     collection = _Collection()
     monkeypatch.setattr(
-        "aegis.persistence.decision_store.DecisionStore._get_client",
-        lambda self: _RebuildClient(collection),
+        "aegis.persistence.decision_store._open_client", lambda path: _RebuildClient(collection)
     )
-    config, _, audit_dir = _index_project(tmp_path, monkeypatch)
+    config, store_dir, audit_dir = _index_project(tmp_path, monkeypatch)
 
     res = runner.invoke(
         app, ["index", "rebuild", "--config", str(config), "--audit-dir", str(audit_dir)]
@@ -283,6 +271,8 @@ def test_cli_index_rebuild_reports_the_rebuilt_record_count(
     assert res.exit_code == 0
     assert "1 kayıt" in res.stdout
     assert collection.ids == ["r1:sha256:a"]
+    assert not (store_dir / "index.bin").exists()  # the new directory replaced the old one
+    assert sorted(p.name for p in tmp_path.iterdir() if p.name.startswith("chroma")) == ["chroma"]
 
 
 def test_cli_index_rebuild_without_chromadb_fails_and_keeps_index(
@@ -302,16 +292,16 @@ def test_cli_index_rebuild_without_chromadb_fails_and_keeps_index(
     assert (store_dir / "index.bin").read_bytes() == b"existing index"
 
 
-def test_cli_index_rebuild_write_failure_exits_nonzero(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_cli_index_rebuild_write_failure_exits_nonzero_and_keeps_index(
+    chromadb_installed: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     class _BrokenCollection:
         def upsert(self, **_: object) -> None:
             raise RuntimeError("disk full")
 
     monkeypatch.setattr(
-        "aegis.persistence.decision_store.DecisionStore._get_client",
-        lambda self: _RebuildClient(_BrokenCollection()),
+        "aegis.persistence.decision_store._open_client",
+        lambda path: _RebuildClient(_BrokenCollection()),
     )
     config, store_dir, audit_dir = _index_project(tmp_path, monkeypatch)
 
@@ -322,6 +312,7 @@ def test_cli_index_rebuild_write_failure_exits_nonzero(
     assert res.exit_code == 1
     assert "yazımı başarısız" in res.stderr
     assert (store_dir / "index.bin").read_bytes() == b"existing index"
+    assert sorted(p.name for p in tmp_path.iterdir() if p.name.startswith("chroma")) == ["chroma"]
 
 
 def test_cli_index_clear_with_disabled_store_deletes_nothing(
