@@ -573,3 +573,38 @@ PR #1 (`full-review`) yalnızca Qodo'ya tüm kodu inceletmek için açılıp kap
 - Sahibi (D19): yeniden puanlama çok zaman alıyor, önce işler bitecek; NEXT.md B-yeni 4–5 "zamanı gelince"; ücretsiz Gemini
   yetmezse başka API alabilir. Bu oturumda yalnızca handoff güncellendi (STATE, NEXT, DECISIONS D19, bu kayıt); kod değişmedi.
 
+
+### 2026-12-11 (2) — şef + alt ajanlar — v0.3.0 öncesi küçük işler (`fix/small-tasks-v030`; push edilmedi, şef itecek)
+- Sahibinin D19 sırasındaki küçük işler (NEXT.md B-yeni 4–5 ve B2'nin iki maddesi) üç pakette, ayrı worktree'lerde alt ajanlarca
+  yapıldı; entegrasyon ajanı üç dalı `main`'den (`dc455c9`) açılan `fix/small-tasks-v030` içinde `--no-ff` ile birleştirdi
+  (sıra: sabitler, A, B). **Üç birleştirmede de çakışma çıkmadı** (`docs/API.md`, `tests/conftest.py`, `tests/unit/test_cli.py` kendiliğinden
+  birleşti; API.md'de A'nın iki paragrafı ve B'nin tek satırı farklı bölümlerde, conftest'te yalnızca B değişti).
+  - **Sabitler (`refactor/severity-constants`, `f301fc0`; merge `158d37f`):** ciddiyet sırası ve "severe" (high/critical) demeti tek
+    yerde: `domain/enums.py` içinde `SEVERITY_ASCENDING`, `SUMMARY_SEVERITIES`, `Severity.is_severe`; `models.py`, `scan_pipeline.py`,
+    `triage.py` bunları kullanıyor. Kullanıcıya görünmez davranış değişikliği yok; yeni `tests/unit/test_severity_enum.py`. CHANGELOG'a yazılmadı.
+  - **A paketi (`fix/small-app-a`, `b4b410f`'e kadar; merge `dc9e168`):** `dd85a36` öldürülmüş rapor yazımından kalan, 1 saatten eski
+    `.<ad>.<hex>.tmp` dosyaları bir sonraki başarılı yazımda siliniyor (`app/report_output.py`; yalnızca hedefin dizini, özyinelemesiz,
+    birebir ad deseni, normal dosya, symlink izlenmez); `091e422` okunamayan kaynak bağlamı için sayı içeren **tek** rapor uyarısı
+    (`app/triage_batch.py`); `b4b410f` aynı uyarı stderr'de (`cli.py`, `scan` ve `triage`).
+  - **B paketi (`fix/small-b`, `e12e2d9`'a kadar; merge `2ef5c36`):** `b614d0e` maliyet tahmini artık istemcinin gerçek sağlayıcısına göre
+    (Ollama 0; Anthropic istemcisi yalnızca Anthropic fiyatları; OpenAI-uyumlu istemci eskisi gibi); `3e91d34` `index rebuild` yazım
+    başarısız olunca eski indeksi kaybetmiyor; `8b97b7b` ve `e12e2d9` aşağıdaki düzeltme turu.
+- **Düzeltme turları (şefin incelemesi sonrası):**
+  - **A, tur 2 (`b4b410f`):** tur 1'de uyarı yalnızca rapordaydı; `--format json` ya da çıktı dosyası kullanan biri görmüyordu. Aynı tek uyarı
+    artık stderr'e de yazılıyor (`--quiet` altında da, stdout'a dokunmadan; `aegis triage --fingerprint` analist kararı yazmıyor).
+  - **B, tur 2 (`8b97b7b`, `e12e2d9`):** (1) tur 1'in koleksiyon takası (aynı ChromaDB dizininde hazırlık koleksiyonu + yeniden adlandırma; eski
+    koleksiyon silinir) her `rebuild`'de silinen koleksiyonun HNSW segment dizinini diskte yetim bırakıyordu (disk büyüyor) ve bozuk/uyumsuz bir indeksi onaramıyordu (eski dizin
+    açılıyordu); bu yüzden **dizin takasına geçildi**: yeni indeks `<store>.rebuild` kardeş dizinine yazılır, yazım tamamen başarılıysa
+    `os.replace` ile yerine taşınır (eski dizin kısa süre `<store>.previous`; ikinci taşıma başarısızsa geri alınır), yazım ya da taşıma
+    başarısızsa `<store>.rebuild` silinir ve eski indeks dokunulmadan kalır; eski dizin hiç açılmaz; çöküşten kalan `.rebuild`/`.previous`
+    her `rebuild` başında temizlenir (symlink ise yalnızca bağlantı silinir); aynı süreçte taşınan dizin için ChromaDB'nin
+    `SharedSystemClient` önbelleği temizleniyor. (2) OpenAI-uyumlu istemcide (OpenRouter, LiteLLM gibi vekiller her sağlayıcının modelini
+    sunar) tur 1 yalnızca OpenAI + Gemini tablolarına bakıyordu; Claude model adları varsayılan orana (1,00 USD / 1M token) düşüyordu: Claude fiyatı (6,00) **6 kat düşük** tahmin
+    ediliyordu, bütçe koruması geç devreye girerdi. OpenAI-uyumlu istemci artık OpenAI + Gemini + Anthropic tablolarının birleşimine bakıyor.
+- CHANGELOG `[Unreleased]`: A ve B'nin kullanıcıya görünen değişiklikleri eklendi (Changed: maliyet tahmini; Fixed: okunamayan bağlam uyarısı,
+  eski `.tmp` temizliği, `index rebuild`). Ciddiyet sabitleri iç refaktör olduğu için CHANGELOG'a yazılmadı. `docs/API.md` ve
+  `docs/DATABASE.md` paketlerin kendi commit'lerinde güncellenmişti.
+- Doğrulama (son düzenlemeden sonra, `fix/small-tasks-v030` üzerinde, entegrasyon ajanı): `scripts/lint.sh` temiz (ruff format/check,
+  `mypy --strict`, import-linter 2/2); `scripts/test.sh` **1010 test** geçti (921 → 1010), kapsama **%96** (`domain/*` %100, `app/*` %90–100);
+  dogfood (`python -m aegis scan src --no-llm --fail-on high`) exit 0; testlerden sonra `~/.local/state/aegis` oluşmadı.
+- **Henüz yapılmadı:** push ve PR (şef); v0.3.0 sürümü (PR merge edildikten sonra; NEXT.md 1a). Yeni bilinen küçük sınırlar NEXT.md'de.

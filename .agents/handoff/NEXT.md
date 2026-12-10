@@ -11,8 +11,14 @@
    `AEGIS_STORE_PATH=.aegis/chroma` satırı var.** Göreli `store.path` artık hata değil (D18): yok sayılır, varsayılan durum dizini
    kullanılır ve raporun "Uyarılar" bölümüne tek, sabit bir uyarı eklenir (değer yazılmaz); komutlar ve pre-push dogfood'u exit 0.
    Sahibi uyarıyı susturmak isterse bu satırı silebilir ya da mutlak bir yol yazabilir.
-> **Sıra (D19, sahibi 2026-12-11):** önce işler bitirilir; yeniden puanlama en sona kalır. 4–5 "zamanı gelince".
+> **Sıra (D19, sahibi 2026-12-11):** önce işler bitirilir; yeniden puanlama en sona kalır. 4–5 "zamanı gelince" idi, 2026-12-11'de yapıldı.
 1. ~~**Push + PR** (`feat/owner-decisions`)~~ — **YAPILDI 2026-12-11** (PR #22 merge, `42da1aa`; CI yeşil; temizlik yapıldı).
+1a. **v0.3.0 sürümü (bu PR merge edildikten sonra; sahibi onayladı, 2026-12-11).** Önce `fix/small-tasks-v030` PR'ı (şef açar, CI yeşil)
+   `main`'e merge edilir; sonra v0.2.0'daki gibi (HISTORY.md 2026-11-21) bir `release/v0.3.0` dalı: sürüm `pyproject.toml` +
+   `src/aegis/__init__.py::__version__` + rapor varsayılanında 0.3.0 (sürüm tutarlılığı testi var), `CHANGELOG.md` `[Unreleased]` →
+   `[0.3.0] - <tarih>` ve üstte boş `[Unreleased]`, `docs/API.md` örneği, handoff; PR → CI → merge → `git tag -a v0.3.0` + push + GitHub
+   release. `[Unreleased]`'da PR #15–#22 ve bu dalın değişiklikleri birikti; bu sürümde **durum dizini taşıması ve tek seferlik yeniden
+   triyaj** (D-P5/D-P6) kullanıcıya görünen büyük değişiklik, sürüm notunda öne çıksın.
 2. **Yeniden puanlama** (2026-11-30 incelemesinin 59/100'ünü B2 + D14–D16 düzeltmelerinden sonra yeniden ölçmek): **sahibi yeniden
    erteledi (2026-12-11, D19) — çok zaman alıyor; diğer işler bitince, en son.**
 3. **`policy-13` altında online triage yeniden ölçümü** (sıradaki ana iş). Ücretsiz Gemini kotası yetmezse sahibi başka bir API
@@ -20,12 +26,15 @@
    günde ~1 ölçüm, `--jobs 1`; D14): FP kanıt kapısı doğru yanlış alarmları da `uncertain` yapabilir (model zararsız kılan satırı
    göstermezse); `uncertain` sayısı ve `good/` vulpy yanlış alarmları önce/sonra kıyaslanmalı. Tek çalıştırma ±2 madde oynar
    (aşağıda "Küçük işler"), en az 3 çalıştırma. Kural 12 gevşetilecekse yalnızca ölçümle.
-4. **Okunamayan bağlam uyarısı:** çok sayıda bulgunun kaynak bağlamı boşsa (ör. `aegis triage report.json` başka dizinden) her biri
-   tek tek `unverified` oluyor; toplu bir uyarı ("N bulgunun kaynağı okunamadı; raporu tarama kökünden çalıştırın") kullanıcıya
-   daha açık olur. Küçük iş.
-5. **`SIGKILL` sonrası artık dosya:** rapor yazımı `.<ad>.<hex>.tmp` rastgele adlı kardeş dosyaya yazıp `os.replace` ediyor
-   (`app/report_output.py`); işlem `SIGKILL` ile ölürse bu geçici dosya kalır (normal hata yollarında siliniyor). Küçük; istenirse
-   `aegis` bir sonraki yazımda aynı dizindeki eski `.<ad>.*.tmp` artıklarını silebilir.
+4. ~~**Okunamayan bağlam uyarısı**~~ — **YAPILDI 2026-12-11** (`fix/small-tasks-v030`; HISTORY.md 2026-12-11 (2)): sayı içeren **tek** rapor
+   uyarısı ("N bulgunun kaynak kodu okunamadı; ...") ve aynı uyarı stderr'de (`scan`, `triage`).
+5. ~~**`SIGKILL` sonrası artık dosya**~~ — **YAPILDI 2026-12-11** (aynı dal): bir sonraki başarılı rapor yazımı, aynı dizindeki 1 saatten eski
+   `.<ad>.<hex>.tmp` artıklarını siliyor (`app/report_output.py`).
+
+### Bilinen küçük sınırlar (2026-12-11, `fix/small-tasks-v030`; engelleyici değil, ajan bilerek bırakmadı)
+- `<store>` bir symlink ise `index rebuild` symlink'i gerçek bir dizinle değiştirir; eski symlink'in hedefi yetim kalır (silinmez).
+- `aegis index clear` çöküşten kalan `<store>.rebuild` / `<store>.previous` dizinlerini silmez; bir sonraki `index rebuild` siler.
+- Windows'ta açık bir sqlite dosyasıyla dizin taşıma (`os.replace`) denenmedi; testler yalnızca Linux'ta çalıştırıldı.
 
 ## B0 — Sıradaki (şef önerisi, 2026-11-21; sahibine sorulacak)
 1. ~~`v0.2.0` sürümü~~ — **YAPILDI 2026-11-21**.
@@ -59,11 +68,14 @@
   koruma ile sızıntı arasında bilinçli bir ödünleşim (LESSONS #28); ileride daraltılabilir (ör. `.env`/`.properties`/YAML
   bağlamında istisnayı kapatmak). Daraltırken `request.form["password"]` / `get_password()` / `settings.SECRET` gibi okuma
   biçimleri kalmalı (`tests/security/test_redaction_assignments.py::_MUST_STAY`).
-- Maliyet modeli sağlayıcıyı model adından tahmin ediyor (`enrich/llm.py` ~99).
-- `index rebuild`: `clear()` sonrası yazma da başarısız olursa (disk dolu) eski indeks kaybolur; audit'ten yeniden kurulabilir.
+- ~~Maliyet modeli sağlayıcıyı model adından tahmin ediyor (`enrich/llm.py` ~99).~~ — **YAPILDI 2026-12-11** (istemcinin gerçek sağlayıcısına
+  göre: Ollama 0, Anthropic istemcisi yalnızca Anthropic tablosu, OpenAI-uyumlu istemci OpenAI + Gemini + Anthropic).
+- ~~`index rebuild`: `clear()` sonrası yazma da başarısız olursa (disk dolu) eski indeks kaybolur.~~ — **YAPILDI 2026-12-11** (yeni indeks kardeş
+  dizinde kurulup yalnızca başarıda takas ediliyor; bozuk indeks de onarılıyor; disk büyümüyor). Küçük sınırlar: "Bilinen küçük sınırlar" altında.
 - Kod standartları: `run_scan` (128 satır; 189'dan indi) hâlâ uzun, `run_triage` (50; 165'ten indi) tamam; `triage_finding` (~110)
   bölünmeli; tekrar eden sabitler (dil-uzantı tablosu ×2 — `config.SUPPORTED_LANGUAGES` ile `detection.runner`, bir test
-  eşitliği koruyor; ciddiyet sırası ×2, "severe" demeti ×3, subprocess kalıbı ×5, `verdict` sayımı `_build_summary` /
+  eşitliği koruyor; ~~ciddiyet sırası ×2, "severe" demeti ×3~~ — **YAPILDI 2026-12-11** (`domain/enums.py`: `SEVERITY_ASCENDING`,
+  `SUMMARY_SEVERITIES`, `Severity.is_severe`); kalanlar: subprocess kalıbı ×5, `verdict` sayımı `_build_summary` /
   `_recompute_verdict_summary`, `build_llm_client(...)` argümanları scan/triage'da ×2; `.aegis/chroma` ×2 D-P6 ile kalktı);
   `DecisionStore` `enabled` dallanması → `NullDecisionStore` çok biçimliliği.
 
