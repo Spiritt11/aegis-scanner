@@ -266,9 +266,16 @@ def _ignored_dotenv_warning(keys: list[str]) -> str:
     )
 
 
-def _global_dotenv_path() -> Path:
-    """Return user-level global `.env` path (`~/.config/aegis/.env`)."""
-    return Path.home() / ".config" / "aegis" / ".env"
+def _global_dotenv_path() -> Path | None:
+    """The user-level global `.env` path (`~/.config/aegis/.env`); `None` without a home directory.
+
+    `Path.home()` raises `RuntimeError` when neither `$HOME` nor a passwd entry names one (a
+    minimal container, `env -i`); that only means there is no global file to read.
+    """
+    try:
+        return Path.home() / ".config" / "aegis" / ".env"
+    except RuntimeError:
+        return None
 
 
 def _config_file_to_read(config_path: Path | None) -> Path | None:
@@ -282,9 +289,24 @@ def _config_file_to_read(config_path: Path | None) -> Path | None:
     return default_path if default_path.is_symlink() or default_path.exists() else None
 
 
-def lexically_inside(path: Path, root: Path) -> bool:
-    """Whether `path`, as written (symlinks not followed), lies inside `root` (a resolved path)."""
-    return Path(os.path.abspath(root / path)).is_relative_to(root)
+def written_inside(path: Path, root: Path) -> bool:
+    """Whether `path`, as the user wrote it, addresses something under `root` (a resolved path).
+
+    Symlinks *inside* the path are not followed (that is `resolves_inside`'s job), but an alias of
+    the root itself is recognized: `root` is the physical working directory, while the user may
+    write a path through the logical `$PWD`, a symlink to the repository or a renamed mount
+    (`/home` -> `/var/home`). A path counts as inside when it is lexically under `root`, or when
+    one of its parent directories *is* `root`. A parent that cannot be resolved (symlink loop,
+    NUL byte) counts as inside: the caller then applies the strict repository rules, and
+    `resolves_inside` rejects what it cannot resolve (fail closed).
+    """
+    absolute = Path(os.path.abspath(root / path))
+    if absolute.is_relative_to(root):
+        return True
+    try:
+        return any(parent.resolve() == root for parent in absolute.parents)
+    except (OSError, RuntimeError, ValueError):
+        return True
 
 
 def resolves_inside(path: Path, root: Path) -> bool:
@@ -332,6 +354,22 @@ def _require_paths_inside_root(cfg: AegisConfig, root: Path) -> None:
             )
 
 
+def _require_absolute_store_path(cfg: AegisConfig) -> None:
+    """Reject a relative `store.path` that came from the user's own sources (config, environment).
+
+    The repository's own `aegis.toml` cannot set it at all (`_require_paths_inside_root`). A
+    relative path from a trusted source would still be resolved against the working directory,
+    which is the scanned repository, and put the decision store (and what it feeds into the prompt)
+    inside it. `~` is not expanded: write the full path.
+    """
+    configured = cfg.store.path
+    if configured and not Path(configured).is_absolute():
+        raise ConfigError(
+            "`store.path` (ya da `AEGIS_STORE_PATH`) mutlak bir yol olmalı: göreli bir yol "
+            "taranan reponun içine çözülürdü (`~` genişletilmez, tam yolu yazın)."
+        )
+
+
 def _require_config_file_inside_root(config_file: Path, root: Path) -> None:
     """Reject a repository `aegis.toml` that is a symlink to a file outside the repository."""
     if not resolves_inside(config_file, root):
@@ -355,11 +393,13 @@ def load_config(config_path: Path | None = None) -> AegisConfig:
         blocked_keys=_LOCAL_DOTENV_BLOCKED_KEYS,
         blocked_suffixes=_LOCAL_DOTENV_BLOCKED_SUFFIXES,
     )
-    _load_dotenv_if_present(_global_dotenv_path())
+    global_dotenv = _global_dotenv_path()
+    if global_dotenv is not None:
+        _load_dotenv_if_present(global_dotenv)
 
     root = Path.cwd().resolve()
     config_file = _config_file_to_read(config_path)
-    repo_controlled = config_file is not None and lexically_inside(config_file, root)
+    repo_controlled = config_file is not None and written_inside(config_file, root)
     raw_data: dict[str, object] = {}
     if config_file is not None:
         if repo_controlled:
@@ -379,6 +419,7 @@ def load_config(config_path: Path | None = None) -> AegisConfig:
         cfg = cfg.model_copy(update={"confined_root": root})
 
     loaded = _apply_env_overrides(cfg)
+    _require_absolute_store_path(loaded)
     still_unset = [k for k in ignored_local if not os.getenv(k)]
     if still_unset:
         warning = _ignored_dotenv_warning(still_unset)

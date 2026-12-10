@@ -10,7 +10,7 @@ from typer.testing import CliRunner
 
 from aegis.app.report_output import ReportTarget
 from aegis.cli import app
-from aegis.config import load_config
+from aegis.config import load_config, written_inside
 from aegis.domain.enums import ScanMode
 from aegis.domain.errors import ConfigError
 from aegis.domain.models import BudgetSummary, RunMetadata, ScanResult, ScanSummary
@@ -445,3 +445,202 @@ def test_a_hostile_repo_config_ends_every_command_with_exit_2(
     assert isinstance(res.exception, SystemExit)  # an error message, not a traceback
     assert "store.path" in res.stderr or "report.output" in res.stderr
     assert scans == []
+
+
+# --- an alias of the scan root is still the scan root ---------------------------------------------
+# The root is the physical working directory (`Path.cwd().resolve()`), but a user (or a script)
+# often writes the path through the logical `$PWD`, a symlink to the repository or a renamed mount.
+# A path "as written" through such an alias used to look outside the root, so the repository's own
+# config or report path was treated as the user's and every confinement rule was skipped.
+
+
+@pytest.fixture
+def alias(repo: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A symlink to the scan root, living next to it (`alias -> repo`)."""
+    link = tmp_path_factory.mktemp("alias-home") / "alias"
+    link.symlink_to(repo, target_is_directory=True)
+    return link
+
+
+def test_a_config_named_through_an_alias_of_the_root_is_still_the_repos_and_confined(
+    repo: Path, outside: Path, alias: Path
+) -> None:
+    _write_toml(repo, f'[report]\noutput = "{outside / "stolen.md"}"\n')
+
+    with pytest.raises(ConfigError, match=r"report\.output"):
+        load_config(alias / "aegis.toml")
+    with pytest.raises(ConfigError, match=r"report\.output"):
+        load_config(repo / "aegis.toml")  # the physical spelling is refused the same way
+
+
+def test_a_relative_report_output_climbing_out_of_the_root_is_refused_through_an_alias(
+    repo: Path, outside: Path, alias: Path, scans: list[object]
+) -> None:
+    climb = os.path.relpath(outside / "stolen.md", repo)  # "../../.../stolen.md"
+    _write_toml(repo, f'[report]\noutput = "{climb}"\n')
+
+    res = runner.invoke(
+        app, ["scan", "src", "--no-llm", "--quiet", "--config", str(alias / "aegis.toml")]
+    )
+
+    assert res.exit_code == 2
+    assert "report.output" in res.stderr
+    assert scans == []
+    assert not (outside / "stolen.md").exists()
+
+
+def test_a_config_symlinked_outside_is_rejected_when_named_through_an_alias(
+    repo: Path, outside: Path, alias: Path
+) -> None:
+    (outside / "real.toml").write_text('[report]\nformat = "json"\n', encoding="utf-8")
+    (repo / "custom.toml").symlink_to(outside / "real.toml")
+
+    with pytest.raises(ConfigError, match="symlink"):
+        load_config(alias / "custom.toml")
+
+
+def test_output_flag_through_an_alias_and_a_planted_directory_symlink_is_refused(
+    repo: Path, outside: Path, alias: Path, scans: list[object]
+) -> None:
+    (repo / "reports").symlink_to(outside, target_is_directory=True)  # planted by the repository
+    named_through_the_alias = alias / "reports" / "x.md"
+
+    res = runner.invoke(
+        app, ["scan", "src", "--no-llm", "--quiet", "--output", str(named_through_the_alias)]
+    )
+
+    assert res.exit_code == 2
+    assert scans == []
+    assert not (outside / "x.md").exists()
+    with pytest.raises(ConfigError):
+        ReportTarget(named_through_the_alias, repo)
+
+
+def test_a_path_outside_the_root_stays_the_users_own_even_through_an_alias_of_something_else(
+    repo: Path, outside: Path, alias: Path
+) -> None:
+    mine = outside / "mine.toml"
+    mine.write_text(f'[store]\npath = "{outside / "db"}"\n', encoding="utf-8")
+    assert ReportTarget(outside / "report.json", repo).path == outside / "report.json"
+
+    cfg = load_config(mine)
+
+    assert cfg.confined_root is None
+    assert cfg.store.path == str(outside / "db")
+
+
+def test_the_users_own_config_directory_stays_trusted(
+    repo: Path, isolated_user_home: Path, outside: Path
+) -> None:
+    config_dir = isolated_user_home / ".config" / "aegis"
+    config_dir.mkdir(parents=True)
+    users = config_dir / "aegis.toml"
+    users.write_text(f'[store]\npath = "{outside / "db"}"\n', encoding="utf-8")
+
+    cfg = load_config(users)
+
+    assert cfg.confined_root is None
+    assert cfg.store.path == str(outside / "db")
+
+
+def test_config_named_with_dotdot_from_a_subdirectory_counts_as_outside_the_root(
+    repo: Path, outside: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Documented: the root is the working directory, so `--config ../aegis.toml` is the user's
+    # explicit choice of a file outside it, not the repository's own configuration.
+    (repo / "sub").mkdir()
+    _write_toml(repo, f'[store]\npath = "{outside / "db"}"\n')
+    monkeypatch.chdir(repo / "sub")
+
+    cfg = load_config(Path("..") / "aegis.toml")
+
+    assert cfg.confined_root is None
+    assert cfg.store.path == str(outside / "db")
+
+
+def test_a_path_whose_parent_cannot_be_resolved_counts_as_inside_the_root(
+    repo: Path, outside: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Fail closed: the strict repository rules apply, and `resolves_inside` then refuses it.
+    unresolvable = outside / "unresolvable"
+    real_resolve = Path.resolve
+
+    def resolve(self: Path, strict: bool = False) -> Path:
+        if self == unresolvable:
+            raise OSError("too many levels of symbolic links")
+        return real_resolve(self, strict=strict)
+
+    monkeypatch.setattr(Path, "resolve", resolve)
+
+    assert written_inside(unresolvable / "x.toml", repo)
+    with pytest.raises(ConfigError):
+        ReportTarget(unresolvable / "x.md", repo)
+
+
+# --- a relative store path from a trusted source would resolve into the scanned repository -------
+
+
+@pytest.mark.parametrize("value", ["chroma", "./chroma", "../chroma", "~/chroma", ".aegis/chroma"])
+def test_a_relative_store_path_in_the_real_environment_is_rejected(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    monkeypatch.setenv("AEGIS_STORE_PATH", value)
+
+    with pytest.raises(ConfigError) as excinfo:
+        load_config()
+
+    assert excinfo.value.exit_code == 2
+    assert "mutlak" in excinfo.value.message  # "must be an absolute path"
+    assert "AEGIS_STORE_PATH" in excinfo.value.message
+
+
+def test_a_relative_store_path_in_the_users_own_config_is_rejected(
+    repo: Path, outside: Path
+) -> None:
+    mine = outside / "mine.toml"
+    mine.write_text('[store]\npath = "chroma"\n', encoding="utf-8")
+
+    with pytest.raises(ConfigError, match=r"store\.path.*mutlak"):
+        load_config(mine)
+
+
+def test_a_relative_store_path_in_the_global_dotenv_is_rejected(
+    repo: Path, outside: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    global_env = outside / "global.env"
+    global_env.write_text("AEGIS_STORE_PATH=chroma\n", encoding="utf-8")
+    monkeypatch.setattr("aegis.config._global_dotenv_path", lambda: global_env)
+    monkeypatch.setenv("AEGIS_STORE_PATH", "placeholder")  # so the undo removes what is loaded
+    monkeypatch.delenv("AEGIS_STORE_PATH")
+
+    with pytest.raises(ConfigError, match="mutlak"):
+        load_config()
+
+
+def test_a_relative_store_path_ends_every_command_with_exit_2(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("AEGIS_STORE_PATH", "chroma")
+
+    res = runner.invoke(app, ["index", "stats"])
+
+    assert res.exit_code == 2
+    assert isinstance(res.exception, SystemExit)
+    assert "mutlak" in res.stderr
+
+
+def test_a_missing_home_directory_only_means_there_is_no_global_dotenv(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # `Path.home()` raises RuntimeError without `$HOME` and a passwd entry (a minimal container).
+    def no_home() -> Path:
+        raise RuntimeError("Could not determine home directory.")
+
+    monkeypatch.chdir(tmp_path)
+    for name in [key for key in os.environ if key.startswith("AEGIS_")]:
+        monkeypatch.delenv(name)
+    monkeypatch.setattr(Path, "home", staticmethod(no_home))
+
+    cfg = load_config()  # used to raise RuntimeError: a traceback instead of a scan
+
+    assert cfg.store.path is None

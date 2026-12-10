@@ -7,7 +7,7 @@ import secrets
 from dataclasses import dataclass
 from pathlib import Path
 
-from aegis.config import AegisConfig, lexically_inside, resolves_inside
+from aegis.config import AegisConfig, resolves_inside, written_inside
 from aegis.domain.enums import ReportFormat
 from aegis.domain.errors import ConfigError
 
@@ -34,7 +34,7 @@ class ReportTarget:
         self._check()
 
     def _check(self) -> None:
-        if not (self.confined or lexically_inside(self.path, self.root)):
+        if not (self.confined or written_inside(self.path, self.root)):
             return
         if not resolves_inside(self.path, self.root):
             raise ConfigError(
