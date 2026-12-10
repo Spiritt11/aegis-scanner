@@ -8,7 +8,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
-from aegis.app.state import audit_dir_for, decision_store_for
+from aegis.app.state import audit_dir_for, decision_store_for, ensure_state_dir
 from aegis.app.triage_batch import (
     AUDIT_EVENT_ANALYST_OVERRIDE,
     TriageRun,
@@ -217,6 +217,7 @@ def _apply_analyst_override(
     matched = [f for f in result.findings if f.fingerprint == request.fingerprint]
     if not matched:
         raise TargetError(f"Bulgu bulunamadı: {request.fingerprint}")
+    ensure_state_dir(audit_log.audit_dir)  # the decision must be recorded: fail before changing it
 
     safe_rationale = redact(request.rationale or "Analyst manual override")
     for f in matched:
