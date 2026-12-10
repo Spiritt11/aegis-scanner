@@ -6,6 +6,7 @@ import hashlib
 from dataclasses import dataclass, field
 
 from aegis.domain.enums import (
+    SEVERITY_ASCENDING,
     ScanMode,
     Severity,
     SeverityAdjustment,
@@ -104,15 +105,6 @@ class FindingMetadata:
     source: str = "semgrep"
 
 
-_SEVERITY_SEQUENCE: tuple[Severity, ...] = (
-    Severity.INFO,
-    Severity.LOW,
-    Severity.MEDIUM,
-    Severity.HIGH,
-    Severity.CRITICAL,
-)
-
-
 @dataclass
 class Finding:
     """Normalized security finding produced by deterministic detection."""
@@ -151,7 +143,7 @@ class Finding:
         """
         if self.triage.verdict is not Verdict.FALSE_POSITIVE:
             return False
-        if self.severity in (Severity.HIGH, Severity.CRITICAL):
+        if self.severity.is_severe:
             return self.triage.model_id == ANALYST_MODEL_ID
         return True
 
@@ -164,14 +156,14 @@ class Finding:
         if adj is None or adj is SeverityAdjustment.KEEP:
             return self.severity
 
-        idx = _SEVERITY_SEQUENCE.index(self.severity)
+        idx = self.severity.rank
         if adj is SeverityAdjustment.RAISE:
-            return _SEVERITY_SEQUENCE[min(idx + 1, len(_SEVERITY_SEQUENCE) - 1)]
+            return SEVERITY_ASCENDING[min(idx + 1, len(SEVERITY_ASCENDING) - 1)]
 
         # LOWER
-        if self.severity in (Severity.HIGH, Severity.CRITICAL):
+        if self.severity.is_severe:
             return self.severity
-        return _SEVERITY_SEQUENCE[max(idx - 1, 0)]
+        return SEVERITY_ASCENDING[max(idx - 1, 0)]
 
 
 @dataclass(frozen=True)

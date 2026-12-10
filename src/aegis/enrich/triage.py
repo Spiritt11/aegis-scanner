@@ -462,10 +462,6 @@ def triage_prompt_version(lang: str = "en") -> str:
     return "sha256:" + hashlib.sha256(material.encode("utf-8")).hexdigest()[:16]
 
 
-def _is_severe(finding: Finding) -> bool:
-    return finding.severity in (Severity.HIGH, Severity.CRITICAL)
-
-
 def _missing_true_positive_note(finding: Finding) -> str:
     """Why a true_positive was rejected: the most specific reason first; the generic flagged-line
     note only for rules that declare `aegis_exposure` without matching a more specific class."""
@@ -499,7 +495,7 @@ def _gate_note(
             return None
         return _missing_true_positive_note(finding)
     if verdict is Verdict.FALSE_POSITIVE:
-        if _is_severe(finding):
+        if finding.severity.is_severe:
             return _SEVERE_FP_NOTE
         if not _cites_visible_code_line(evidence, code_context, finding.location.file):
             return _NO_FALSE_POSITIVE_EVIDENCE_NOTE
@@ -645,7 +641,7 @@ async def triage_finding(
     assert parsed is not None
     judgement = _apply_gates(parsed, finding, code_context, min_confidence)
     adj = _final_severity_adjustment(
-        parsed.severity_adjustment, judgement.verdict, is_severe=_is_severe(finding)
+        parsed.severity_adjustment, judgement.verdict, is_severe=finding.severity.is_severe
     )
 
     evidence = tuple(Evidence(kind=e.kind, file=e.file, lines=e.lines) for e in parsed.evidence)
