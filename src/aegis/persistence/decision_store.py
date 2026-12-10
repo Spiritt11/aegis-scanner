@@ -15,6 +15,11 @@ from aegis.persistence.audit import recorded_confidence
 
 _log = logging.getLogger(__name__)
 _COLLECTION_NAME = "findings"
+# Reserved names `rebuild_from_audit` uses next to the live collection: the new index is written
+# to the staging one and swapped in only when it is complete; the live one waits under the
+# previous name for the few steps in which the swap could still be rolled back.
+_STAGING_COLLECTION_NAME = f"{_COLLECTION_NAME}_rebuild"
+_PREVIOUS_COLLECTION_NAME = f"{_COLLECTION_NAME}_previous"
 _SCHEMA_VERSION = "1"
 
 
@@ -140,19 +145,47 @@ def _drop_overwrites_of_analyst_decisions(
             entries.pop(doc_id, None)
 
 
+def _discard_collection(client: Any, name: str) -> None:
+    """Delete a temporary collection if it exists; it is only cleanup, so it never raises.
+
+    A leftover that cannot be removed makes the next `create_collection` of the same name fail,
+    which stops that rebuild before it touches the live index.
+    """
+    try:
+        client.delete_collection(name)
+    except Exception as exc:  # absent (the usual case) or not removable: both are non-fatal
+        _log.debug("ChromaDB koleksiyonu %r silinemedi: %s", name, exc)
+
+
+def _swap_in(client: Any, staging: Any) -> None:
+    """Make the fully written `staging` collection the live one; roll back if that fails.
+
+    The live collection is renamed out of the way first, so it still exists, complete, until the
+    staging one is under the live name. Only then is the old data deleted.
+    """
+    live = client.get_or_create_collection(name=_COLLECTION_NAME)
+    live.modify(name=_PREVIOUS_COLLECTION_NAME)
+    try:
+        staging.modify(name=_COLLECTION_NAME)
+    except Exception:
+        live.modify(name=_COLLECTION_NAME)
+        raise
+    _discard_collection(client, _PREVIOUS_COLLECTION_NAME)
+
+
 class DecisionStore:
     """Persistent local ChromaDB store for past triage decisions."""
 
     def __init__(self, store_path: Path, *, enabled: bool = True) -> None:
         self._path = store_path
         self._enabled = enabled
+        self._client: Any = None
         self._collection: Any = None
 
-    def _get_collection(self) -> Any:
-        if not self._enabled:
-            return None
-        if self._collection is not None:
-            return self._collection
+    def _get_client(self) -> Any:
+        """Open (once) the persistent ChromaDB client of the store directory."""
+        if self._client is not None:
+            return self._client
         chromadb = _import_chromadb()
         try:
             self._path.mkdir(parents=True, exist_ok=True)
@@ -165,10 +198,22 @@ class DecisionStore:
                 )
             except ImportError:
                 client = chromadb.PersistentClient(path=str(self._path))
-            self._collection = client.get_or_create_collection(name=_COLLECTION_NAME)
-            return self._collection
         except Exception as exc:
             raise EnrichmentError(f"ChromaDB açılamadı ({self._path}): {exc}") from exc
+        self._client = client
+        return client
+
+    def _get_collection(self) -> Any:
+        if not self._enabled:
+            return None
+        if self._collection is not None:
+            return self._collection
+        client = self._get_client()
+        try:
+            self._collection = client.get_or_create_collection(name=_COLLECTION_NAME)
+        except Exception as exc:
+            raise EnrichmentError(f"ChromaDB açılamadı ({self._path}): {exc}") from exc
+        return self._collection
 
     def query_similar(
         self,
@@ -270,6 +315,7 @@ class DecisionStore:
         """
         if not self._enabled:
             return
+        self._client = None
         self._collection = None
         if self._path.exists():
             shutil.rmtree(self._path)
@@ -298,7 +344,10 @@ class DecisionStore:
 
         The existing index is only replaced when at least one record can be indexed: a disabled
         store, an empty/wrong audit directory or records without a verdict leave it untouched
-        (and return 0) instead of wiping it.
+        (and return 0) instead of wiping it. The new index is written to a separate collection
+        and swapped in only once that write has fully succeeded, so a failed write (disk full,
+        ChromaDB error) never costs the old index. A staging collection left behind by a crashed
+        rebuild is removed first.
         """
         if not self._enabled:
             return 0
@@ -306,17 +355,21 @@ class DecisionStore:
         if not entries:
             return 0
 
-        # Check before `clear()` that a new index can be written at all: without ChromaDB the
-        # rebuild must fail with the old index still in place.
-        _import_chromadb()
-        self.clear()
-        collection = self._get_collection()
+        # Without ChromaDB the rebuild must fail with the old index still in place.
+        client = self._get_client()
+        _discard_collection(client, _STAGING_COLLECTION_NAME)
+        _discard_collection(client, _PREVIOUS_COLLECTION_NAME)
         try:
-            collection.upsert(
+            staging = client.create_collection(name=_STAGING_COLLECTION_NAME)
+            staging.upsert(
                 ids=list(entries),
                 documents=[document for document, _ in entries.values()],
                 metadatas=[metadata for _, metadata in entries.values()],
             )
+            _swap_in(client, staging)
         except Exception as exc:
+            _discard_collection(client, _STAGING_COLLECTION_NAME)
             raise EnrichmentError(f"ChromaDB yazımı başarısız ({self._path}): {exc}") from exc
+        finally:
+            self._collection = None  # a replaced or renamed collection's handle must not be reused
         return len(entries)

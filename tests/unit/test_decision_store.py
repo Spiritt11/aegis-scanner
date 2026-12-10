@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+import types
 from pathlib import Path
 from typing import Any
 
@@ -17,7 +18,12 @@ from aegis.domain.models import (
     Location,
     TriageVerdict,
 )
-from aegis.persistence.decision_store import DecisionStore
+from aegis.persistence.decision_store import (
+    _COLLECTION_NAME,
+    _PREVIOUS_COLLECTION_NAME,
+    _STAGING_COLLECTION_NAME,
+    DecisionStore,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -55,6 +61,84 @@ class _FakeCollection:
         self.last_where = where
         docs = [r["document"] for r in self.records.values()][:n_results]
         return {"documents": [docs]}
+
+
+class _ClientCollection(_FakeCollection):
+    """A collection owned by a `_FakeChromaClient`; `modify(name=...)` renames it like Chroma."""
+
+    def __init__(self, client: _FakeChromaClient, name: str) -> None:
+        super().__init__()
+        self.client = client
+        self.name = name
+
+    def upsert(self, **kwargs: Any) -> None:
+        if self.client.upsert_error is not None:
+            raise self.client.upsert_error
+        super().upsert(**kwargs)
+
+    def modify(self, *, name: str) -> None:
+        self.client.rename(self, name)
+
+
+class _FakeChromaClient:
+    """In-memory `chromadb.PersistentClient`: unique collection names, rename and delete.
+
+    Failures are injected per test: `upsert_error` makes every write fail (a full disk),
+    `failing_renames` makes the next rename *to* each listed name fail once, and `undeletable`
+    names refuse to be deleted. `calls` records which client methods ran.
+    """
+
+    def __init__(self) -> None:
+        self.collections: dict[str, _ClientCollection] = {}
+        self.calls: list[str] = []
+        self.upsert_error: Exception | None = None
+        self.failing_renames: list[str] = []
+        self.undeletable: set[str] = set()
+
+    @property
+    def live(self) -> _ClientCollection:
+        return self.collections[_COLLECTION_NAME]
+
+    def with_live_records(self, *ids: str) -> _ClientCollection:
+        """Create the live collection holding one old record per id."""
+        live = self.get_or_create_collection(name=_COLLECTION_NAME)
+        live.records.update({i: {"document": f"old {i}", "metadata": {}} for i in ids})
+        return live
+
+    def get_or_create_collection(self, *, name: str) -> _ClientCollection:
+        self.calls.append("get_or_create_collection")
+        return self.collections.setdefault(name, _ClientCollection(self, name))
+
+    def create_collection(self, *, name: str) -> _ClientCollection:
+        self.calls.append("create_collection")
+        if name in self.collections:
+            raise RuntimeError(f"Collection {name} already exists")
+        return self.collections.setdefault(name, _ClientCollection(self, name))
+
+    def delete_collection(self, name: str) -> None:
+        self.calls.append("delete_collection")
+        if name in self.undeletable:
+            raise RuntimeError(f"cannot delete {name}")
+        if name not in self.collections:
+            raise ValueError(f"Collection {name} does not exist.")
+        del self.collections[name]
+
+    def rename(self, collection: _ClientCollection, new_name: str) -> None:
+        self.calls.append("rename")
+        if new_name in self.failing_renames:
+            self.failing_renames.remove(new_name)
+            raise RuntimeError("rename failed")
+        if new_name in self.collections:
+            raise RuntimeError("UNIQUE constraint failed: collections.name")
+        del self.collections[collection.name]
+        collection.name = new_name
+        self.collections[new_name] = collection
+
+
+def _store_with_client(tmp_path: Path, client: _FakeChromaClient) -> DecisionStore:
+    store = DecisionStore(tmp_path / "chroma", enabled=True)
+    store._client = client
+    return store
 
 
 def _sample_finding(fp: str = "sha256:1", repo_id: str = "sha256:repoA") -> Finding:
@@ -107,16 +191,13 @@ def test_store_upsert_query_and_no_absolute_paths(
     assert {"repo_id": "sha256:repoA"} in fake_col.last_where["$and"]
 
 
-def test_store_rebuild_from_audit_and_clear(
-    chromadb_installed: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    fake_col = _FakeCollection()
+def test_store_rebuild_from_audit_and_clear(tmp_path: Path) -> None:
+    client = _FakeChromaClient()
     store_dir = tmp_path / "chroma"
     store_dir.mkdir()
     (store_dir / "dummy.bin").write_bytes(b"123")
 
-    store = DecisionStore(store_dir, enabled=True)
-    monkeypatch.setattr(store, "_get_collection", lambda: fake_col)
+    store = _store_with_client(tmp_path, client)
 
     records = [
         {
@@ -132,7 +213,11 @@ def test_store_rebuild_from_audit_and_clear(
     ]
     count = store.rebuild_from_audit(records)
     assert count == 1
-    assert "sha256:repoA:sha256:abc" in fake_col.records
+    assert "sha256:repoA:sha256:abc" in client.live.records
+
+    store.clear()
+    assert not store_dir.exists()
+    assert store._client is None
 
 
 def test_store_raises_enrichment_error_when_chromadb_missing(
@@ -185,23 +270,16 @@ class _FailingCollection(_FakeCollection):
         raise RuntimeError("disk full")
 
 
-def test_upsert_wraps_backend_write_errors(
-    chromadb_installed: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_upsert_wraps_backend_write_errors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     store = DecisionStore(tmp_path / "chroma", enabled=True)
     monkeypatch.setattr(store, "_get_collection", lambda: _FailingCollection())
     with pytest.raises(EnrichmentError, match="yazımı başarısız"):
         store.upsert_findings([_sample_finding()])
-    with pytest.raises(EnrichmentError, match="yazımı başarısız"):
-        store.rebuild_from_audit([{"fingerprint": "sha256:x", "verdict": "true_positive"}])
 
 
-def test_rebuild_keeps_latest_record_and_skips_incomplete(
-    chromadb_installed: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    fake_col = _FakeCollection()
-    store = DecisionStore(tmp_path / "chroma", enabled=True)
-    monkeypatch.setattr(store, "_get_collection", lambda: fake_col)
+def test_rebuild_keeps_latest_record_and_skips_incomplete(tmp_path: Path) -> None:
+    client = _FakeChromaClient()
+    store = _store_with_client(tmp_path, client)
     records = [
         {"fingerprint": "sha256:a", "verdict": "true_positive", "rationale": "old"},
         {"fingerprint": "sha256:a", "verdict": "false_positive", "rationale": "new"},
@@ -209,7 +287,7 @@ def test_rebuild_keeps_latest_record_and_skips_incomplete(
         {"fingerprint": "sha256:b", "verdict": None},
     ]
     assert store.rebuild_from_audit(records) == 1
-    assert fake_col.records["sha256:a"]["metadata"]["verdict"] == "false_positive"
+    assert client.live.records["sha256:a"]["metadata"]["verdict"] == "false_positive"
 
 
 @pytest.mark.parametrize(
@@ -218,17 +296,12 @@ def test_rebuild_keeps_latest_record_and_skips_incomplete(
     ids=["str", "list", "dict", "huge-int", "nan", "inf", "above-1", "negative", "bool"],
 )
 def test_rebuild_skips_a_record_with_an_invalid_confidence_instead_of_crashing(
-    chromadb_installed: None,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
-    confidence: object,
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, confidence: object
 ) -> None:
     # One hand-edited line used to abort `aegis index rebuild` (ValueError / TypeError /
     # OverflowError) or, for NaN, put NaN into the index metadata.
-    fake_col = _FakeCollection()
-    store = DecisionStore(tmp_path / "chroma", enabled=True)
-    monkeypatch.setattr(store, "_get_collection", lambda: fake_col)
+    client = _FakeChromaClient()
+    store = _store_with_client(tmp_path, client)
     records = [
         {"fingerprint": "sha256:good", "verdict": "true_positive", "confidence": 0.85},
         {"fingerprint": "sha256:bad", "verdict": "true_positive", "confidence": confidence},
@@ -238,9 +311,10 @@ def test_rebuild_skips_a_record_with_an_invalid_confidence_instead_of_crashing(
     with caplog.at_level("WARNING", logger="aegis.persistence.decision_store"):
         assert store.rebuild_from_audit(records) == 2
 
-    assert set(fake_col.records) == {"sha256:good", "sha256:none"}
-    assert fake_col.records["sha256:good"]["metadata"]["confidence"] == 0.85
-    assert fake_col.records["sha256:none"]["metadata"]["confidence"] == 0.0
+    records_in_index = client.live.records
+    assert set(records_in_index) == {"sha256:good", "sha256:none"}
+    assert records_in_index["sha256:good"]["metadata"]["confidence"] == 0.85
+    assert records_in_index["sha256:none"]["metadata"]["confidence"] == 0.0
     assert "1 audit kaydı geçersiz güven değeri" in caplog.text
 
 
@@ -251,6 +325,162 @@ def test_rebuild_with_only_invalid_confidences_keeps_the_existing_index(tmp_path
 
     assert store.rebuild_from_audit(records) == 0
     assert (store_dir / "index.bin").read_bytes() == b"existing index"
+
+
+# --- `index rebuild` writes a separate collection and swaps it in only when it is complete ------
+_OLD_IDS = ("sha256:repoA:sha256:old1", "sha256:repoA:sha256:old2")
+
+
+def _new_audit_records() -> list[dict[str, Any]]:
+    base = {"rule_id": "py.sqli", "verdict": "true_positive", "repo_id": "sha256:repoA"}
+    return [{**base, "fingerprint": "sha256:new1"}, {**base, "fingerprint": "sha256:new2"}]
+
+
+def test_rebuild_replaces_the_old_index_with_only_the_new_records(tmp_path: Path) -> None:
+    client = _FakeChromaClient()
+    client.with_live_records(*_OLD_IDS)
+    store = _store_with_client(tmp_path, client)
+
+    assert store.rebuild_from_audit(_new_audit_records()) == 2
+
+    assert set(client.live.records) == {"sha256:repoA:sha256:new1", "sha256:repoA:sha256:new2"}
+    assert set(client.collections) == {_COLLECTION_NAME}  # no staging / previous copy left over
+
+
+def test_rebuild_builds_the_index_when_none_exists_yet(tmp_path: Path) -> None:
+    client = _FakeChromaClient()
+    store = _store_with_client(tmp_path, client)
+
+    assert store.rebuild_from_audit(_new_audit_records()) == 2
+
+    assert len(client.live.records) == 2
+    assert set(client.collections) == {_COLLECTION_NAME}
+
+
+def test_rebuild_does_not_serve_the_replaced_collection_afterwards(tmp_path: Path) -> None:
+    # A handle cached before the swap points at the collection that was just replaced.
+    client = _FakeChromaClient()
+    client.with_live_records(*_OLD_IDS)
+    store = _store_with_client(tmp_path, client)
+    assert store._get_collection().count() == 2
+
+    store.rebuild_from_audit(_new_audit_records()[:1])
+
+    assert store._get_collection() is client.live
+    assert store._get_collection().count() == 1
+
+
+def test_a_failed_index_write_keeps_the_old_index_queryable(tmp_path: Path) -> None:
+    client = _FakeChromaClient()
+    client.with_live_records(*_OLD_IDS)
+    store = _store_with_client(tmp_path, client)
+    assert store._get_collection().count() == 2
+    client.upsert_error = RuntimeError("disk full")
+
+    with pytest.raises(EnrichmentError, match="yazımı başarısız .*disk full"):
+        store.rebuild_from_audit(_new_audit_records())
+
+    assert set(client.live.records) == set(_OLD_IDS)  # same records, same count
+    assert store.query_similar("old", repo_id="sha256:repoA") == [
+        "old sha256:repoA:sha256:old1",
+        "old sha256:repoA:sha256:old2",
+    ]
+    assert set(client.collections) == {_COLLECTION_NAME}  # the temporary collection is gone
+
+
+def test_a_failed_rename_rolls_back_to_the_old_index(tmp_path: Path) -> None:
+    # The new data is complete, but moving it under the live name fails: the old index returns.
+    client = _FakeChromaClient()
+    client.with_live_records(*_OLD_IDS)
+    client.failing_renames = [_COLLECTION_NAME]
+    store = _store_with_client(tmp_path, client)
+
+    with pytest.raises(EnrichmentError, match="yazımı başarısız"):
+        store.rebuild_from_audit(_new_audit_records())
+
+    assert set(client.live.records) == set(_OLD_IDS)
+    assert set(client.collections) == {_COLLECTION_NAME}
+    assert store._get_collection() is client.live
+
+
+def test_a_failed_first_rename_leaves_the_old_index_untouched(tmp_path: Path) -> None:
+    client = _FakeChromaClient()
+    client.with_live_records(*_OLD_IDS)
+    client.failing_renames = [_PREVIOUS_COLLECTION_NAME]
+    store = _store_with_client(tmp_path, client)
+
+    with pytest.raises(EnrichmentError, match="yazımı başarısız"):
+        store.rebuild_from_audit(_new_audit_records())
+
+    assert set(client.live.records) == set(_OLD_IDS)
+    assert set(client.collections) == {_COLLECTION_NAME}
+
+
+def test_rebuild_removes_collections_left_by_an_earlier_crashed_rebuild(tmp_path: Path) -> None:
+    client = _FakeChromaClient()
+    client.with_live_records(*_OLD_IDS)
+    for name in (_STAGING_COLLECTION_NAME, _PREVIOUS_COLLECTION_NAME):
+        client.get_or_create_collection(name=name).records["junk"] = {
+            "document": "x",
+            "metadata": {},
+        }
+    store = _store_with_client(tmp_path, client)
+
+    assert store.rebuild_from_audit(_new_audit_records()) == 2
+
+    assert "junk" not in client.live.records
+    assert len(client.live.records) == 2
+    assert set(client.collections) == {_COLLECTION_NAME}
+
+
+def test_a_leftover_that_cannot_be_removed_stops_the_rebuild_before_the_swap(
+    tmp_path: Path,
+) -> None:
+    # Writing into a stale staging collection would mix its records into the new index.
+    client = _FakeChromaClient()
+    client.with_live_records(*_OLD_IDS)
+    stale = client.get_or_create_collection(name=_STAGING_COLLECTION_NAME)
+    stale.records["junk"] = {"document": "x", "metadata": {}}
+    client.undeletable = {_STAGING_COLLECTION_NAME}
+    store = _store_with_client(tmp_path, client)
+
+    with pytest.raises(EnrichmentError, match="yazımı başarısız"):
+        store.rebuild_from_audit(_new_audit_records())
+
+    assert set(client.live.records) == set(_OLD_IDS)
+    assert set(stale.records) == {"junk"}  # never written to
+
+
+@pytest.mark.parametrize(
+    "records",
+    [[], [{"fingerprint": "sha256:a", "verdict": None}]],
+    ids=["no-records", "nothing-indexable"],
+)
+def test_rebuild_without_indexable_records_never_opens_the_collections(
+    tmp_path: Path, records: list[dict[str, Any]]
+) -> None:
+    client = _FakeChromaClient()
+    client.with_live_records(*_OLD_IDS)
+    client.calls.clear()
+    store = _store_with_client(tmp_path, client)
+
+    assert store.rebuild_from_audit(records) == 0
+
+    assert client.calls == []
+    assert set(client.live.records) == set(_OLD_IDS)
+
+
+def test_disabled_store_never_opens_the_client(tmp_path: Path) -> None:
+    client = _FakeChromaClient()
+    client.with_live_records(*_OLD_IDS)
+    client.calls.clear()
+    store = DecisionStore(tmp_path / "chroma", enabled=False)
+    store._client = client
+
+    assert store.rebuild_from_audit(_new_audit_records()) == 0
+
+    assert client.calls == []
+    assert set(client.live.records) == set(_OLD_IDS)
 
 
 def test_disabled_store_is_noop(tmp_path: Path) -> None:
@@ -333,9 +563,6 @@ def test_stats_reports_missing_and_existing_index(
 def test_get_collection_disables_telemetry_and_caches_handle(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import sys
-    import types
-
     created: list[dict[str, Any]] = []
 
     class _Client:
@@ -365,6 +592,47 @@ def test_get_collection_disables_telemetry_and_caches_handle(
     assert os.environ["ANONYMIZED_TELEMETRY"] == "False"
     store.clear()
     assert store._collection is None
+    assert store._client is None
+
+
+def _install_chromadb(monkeypatch: pytest.MonkeyPatch, persistent_client: Any) -> None:
+    """Make `import chromadb` return a module whose `PersistentClient` is `persistent_client`."""
+    chroma_mod = types.ModuleType("chromadb")
+    chroma_mod.PersistentClient = persistent_client  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "chromadb", chroma_mod)
+
+
+def test_rebuild_keeps_the_index_when_chromadb_cannot_open_the_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def _cannot_open(**kwargs: Any) -> None:
+        raise RuntimeError("database is locked")
+
+    _install_chromadb(monkeypatch, _cannot_open)
+    monkeypatch.setitem(sys.modules, "chromadb.config", None)  # the no-`Settings` fallback path
+    store_dir = _store_dir_with_index(tmp_path)
+    store = DecisionStore(store_dir, enabled=True)
+
+    with pytest.raises(EnrichmentError, match="ChromaDB açılamadı .*database is locked"):
+        store.rebuild_from_audit([{"fingerprint": "sha256:a", "verdict": "true_positive"}])
+    assert (store_dir / "index.bin").read_bytes() == b"existing index"
+
+
+def test_get_collection_wraps_a_failure_to_open_the_collection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class _Client:
+        def __init__(self, **kwargs: Any) -> None:
+            pass
+
+        def get_or_create_collection(self, *, name: str) -> None:
+            raise RuntimeError("corrupt sqlite")
+
+    _install_chromadb(monkeypatch, _Client)
+    store = DecisionStore(tmp_path / "chroma", enabled=True)
+
+    with pytest.raises(EnrichmentError, match="ChromaDB açılamadı .*corrupt sqlite"):
+        store._get_collection()
 
 
 class _FailingQueryCollection(_FakeCollection):
@@ -401,12 +669,9 @@ def test_query_similar_filters_by_prompt_version_but_keeps_analyst(tmp_path: Pat
     assert all("$or" not in c for c in fake_col.last_where["$and"])
 
 
-def test_rebuild_from_audit_keeps_prompt_version(
-    chromadb_installed: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    fake_col = _FakeCollection()
-    store = DecisionStore(tmp_path / "chroma", enabled=True)
-    monkeypatch.setattr(store, "_get_collection", lambda: fake_col)
+def test_rebuild_from_audit_keeps_prompt_version(tmp_path: Path) -> None:
+    client = _FakeChromaClient()
+    store = _store_with_client(tmp_path, client)
     base = {"rule_id": "py.sqli", "verdict": "true_positive", "repo_id": "sha256:repoA"}
     store.rebuild_from_audit(
         [
@@ -414,7 +679,7 @@ def test_rebuild_from_audit_keeps_prompt_version(
             {**base, "fingerprint": "sha256:legacy"},  # pre-versioning record
         ]
     )
-    meta = {k: v["metadata"] for k, v in fake_col.records.items()}
+    meta = {k: v["metadata"] for k, v in client.live.records.items()}
     assert meta["sha256:repoA:sha256:cur"]["prompt_version"] == "sha256:v2"
     assert meta["sha256:repoA:sha256:legacy"]["prompt_version"] == ""
 
@@ -593,16 +858,11 @@ def _audit_rec(verdict: str, model_id: str, ts: str, **extra: Any) -> dict[str, 
     ],
 )
 def test_rebuild_prefers_an_analyst_record_over_llm_records(
-    chromadb_installed: None,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    records: list[dict[str, Any]],
-    expected: tuple[str, str],
+    tmp_path: Path, records: list[dict[str, Any]], expected: tuple[str, str]
 ) -> None:
-    col = _FakeCollection()
-    store = DecisionStore(tmp_path / "chroma", enabled=True)
-    monkeypatch.setattr(store, "_get_collection", lambda: col)
+    client = _FakeChromaClient()
+    store = _store_with_client(tmp_path, client)
 
     assert store.rebuild_from_audit(records) == 1
 
-    assert (_stored(col)["verdict"], _stored(col)["model_id"]) == expected
+    assert (_stored(client.live)["verdict"], _stored(client.live)["model_id"]) == expected

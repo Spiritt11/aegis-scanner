@@ -115,6 +115,15 @@ Tek koleksiyon + metadata filtreleme (ADR-0002). Çoklu koleksiyon v0.2'ye ertel
 | `metadata.model_id` | string | `gpt-4o-mini` | İzlenebilirlik |
 | `metadata.semgrep_version` | string | `1.60.0` | İzlenebilirlik |
 
+**`aegis index rebuild` ve geçici koleksiyonlar:** yeni indeks önce aynı dizinde ayrılmış bir koleksiyona
+(`findings_rebuild`) yazılır; yazım tamamen başarılı olunca `findings` ile yer değiştirir (eski koleksiyon
+kısa süre `findings_previous` adında bekler, sonra silinir). Yazım ya da yer değiştirme başarısız olursa
+geçici koleksiyon silinmeye çalışılır, eski indeks dokunulmadan kalır ve `EnrichmentError` ile çıkılır.
+Çöküşten kalan geçici koleksiyonlar her `rebuild` başında temizlenir. Bu adlar rezervdir; sorgu ve yazımlar
+yalnızca `findings`'i kullanır. Notlar: ChromaDB silinen koleksiyonun HNSW segment dizinini diskte
+bırakabilir (`aegis index clear` tüm dizini siler); dizin hiç açılamıyorsa (bozuk ya da uyumsuz sürüm)
+`rebuild` hata verir ve dokunmaz, önce `aegis index clear` gerekir.
+
 ### 3.2 `repo_id` neden zorunlu
 
 Aynı makinede birden fazla proje taranabilir. `repo_id` olmadan A projesinin kararları
@@ -180,6 +189,7 @@ Tarama → Finding (bellek)
 |---|---|
 | Tarama çöker | Audit log'da o ana kadarki kararlar kalır; Chroma'ya yazılmaz |
 | Chroma silinir | Arama yeteneği kaybolur, geçmiş kararlar audit'te durur; `aegis index rebuild` |
+| `aegis index rebuild` yazarken başarısız olur (disk dolu vb.) | Eski indeks aynen kalır, geçici koleksiyon silinir; komut hata kodu ile çıkar (§3.1) |
 | `repo_id` değişir (remote taşındı) | Eski kararlar erişilemez olur; belgelenmiş davranış |
 | Repo başka bir dizine taşınır / kopyalanır | Durum anahtarı yoldan türediği için yeni yolun durumu boş başlar (önbellek bir kez yeniden kurulur) |
 | Şema sürümü artar | Yeni yazımlar yeni sürümle; eski kayıtlar filtrelenir, migrasyon betiği v0.2 |
@@ -209,7 +219,7 @@ Tarama → Finding (bellek)
 - `schema_version` her kayıtta bulunur. Uyumsuz kayıtlar **okunmaz** (filtreyle dışlanır), silinmez.
 - Migrasyon betikleri `migrations/` altında, tek yönlü ve idempotent.
 - ChromaDB kendi iç şemasını yönetir; bizim migrasyonumuz yalnızca `metadata` alanlarına dokunur.
-- Kırıcı değişiklikte: `aegis index rebuild --from-audit` (audit log'dan yeniden inşa).
+- Kırıcı değişiklikte: `aegis index rebuild --from-audit` (audit log'dan yeniden inşa; indeks hiç açılamıyorsa önce `aegis index clear`, bkz. §3.1).
 
 ---
 

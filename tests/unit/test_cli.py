@@ -238,10 +238,31 @@ def test_cli_index_rebuild_with_disabled_store_keeps_index_and_exits_2(
     assert (store_dir / "index.bin").read_bytes() == b"existing index"
 
 
+class _RebuildClient:
+    """Minimal ChromaDB client for `index rebuild`: hands out one scripted staging collection."""
+
+    def __init__(self, staging: object) -> None:
+        self._staging = staging
+
+    def delete_collection(self, name: str) -> None:
+        raise ValueError(f"Collection {name} does not exist.")  # nothing left over to remove
+
+    def create_collection(self, *, name: str) -> object:
+        return self._staging
+
+    def get_or_create_collection(self, *, name: str) -> object:
+        return _SwappableCollection()
+
+
+class _SwappableCollection:
+    def modify(self, *, name: str) -> None:
+        pass
+
+
 def test_cli_index_rebuild_reports_the_rebuilt_record_count(
-    chromadb_installed: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    class _Collection:
+    class _Collection(_SwappableCollection):
         def __init__(self) -> None:
             self.ids: list[str] = []
 
@@ -250,8 +271,8 @@ def test_cli_index_rebuild_reports_the_rebuilt_record_count(
 
     collection = _Collection()
     monkeypatch.setattr(
-        "aegis.persistence.decision_store.DecisionStore._get_collection",
-        lambda self: collection,
+        "aegis.persistence.decision_store.DecisionStore._get_client",
+        lambda self: _RebuildClient(collection),
     )
     config, _, audit_dir = _index_project(tmp_path, monkeypatch)
 
@@ -282,17 +303,17 @@ def test_cli_index_rebuild_without_chromadb_fails_and_keeps_index(
 
 
 def test_cli_index_rebuild_write_failure_exits_nonzero(
-    chromadb_installed: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     class _BrokenCollection:
         def upsert(self, **_: object) -> None:
             raise RuntimeError("disk full")
 
     monkeypatch.setattr(
-        "aegis.persistence.decision_store.DecisionStore._get_collection",
-        lambda self: _BrokenCollection(),
+        "aegis.persistence.decision_store.DecisionStore._get_client",
+        lambda self: _RebuildClient(_BrokenCollection()),
     )
-    config, _, audit_dir = _index_project(tmp_path, monkeypatch)
+    config, store_dir, audit_dir = _index_project(tmp_path, monkeypatch)
 
     res = runner.invoke(
         app, ["index", "rebuild", "--config", str(config), "--audit-dir", str(audit_dir)]
@@ -300,6 +321,7 @@ def test_cli_index_rebuild_write_failure_exits_nonzero(
 
     assert res.exit_code == 1
     assert "yazımı başarısız" in res.stderr
+    assert (store_dir / "index.bin").read_bytes() == b"existing index"
 
 
 def test_cli_index_clear_with_disabled_store_deletes_nothing(
