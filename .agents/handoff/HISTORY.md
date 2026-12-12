@@ -633,3 +633,23 @@ PR #1 (`full-review`) yalnızca Qodo'ya tüm kodu inceletmek için açılıp kap
   `mypy --strict`, import-linter 2/2); `scripts/test.sh` **1046 test** geçti (921 → 1010 → 1046), kapsama **%96** (`domain/*` %100, `app/*` %90–100);
   dogfood (`python -m aegis scan src --no-llm --fail-on high`) exit 0; testlerden sonra `~/.local/state/aegis` oluşmadı.
 - **Henüz yapılmadı:** push ve PR (şef); v0.3.0 sürümü (PR merge edildikten sonra; NEXT.md 1a). Yeni bilinen küçük sınırlar NEXT.md'de.
+
+### 2026-12-12 — şef + alt ajan — v0.3.0 sürüm hazırlığı (`release/v0.3.0`; push edilmedi, şef itecek)
+- Taban: `main` `86353ba` (PR #24, `fix/small-tasks-v030`; üç paket + bağımsız inceleme turu 3). Sürüm hazırlığı tek commit (`chore(release): v0.3.0`),
+  v0.2.0'daki gibi (HISTORY.md 2026-11-21); etiket ve push şefte.
+- Sürüm 0.2.0 → 0.3.0: `pyproject.toml`, `src/aegis/__init__.py::__version__`, `src/aegis/domain/models.py` (`ScanResult.tool_version`),
+  `docs/API.md` örnek JSON'u. `tests/unit/test_cli.py` zaten sürümü literal değil `__version__` ile karşılaştırıyor ve
+  `test_version_is_consistent_across_package_metadata` üç yerin eşitliğini koruyor (v0.2.0'dan kalma); test değişikliği gerekmedi.
+  `grep -rn "0.2.0"` sonrası kalanlar yalnızca tarihî kayıtlar: CHANGELOG `[0.2.0]` bölümü ve karşılaştırma bağlantısı, HISTORY.md, FIELD_TESTS.md,
+  STATE.md/NEXT.md'deki v0.2.0 anlatımları.
+- `CHANGELOG.md`: `[Unreleased]` → `[0.3.0] - 2026-12-12`, üstte boş `[Unreleased]`; mevcut maddelere dokunulmadı. 0.3.0 bölümünün başına altı maddelik
+  "Highlights and upgrade notes" eklendi (durum dizini taşıması + her repo için tek seferlik yeniden triyaj; repo yapılandırmasının yol sınırı ve göreli
+  `AEGIS_STORE_PATH` uyarısı; kanıtsız medium/low `false_positive` → `uncertain`; model adına göre maliyet, yalnızca `ollama` bedava, yerel vLLM/LM Studio
+  için `provider = "ollama"`; güvenli `index rebuild`; daha sıkı girdi doğrulaması). Karşılaştırma bağlantıları: `[Unreleased]` → `v0.3.0...HEAD`,
+  `[0.3.0]` → `v0.2.0...v0.3.0`, `[0.2.0]` → `v0.1.0...v0.2.0` (eksikti, eklendi).
+- Handoff: STATE.md (sürüm v0.3.0, etiketler `v0.1.0`/`v0.2.0`/`v0.3.0` — `v0.3.0` merge sonrası atılacak, `[Unreleased]` boş), NEXT.md (1a YAPILDI;
+  `policy-13` altında online triage yeniden ölçümü 2. maddeye öne alındı, yeniden puanlama 3. madde, en sonda; D19), bu kayıt.
+- Doğrulama (`release/v0.3.0` üzerinde, son düzenlemeden sonra): `scripts/lint.sh` temiz (ruff, `mypy --strict`, import-linter 2/2); `scripts/test.sh` **1046 test**
+  geçti, kapsama **%96**; `python -m aegis version` → `aegis 0.3.0`; dogfood (`python -m aegis scan src --no-llm --fail-on high`) exit 0 (0 bulgu);
+  `~/.local/state/aegis` oluşmadı.
+- **Henüz yapılmadı:** push, PR, CI (şef); merge sonrası `git tag -a v0.3.0` + push + GitHub release + dal/worktree temizliği (NEXT.md 1a).
