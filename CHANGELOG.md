@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-12
+
+Highlights and upgrade notes (details under Changed, Fixed and Security below):
+
+- **Audit log and ChromaDB index moved out of the scanned repository.** They now live in the per-user state directory (`$XDG_STATE_HOME/aegis`, else `~/.local/state/aegis`), one subdirectory per repository; an old `<repo>/.aegis/audit` or `.aegis/chroma` is no longer read. The first online scan of each repository therefore triages its findings once more (also because triage policy `policy-13` invalidates older cached LLM verdicts); copying the old directories over does not bring the cache back.
+- **A repository can no longer steer where Aegis reads or writes.** The scanned repository's `aegis.toml` cannot point `scan.targets`, `scan.rules_dir` or `report.output` outside the repository and cannot set `store.path` at all, and the working-directory `.env` cannot set path-type `AEGIS_*` keys. A relative `AEGIS_STORE_PATH` (for example a leftover line from an old `.env.example`) is ignored with one report warning instead of an error.
+- **Stricter triage.** An LLM `false_positive` on a medium/low finding without evidence from the finding's own file becomes `uncertain` (it still counts toward `--fail-on`), and a finding whose source cannot be read is `unverified` without any LLM request. Triage accuracy under `policy-13` has not been re-measured yet.
+- **LLM cost is estimated from the model name, and only `provider = "ollama"` is free.** A local-looking model name no longer counts as free: for a local vLLM or LM Studio server set `provider = "ollama"` (or raise the USD budget), otherwise the model is estimated at the table price or the default rate and can exhaust `--budget-usd`.
+- **`aegis index rebuild` is safe to run.** It builds the new index in a sibling directory and swaps it in only on success, so a failed write (disk full) keeps the old index and a corrupt index can be repaired; it needs write permission in the store's parent directory.
+- **Stricter input validation.** `scan.languages` accepts only `python`, `javascript` and `typescript`, an explicit `--rules` path must exist, and `--jobs`, `--budget-*` and `--lang` are validated like `aegis.toml`; a configuration that used to be silently accepted now exits 2.
+
 ### Added
 - `LICENSE` (MIT, as already declared in `pyproject.toml`) and `SECURITY.md` (private vulnerability reporting, scope); README links both.
 - Rule metadata `aegis_exposure: flagged-line` marks bundled rules whose flagged line *is* the weakness: writes/creations of a hardcoded `/tmp` path, weak random tokens, cookie/debug/autoescape settings, Django settings (8 rules; `weak-hash-token`, `/tmp` reads and SQL-trace logging are excluded because their risk depends on where the input comes from or what is actually logged). It is carried to the finding (`exposure` in the JSON report, preserved by `aegis triage`) and shown to the LLM in the trusted prompt header; rule 8 then accepts evidence citing the flagged line instead of an attacker source. It never suppresses or lowers a finding. The audit log records it, and a cached verdict is reused only under the same exposure, so removing the key from a rule re-triages the finding. Rules whose risk needs attacker input (command injection, XXE, unsigned sessions, request-data paths) do not carry it. Policy `policy-11`; cached verdicts are re-triaged.
@@ -132,5 +143,7 @@ First release (school project scope).
 ### Security
 - LLM triage can no longer suppress `high`/`critical` findings as `false_positive`: such verdicts become `uncertain`, still count toward `--fail-on`, and stay in the prioritized Markdown section. Only analyst overrides (`aegis triage --fingerprint … --verdict false_positive`) can suppress them (`Finding.is_suppressed()`), including verdicts reused from the audit cache.
 
-[Unreleased]: https://github.com/Spiritt11/aegis-scanner/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/Spiritt11/aegis-scanner/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/Spiritt11/aegis-scanner/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/Spiritt11/aegis-scanner/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/Spiritt11/aegis-scanner/releases/tag/v0.1.0

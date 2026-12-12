@@ -191,7 +191,7 @@ verir. Diğer bulgularda `null`. Eski raporlarda yoksa `null` sayılır.
 ```json
 {
   "schema_version": "1",
-  "tool": {"name": "aegis", "version": "0.2.0"},
+  "tool": {"name": "aegis", "version": "0.3.0"},
   "run": {
     "started_at": "2026-11-14T21:39:00Z",
     "duration_ms": 8123,

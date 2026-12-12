@@ -207,4 +207,4 @@ class ScanResult:
     warnings: list[str] = field(default_factory=list)
     schema_version: str = "1"
     tool_name: str = "aegis"
-    tool_version: str = "0.2.0"
+    tool_version: str = "0.3.0"

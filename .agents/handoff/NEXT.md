@@ -13,20 +13,20 @@
    Sahibi uyarıyı susturmak isterse bu satırı silebilir ya da mutlak bir yol yazabilir.
 > **Sıra (D19, sahibi 2026-12-11):** önce işler bitirilir; yeniden puanlama en sona kalır. 4–5 "zamanı gelince" idi, 2026-12-11'de yapıldı.
 1. ~~**Push + PR** (`feat/owner-decisions`)~~ — **YAPILDI 2026-12-11** (PR #22 merge, `42da1aa`; CI yeşil; temizlik yapıldı).
-1a. **v0.3.0 sürümü (bu PR merge edildikten sonra; sahibi onayladı, 2026-12-11).** Önce `fix/small-tasks-v030` PR'ı (şef açar, CI yeşil)
-   `main`'e merge edilir; sonra v0.2.0'daki gibi (HISTORY.md 2026-11-21) bir `release/v0.3.0` dalı: sürüm `pyproject.toml` +
-   `src/aegis/__init__.py::__version__` + rapor varsayılanında 0.3.0 (sürüm tutarlılığı testi var), `CHANGELOG.md` `[Unreleased]` →
-   `[0.3.0] - <tarih>` ve üstte boş `[Unreleased]`, `docs/API.md` örneği, handoff; PR → CI → merge → `git tag -a v0.3.0` + push + GitHub
-   release. `[Unreleased]`'da PR #15–#22 ve bu dalın değişiklikleri birikti; bu sürümde **durum dizini taşıması ve tek seferlik yeniden
-   triyaj** (D-P5/D-P6) kullanıcıya görünen büyük değişiklik, sürüm notunda öne çıksın; **maliyet tahmini değişikliği** de (yerel vLLM/LM Studio
-   için `provider = "ollama"` gerekir; yerel görünen ad artık bedava sayılmıyor).
-2. **Yeniden puanlama** (2026-11-30 incelemesinin 59/100'ünü B2 + D14–D16 düzeltmelerinden sonra yeniden ölçmek): **sahibi yeniden
-   erteledi (2026-12-11, D19) — çok zaman alıyor; diğer işler bitince, en son.**
-3. **`policy-13` altında online triage yeniden ölçümü** (sıradaki ana iş). Ücretsiz Gemini kotası yetmezse sahibi başka bir API
+1a. ~~**v0.3.0 sürümü**~~ — **YAPILDI 2026-12-12 (PR ile; etiket + GitHub release merge sonrası).** `fix/small-tasks-v030` PR #24 ile `main`'e
+   merge edildi (`86353ba`); `release/v0.3.0` dalı v0.2.0'daki gibi (HISTORY.md 2026-11-21): sürüm `pyproject.toml` + `src/aegis/__init__.py` +
+   `domain/models.py` (`tool_version`) + `docs/API.md` örneğinde 0.3.0 (sürüm tutarlılığı testi `tests/unit/test_cli.py`), `CHANGELOG.md`
+   `[Unreleased]` → `[0.3.0] - 2026-12-12` (başta "Highlights and upgrade notes": durum dizini taşıması + tek seferlik yeniden triyaj, repo
+   yapılandırmasının yol sınırı, kanıtsız `false_positive`, maliyet tahmini / `provider = "ollama"`, güvenli `index rebuild`) ve üstte boş
+   `[Unreleased]`, handoff. **Merge sonrası şefin yapacağı:** PR → CI yeşil → merge → `git tag -a v0.3.0 -m "Aegis Scanner 0.3.0"` + push +
+   GitHub release (notlar CHANGELOG `[0.3.0]`'dan) → `release/v0.3.0` ve `fix/small-tasks-v030` dalları ile ajan worktree'lerinin temizliği.
+2. **`policy-13` altında online triage yeniden ölçümü** (**sıradaki ana iş**, D19: sürüm hazırlığından sonra öne alındı). Ücretsiz Gemini kotası yetmezse sahibi başka bir API
    alabileceğini söyledi (D19): şef kotanın yetmediğini sayıyla gösterip sahibine sorar, kendi başına ücretli hesap açmaz/seçmez. (`scripts/triage_eval.py` + PyGoat/DVPWA/vulpy online; ücretsiz katman,
    günde ~1 ölçüm, `--jobs 1`; D14): FP kanıt kapısı doğru yanlış alarmları da `uncertain` yapabilir (model zararsız kılan satırı
    göstermezse); `uncertain` sayısı ve `good/` vulpy yanlış alarmları önce/sonra kıyaslanmalı. Tek çalıştırma ±2 madde oynar
    (aşağıda "Küçük işler"), en az 3 çalıştırma. Kural 12 gevşetilecekse yalnızca ölçümle.
+3. **Yeniden puanlama** (2026-11-30 incelemesinin 59/100'ünü B2 + D14–D16 düzeltmelerinden sonra yeniden ölçmek): **sahibi yeniden
+   erteledi (2026-12-11, D19) — çok zaman alıyor; diğer işler bitince, en son.**
 4. ~~**Okunamayan bağlam uyarısı**~~ — **YAPILDI 2026-12-11** (`fix/small-tasks-v030`; HISTORY.md 2026-12-11 (2)): sayı içeren **tek** rapor
    uyarısı ("N bulgunun kaynak kodu okunamadı; ...") ve aynı uyarı stderr'de (`scan`, `triage`).
 5. ~~**`SIGKILL` sonrası artık dosya**~~ — **YAPILDI 2026-12-11** (aynı dal): bir sonraki başarılı rapor yazımı, aynı dizindeki 1 saatten eski
