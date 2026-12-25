@@ -1,5 +1,11 @@
 # Şu anki durum
 
+> **2026-12-25 (2) güncel not (önce bunu oku):** Hocanın ara değerlendirmesinden sonra (2026-12-23) altyapı/sürüm işleri `v0.3.0`'da
+> donduruldu. Güncel iş planı kök dizindeki **`todo.md`**, kapsam `docs/KAPSAM_KARARI.md` (D20), tek kişilik etiketleme D21.
+> AI değerlendirme kümesi altyapısı (`benchmarks/ai_corpus/` + `scripts/kappa.py`) ve Adım 5 teknik düzeltmeleri `chore/eval-setup-and-offline-fix` dalında tamamlandı (PR/CI ile `main`'e alınacak).
+> Yerel doğrulama: `scripts/lint.sh` temiz, `scripts/test.sh` **1056 geçti, 1 atlandı** (çevrimdışı `semgrep --validate`), kapsama %96, süre ~23 sn.
+> **Kör ölçüm kuralı:** kural yazarken `benchmarks/ai_corpus/dosyalar/` okunmaz. Aşağıdaki bölümler 2026-12-12 görüntüsüdür.
+
 > Son güncelleme: **2026-12-12** (v0.3.0 sürüm hazırlığı `release/v0.3.0` dalında bitti, PR açılacak; küçük işler PR #24 ile `main`'de; sahibinin öncelik sırası D19). Her oturum sonunda baştan güncellenir.
 
 ## Kapsam kararı (güncel: 2026-11-18, D9)

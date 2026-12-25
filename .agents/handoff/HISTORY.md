@@ -653,3 +653,35 @@ PR #1 (`full-review`) yalnızca Qodo'ya tüm kodu inceletmek için açılıp kap
   geçti, kapsama **%96**; `python -m aegis version` → `aegis 0.3.0`; dogfood (`python -m aegis scan src --no-llm --fail-on high`) exit 0 (0 bulgu);
   `~/.local/state/aegis` oluşmadı.
 - **Henüz yapılmadı:** push, PR, CI (şef); merge sonrası `git tag -a v0.3.0` + push + GitHub release + dal/worktree temizliği (NEXT.md 1a).
+
+### 2026-12-25 — Ara değerlendirme sonrası: kapsam kararı + AI değerlendirme kümesi altyapısı (dal: `chore/eval-setup-and-offline-fix`)
+- Hocanın ara değerlendirmesi (2026-12-23): mühendislik altyapısı güçlü, ama öneri raporundaki araştırma çekirdeği eksik
+  (AI koduna özgü katmanlar, insan etiketli AI kod kümesi, kör benchmark, kesinlik ölçümü, proje raporu). Altyapı/sürüm işleri donduruldu.
+- `docs/KAPSAM_KARARI.md` (kapsam notu) + DECISIONS.md D20; kök dizinde `todo.md` (son teslim yol haritası, 8 adım).
+- Sıra kararı: AI kod kümesi **kurallardan önce** üretilip etiketlenecek ve dondurulacak (kör ölçüm); kural yazılırken
+  `benchmarks/ai_corpus/dosyalar/` okunmaz (ajanlara da söylenmeli).
+- `benchmarks/ai_corpus/`: protokol (`README.md`), 16 sabit istem (`istemler.md`, 4 aile × 4; 3 modelle 48 dosya), boş `manifest.csv`,
+  etiket şablonları (`etiketler/etiketleyici_A.csv`, `_B.csv`), 14 etiket kategorisi. `scripts/kappa.py` (dosya × kategori düzeyinde
+  Cohen's kappa, yalnızca stdlib) + `tests/unit/test_kappa_script.py` (9 test).
+- Doğrulama (son düzenlemeden sonra): `scripts/lint.sh` temiz; `scripts/test.sh` 1054 geçti, **1 başarısız**:
+  `test_bundled_rules_pass_semgrep_validate` — sandbox'ta ağ yok, `semgrep --validate` `semgrep.dev`'e bağlanamadı (değişiklikle ilgisiz;
+  `rules/` değişmedi). todo.md Adım 5'e eklendi. Kapsama %96.
+- **Henüz yapılmadı:** push. Sıradaki iş (sahibi): 48 dosyayı 3 modelle üretmek ve 1. oturum etiketlemesini yapmak.
+
+### 2026-12-25 (2) — Tek kişilik etiketleme uyarlaması + Adım 5 küçük teknik düzeltmeler (dal: `chore/eval-setup-and-offline-fix`)
+- **Tek kişilik etiketleme (D21):** `benchmarks/ai_corpus/README.md`, `scripts/kappa.py`, `todo.md` ve şablonlar
+  (`etiketleme_1.csv`, `etiketleme_2.csv`) tek etiketleyici × iki oturum (≥7 gün ara) olarak uyarlandı.
+- **Semgrep çevrimdışı ayarı:** `src/aegis/detection/semgrep.py` içine `SemgrepRunner._subprocess_env()` eklendi;
+  `get_version`, `validate_rules` ve `_scan_batch` çağrılarına `SEMGREP_ENABLE_VERSION_CHECK=0` (ve `allow_network=False`
+  iken `SEMGREP_SEND_METRICS=off`) geçiriliyor. `tests/unit/test_semgrep_and_llm.py` içinde birim testi eklendi.
+- **Çevrimdışı test düzeltmesi:** `tests/integration/test_semgrep_rules.py` alt süreçlerine `_semgrep_env()` geçirildi;
+  `test_bundled_rules_pass_semgrep_validate` yalnızca `CI` yokken `semgrep.dev` erişilemiyorsa temizce `skip` edilir (`CI`'da asla atlanmaz).
+- **Dokümantasyon:** `README.md` içine çevrimdışı (`--offline --rules rules/`) ve çevrimiçi `--no-llm` örnekleri,
+  `SEMGREP_ENABLE_VERSION_CHECK=0` notu ve benchmark bağlantıları eklendi. `benchmarks/README.md` oluşturuldu (PyGoat 18,
+  DVPWA 5, Vulpy 14 madde; hazırlanma/doğrulama yöntemi; geliştirme verisinde ölçüm sınırlılığı; `bench_score.py` kullanımı).
+- **Kontroller:** `.agents/` içinde kişisel e-posta, `/home/` yolu, kullanıcı adı veya gerçek secret bulunmadı (temiz).
+  Dil tutarlılığı korundu (kullanıcı belgeleri Türkçe, Python docstring/testleri İngilizce).
+- **Doğrulama (son düzenlemeden sonra):** `scripts/lint.sh` temiz (ruff format/check, `mypy --strict`, import-linter 2/2);
+  `scripts/test.sh` **1056 passed, 1 skipped** (çevrimdışı `semgrep --validate`), kapsama **%96**, süre **22.78 sn** (önce 408 sn).
+- **Henüz yapılmadı:** push. Sıradaki işler: sahibi `benchmarks/ai_corpus/` dosyalarını üretip 1. oturum etiketlemesini
+  yapacak; paralel olarak Adım 3 (halüsinasyonlu paket katmanı) geliştirilebilir.

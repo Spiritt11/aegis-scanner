@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Scope decision note (`docs/KAPSAM_KARARI.md`), regression benchmark documentation (`benchmarks/README.md`), blind AI evaluation corpus protocol and prompt set (`benchmarks/ai_corpus/`), and `scripts/kappa.py` for computing Cohen's kappa agreement.
+
+### Fixed
+- Semgrep subprocess calls (`get_version`, `validate_rules`, scan) now set `SEMGREP_ENABLE_VERSION_CHECK=0` (and `SEMGREP_SEND_METRICS=off` when offline) so offline runs do not stall for 10 seconds on Semgrep's version check; README now documents offline `--offline --rules rules/` usage.
+
 ## [0.3.0] - 2026-12-12
 
 Highlights and upgrade notes (details under Changed, Fixed and Security below):

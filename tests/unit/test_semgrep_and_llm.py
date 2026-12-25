@@ -1233,3 +1233,38 @@ def test_adapter_warning_creates_the_errors_list_when_semgrep_output_has_none(
     _add_warnings(output, ["note"])
 
     assert output["errors"] == [{"level": "warn", "message": "note"}]
+
+
+@pytest.mark.parametrize("allow_network", [True, False])
+def test_semgrep_runner_sets_env_to_disable_version_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, allow_network: bool
+) -> None:
+    monkeypatch.setattr("shutil.which", lambda _: "/usr/bin/semgrep")
+    envs: list[tuple[list[str], dict[str, str] | None]] = []
+
+    def _fake_run(args: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        envs.append((args, kwargs.get("env")))
+        if "--version" in args:
+            return subprocess.CompletedProcess(args, 0, stdout="1.65.0\n", stderr="")
+        return subprocess.CompletedProcess(
+            args, 0, stdout=json.dumps({"results": [], "errors": []}), stderr=""
+        )
+
+    monkeypatch.setattr("subprocess.run", _fake_run)
+    rules = tmp_path / "rules"
+    rules.mkdir()
+    (rules / "r.yml").write_text("rules: []\n", encoding="utf-8")
+    target = tmp_path / "a.py"
+    target.write_text("x = 1\n", encoding="utf-8")
+
+    runner = SemgrepRunner(allow_network=allow_network)
+    runner.get_version()
+    runner.validate_rules(rules)
+    runner.scan([target], rules_dir=rules)
+
+    assert len(envs) == 3
+    for _args, env in envs:
+        assert env is not None
+        assert env["SEMGREP_ENABLE_VERSION_CHECK"] == "0"
+        if not allow_network:
+            assert env["SEMGREP_SEND_METRICS"] == "off"
