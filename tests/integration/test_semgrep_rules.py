@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
+import socket
 import subprocess
 from pathlib import Path
 
@@ -25,6 +27,14 @@ def _semgrep() -> str:
     return exe
 
 
+def _semgrep_env() -> dict[str, str]:
+    return {
+        **os.environ,
+        "SEMGREP_ENABLE_VERSION_CHECK": "0",
+        "SEMGREP_SEND_METRICS": "off",
+    }
+
+
 @pytest.mark.parametrize("target", ["python-security.py", "django/settings.py"])
 def test_bundled_rules_match_annotated_targets(target: str) -> None:
     proc = subprocess.run(
@@ -33,6 +43,7 @@ def test_bundled_rules_match_annotated_targets(target: str) -> None:
         capture_output=True,
         text=True,
         timeout=300,
+        env=_semgrep_env(),
         check=False,
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
@@ -79,15 +90,34 @@ def test_bundled_rules_pass_semgrep_validate() -> None:
     exe = shutil.which("semgrep")
     if exe is None:
         pytest.skip("semgrep is not installed")
+    in_ci = os.environ.get("CI", "").strip().lower() in {"1", "true", "yes"}
+    if not in_ci:
+        try:
+            socket.getaddrinfo("semgrep.dev", 443)
+        except OSError:
+            pytest.skip(
+                "semgrep --validate requires network access to semgrep.dev (offline environment)"
+            )
     proc = subprocess.run(
         [exe, "scan", "--validate", "--config", str(ROOT / "rules" / "python-security.yml")],
         shell=False,
         capture_output=True,
         text=True,
         timeout=300,
+        env=_semgrep_env(),
         check=False,
     )
-    assert proc.returncode == 0, proc.stdout + proc.stderr
+    output = proc.stdout + proc.stderr
+    if (
+        not in_ci
+        and proc.returncode != 0
+        and "semgrep.dev" in output
+        and ("ConnectionError" in output or "NameResolutionError" in output)
+    ):
+        pytest.skip(
+            "semgrep --validate requires network access to semgrep.dev (offline environment)"
+        )
+    assert proc.returncode == 0, output
 
 
 def test_source_compiles_without_warnings() -> None:
@@ -160,6 +190,7 @@ def test_semgrep_passes_exposure_metadata_through() -> None:
         capture_output=True,
         text=True,
         timeout=300,
+        env=_semgrep_env(),
         check=False,
     )
     results = json.loads(proc.stdout)["results"]

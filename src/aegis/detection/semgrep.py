@@ -146,6 +146,12 @@ class SemgrepRunner:
             )
         return path
 
+    def _subprocess_env(self) -> dict[str, str]:
+        env = {**os.environ, "SEMGREP_ENABLE_VERSION_CHECK": "0"}
+        if not self._allow_network:
+            env["SEMGREP_SEND_METRICS"] = "off"
+        return env
+
     def get_version(self) -> str:
         """Return installed Semgrep version string."""
         if self._cached_version is not None:
@@ -159,6 +165,7 @@ class SemgrepRunner:
                 capture_output=True,
                 text=True,
                 timeout=10,
+                env=self._subprocess_env(),
                 check=False,
             )
         except (OSError, subprocess.SubprocessError) as exc:
@@ -183,6 +190,7 @@ class SemgrepRunner:
                 capture_output=True,
                 text=True,
                 timeout=timeout_sec,
+                env=self._subprocess_env(),
                 check=False,
             )
         except subprocess.TimeoutExpired as exc:
@@ -218,9 +226,7 @@ class SemgrepRunner:
         args.append("--")
         args.extend(_target_arg(f, root) for f in batch)
 
-        env: dict[str, str] | None = None
-        if not self._allow_network:
-            env = {**os.environ, "SEMGREP_SEND_METRICS": "off"}
+        env = self._subprocess_env()
 
         try:
             proc = subprocess.run(  # noqa: S603
